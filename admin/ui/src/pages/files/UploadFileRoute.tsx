@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { call, ApiError } from "../../api/client";
 import { uploadFilerFile } from "../../api/filerClient";
+import { useFilerStorages } from "../../hooks/useFilerStorages";
 import type { FilerSettingEntry } from "../../api/types";
 import { Modal } from "../../components/Modal";
 import { Button } from "../../components/Button";
@@ -15,6 +16,9 @@ export function UploadFileRoute() {
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [storage, setStorage] = useState("local");
+  const { data: storageList } = useFilerStorages();
+  // only a storage that takes new uploads can be chosen here
+  const uploadTargets = (storageList?.storages ?? []).filter((s) => s.uploads_enabled);
   const [isPrivate, setIsPrivate] = useState(true);
   // filer_allow_public_uploads (on by default). Off means the server refuses any public upload, so the switch is
   // locked to Private here instead of letting the user find out after sending the file.
@@ -114,15 +118,18 @@ export function UploadFileRoute() {
           )}
         </div>
         <Select
-          label="Storage provider"
+          label="Storage"
           value={storage}
           onChange={(e) => {
             storageTouched.current = true;
             setStorage(e.target.value);
           }}
         >
-          <option value="local">local</option>
-          <option value="s3">s3</option>
+          {(uploadTargets.length ? uploadTargets.map((t) => t.title) : ["local"]).map((title) => (
+            <option key={title} value={title}>
+              {title}
+            </option>
+          ))}
         </Select>
         <TextInput
           label="Path"

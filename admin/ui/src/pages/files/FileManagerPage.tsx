@@ -9,6 +9,7 @@ export function FileManagerPage() {
       <RouteTabs
         items={[
           { to: "/files/browse", label: "Files" },
+          { to: "/files/storage", label: "Storage" },
           { to: "/files/settings", label: "Settings" },
         ]}
       />

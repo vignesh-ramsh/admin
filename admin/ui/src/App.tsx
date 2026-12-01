@@ -40,6 +40,7 @@ import { PruneAccessKeysRoute } from "./pages/access-keys/PruneAccessKeysRoute";
 import { FileManagerPage } from "./pages/files/FileManagerPage";
 import { FilerFilesTab } from "./pages/files/FilerFilesTab";
 import { FilerSettingsTab } from "./pages/files/FilerSettingsTab";
+import { FilerStoragesTab } from "./pages/files/FilerStoragesTab";
 import { UploadFileRoute } from "./pages/files/UploadFileRoute";
 import { FilePreviewRoute } from "./pages/files/FilePreviewRoute";
 
@@ -119,6 +120,7 @@ export default function App() {
             <Route path="upload" element={<UploadFileRoute />} />
             <Route path=":fileId" element={<FilePreviewRoute />} />
           </Route>
+          <Route path="storage" element={<FilerStoragesTab />} />
           <Route path="settings" element={<FilerSettingsTab />} />
         </Route>
 

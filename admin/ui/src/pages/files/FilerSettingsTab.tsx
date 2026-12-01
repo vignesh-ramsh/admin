@@ -6,7 +6,7 @@ import type { FilerSettingEntry, FilerAntivirusStatus } from "../../api/types";
 import { useAsync } from "../../hooks/useAsync";
 import { Button } from "../../components/Button";
 import { Badge } from "../../components/Badge";
-import { TextInput, TextArea, Select, Switch } from "../../components/Field";
+import { TextInput, TextArea, Switch } from "../../components/Field";
 import { LoadingBlock, ErrorBlock } from "../../components/States";
 import { useToast } from "../../components/Toast";
 import { useSaveShortcut } from "../../hooks/useSaveShortcut";
@@ -237,14 +237,16 @@ export function FilerSettingsTab() {
         <div className="rounded-lg border border-border bg-surface p-4">
           <h3 className="mb-3 text-sm font-semibold text-text">Storage</h3>
           <div className="flex flex-col gap-3.5">
-            <Select
-              label="Default storage provider"
-              value={(values["filer_default_storage"] as string) || "local"}
-              onChange={(e) => set("filer_default_storage", e.target.value)}
-            >
-              <option value="local">local</option>
-              <option value="s3">s3</option>
-            </Select>
+            <div className="flex items-start gap-2 rounded-md border border-border bg-neutral-50 px-3 py-2.5 text-[12.5px] text-text-muted dark:bg-neutral-900/50">
+              <Info size={14} className="mt-0.5 shrink-0" />
+              <span>
+                Where new files go (the default storage) and every S3 bucket and Crate vault are managed on the{" "}
+                <Link to="/files/storage" className="text-accent-600 hover:underline">
+                  Storage
+                </Link>{" "}
+                tab.
+              </span>
+            </div>
             <TextInput
               label="Local storage root"
               hint={
@@ -265,32 +267,6 @@ export function FilerSettingsTab() {
               placeholder="e.g. 60"
               onChange={(e) => set("filer_max_request_body_bytes", e.target.value)}
             />
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-border bg-surface p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-text">S3</h3>
-            <Badge>optional</Badge>
-          </div>
-          <div className="flex flex-col gap-3.5">
-            <TextInput label="Bucket" value={(values["filer_s3_bucket"] as string) ?? ""} onChange={(e) => set("filer_s3_bucket", e.target.value)} />
-            <TextInput label="Region" value={(values["filer_s3_region"] as string) ?? ""} onChange={(e) => set("filer_s3_region", e.target.value)} />
-            <TextInput
-              label="Endpoint URL"
-              hint="Override for S3-compatible services (MinIO, R2, Backblaze, ...)."
-              value={(values["filer_s3_endpoint_url"] as string) ?? ""}
-              onChange={(e) => set("filer_s3_endpoint_url", e.target.value)}
-            />
-            <div className="flex items-start gap-2 rounded-md border border-border bg-neutral-50 px-3 py-2.5 text-[12.5px] text-text-muted dark:bg-neutral-900/50">
-              <Info size={14} className="mt-0.5 shrink-0" />
-              <span>
-                The access key ID and secret access key are secrets, so they are not shown or edited in this console. Set them on the
-                server with <code className="font-mono">arc settings set filer_s3_access_key_id &lt;value&gt; --secret</code> and{" "}
-                <code className="font-mono">arc settings set filer_s3_secret_access_key &lt;value&gt; --secret</code>; check them with{" "}
-                <code className="font-mono">arc settings list --secrets</code>.
-              </span>
-            </div>
           </div>
         </div>
       </div>

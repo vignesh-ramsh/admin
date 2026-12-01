@@ -4,6 +4,7 @@ import { Search, RefreshCw, Plus } from "lucide-react";
 import { call } from "../../api/client";
 import type { FilerFileRow } from "../../api/types";
 import { useDebounce } from "../../hooks/useDebounce";
+import { useFilerStorages } from "../../hooks/useFilerStorages";
 import { usePageSearchFocus } from "../../hooks/usePageSearchFocus";
 import { useCursorList, type CursorPage } from "../../hooks/useCursorList";
 import { Button } from "../../components/Button";
@@ -28,6 +29,8 @@ export function FilerFilesTab() {
   const searchRef = usePageSearchFocus();
   const [status, setStatus] = useState("");
   const [storage, setStorage] = useState("");
+  const { data: storageList } = useFilerStorages();
+  const storageTitles = (storageList?.storages ?? []).map((s) => s.title);
   const [visibility, setVisibility] = useState("");
 
   const fetchPage = useCallback(
@@ -89,8 +92,11 @@ export function FilerFilesTab() {
         </Select>
         <Select value={storage} onChange={(e) => setStorage(e.target.value)} className="!w-auto">
           <option value="">All storage</option>
-          <option value="local">local</option>
-          <option value="s3">s3</option>
+          {storageTitles.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
         </Select>
         <Select value={visibility} onChange={(e) => setVisibility(e.target.value)} className="!w-auto">
           <option value="">Public + private</option>

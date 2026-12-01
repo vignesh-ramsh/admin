@@ -281,7 +281,7 @@ export interface FilerSettingEntry {
 export interface FilerFileRow {
   id: string;
   file_id: string;
-  storage: "local" | "s3";
+  storage: string;
   storage_key: string;
   original_filename: string;
   content_type: string;
@@ -378,4 +378,35 @@ export interface TrashRow {
 export interface TrashRowDetail extends TrashRow {
   drop_type: string;
   snapshot: Record<string, unknown>;
+}
+
+/** admin.list_filer_storages(): one named storage. `built_in` = local. Secrets appear only as the NAMES of
+ *  secret settings. */
+export interface FilerStorageEntry {
+  title: string;
+  kind: "local" | "s3" | "crate";
+  endpoint: string;
+  bucket: string;
+  region: string;
+  key_id_ref: string;
+  secret_ref: string;
+  redirect_always: boolean;
+  redirect_over_mb: number;
+  uploads_enabled: boolean;
+  options: Record<string, unknown>;
+  built_in: boolean;
+  files: number;
+  bytes: number;
+}
+
+export interface FilerStoragesResponse {
+  storages: FilerStorageEntry[];
+  secret_keys: string[];
+  default: string | null;
+}
+
+export interface FilerStorageTestResult {
+  ok: boolean;
+  detail: string;
+  ms: number;
 }

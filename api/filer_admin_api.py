@@ -14,7 +14,7 @@ already takes, just scoped to filer's own keys and shaped for a real
 form (bool -> checkbox, int -> number input, ...) rather than generic
 key/value/secret CRUD.
 
-The S3 credentials (`filer_s3_access_key_id`, `filer_s3_secret_access_key`) are
+Secrets (the keys a storage uses to reach S3 or Crate are named on the Storage page, not here) are
 secrets, and secrets are not handled by the admin console at all (see
 settings_api.py): they are neither listed here, not even as "configured", nor
 written here. They are set with `arc settings set <key> <value> --secret` and
@@ -44,11 +44,8 @@ _FILER_SETTINGS: dict[str, str] = {
     "filer_verify_content_type": "bool",  # on = an upload's first bytes must match the type it declares
     "filer_purge_after_days": "int",
     "filer_default_link_ttl_seconds": "int",
-    "filer_default_storage": "select:local,s3",
+    "filer_default_storage": "text",  # the TITLE of a storage (see filer_storage_admin_api)
     "filer_local_root": "text",
-    "filer_s3_bucket": "text",
-    "filer_s3_region": "text",
-    "filer_s3_endpoint_url": "text",
     "filer_max_request_body_bytes": "int",
     "filer_max_upload_request_bytes": "int",
     # uploads: how a file is received, and what the scanner may be sent
@@ -60,7 +57,7 @@ _FILER_SETTINGS: dict[str, str] = {
     "filer_upload_stale_minutes": "int",
     "filer_scan_max_bytes": "int",
     "filer_scan_timeout_seconds": "int",
-    # S3 and S3-compatible services
+    # tuning defaults for every S3 storage (each storage names its own bucket, address and secrets on the Storage page)
     "filer_s3_addressing_style": "select:auto,path,virtual",
     "filer_s3_checksum_mode": "select:auto,when_supported,when_required",
     "filer_s3_send_acl": "bool",
@@ -71,15 +68,13 @@ _FILER_SETTINGS: dict[str, str] = {
     "filer_s3_connect_timeout_seconds": "int",
     "filer_s3_read_timeout_seconds": "int",
     "filer_s3_max_attempts": "int",
-    "filer_s3_redirect_over_mb": "int",
-    "filer_s3_public_endpoint_url": "text",
 }
 
 
-# The S3 credentials. Not in _FILER_SETTINGS and never handled here: a write that names one is refused (see
+# Secrets. Not in _FILER_SETTINGS and never handled here: a write that names one is refused (see
 # set_filer_settings). Named explicitly, besides the kernel's own is_secret() check, so the refusal holds even
 # when the filer plugin is not loaded and has not declared them.
-_FILER_SECRET_KEYS = ("filer_s3_access_key_id", "filer_s3_secret_access_key")
+_FILER_SECRET_KEYS: tuple[str, ...] = ()  # no filer setting is a secret any more; arc.settings.is_secret() covers the rest
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
