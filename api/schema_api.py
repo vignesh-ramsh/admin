@@ -37,6 +37,7 @@ from pgdb.model import (
     load_patches_dir,
     load_schema_file,
     load_schemas_dir,
+    slugify_table_name,
 )
 
 from admin._paths import PLUGINS_ROOT, patches_dir, require_plugin_dir, schema_file_path, schemas_dir
@@ -281,6 +282,93 @@ async def delete_schema_file(plugin: str, name: str) -> dict:
         )
     path.unlink()
     return {"ok": True}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def rename_schema_file(plugin: str, name: str, new_name: str, confirm: bool = False) -> dict:
+    """Renames a table: the schema file AND the table in the database, data kept.
+
+    `confirm=False` only checks the request and says what would happen (the
+    UI shows that in its confirmation popup); `confirm=True` renames the file,
+    renames the table (pgdb.migrate's renames, one transaction) and reloads this
+    process's registry. The new schema file keeps the old file's content, so the
+    table keeps its fields, indexes and audit setting; edit the file afterwards
+    to change them. Refused while another schema or patch still points at the
+    old name (a REFERENCE or child-table target), which would stop the
+    application from booting."""
+    old_path = schema_file_path(plugin, name, kind="schemas")
+    new_path = schema_file_path(plugin, new_name, kind="schemas")
+    if not old_path.is_file():
+        arc.relay.throw(
+            f"no schema file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
+        )
+    if new_path.exists():
+        arc.relay.throw(
+            f"a schema file named '{new_name}.json' already exists for plugin '{plugin}'",
+            status=409,
+            code="conflict",
+        )
+    try:
+        current = load_schema_file(old_path, plugin=plugin)
+        new_table = slugify_table_name(new_name, system=current.system)
+    except (SchemaError, FieldError) as exc:
+        arc.relay.throw(str(exc), status=400, code="invalid_schema")
+    if new_table == current.table:
+        arc.relay.throw(
+            f"'{new_name}' gives the same table name '{new_table}' — nothing to rename",
+            status=400,
+            code="invalid_schema",
+        )
+    pointing = sorted(
+        f"{decl.source_path.name} ({decl.plugin}), field '{f.name}'"
+        for decl in [*_schemas_on_disk(), *_patches_on_disk()]
+        if decl.source_path != old_path
+        for f in decl.fields
+        if f.type in ("REFERENCE", "TABLE") and f.target in (name, current.table)
+    )
+    if pointing:
+        arc.relay.throw(
+            f"cannot rename '{current.table}': these still point at it: {'; '.join(pointing)}. "
+            f"Change their target first.",
+            status=409,
+            code="conflict",
+        )
+    result = {
+        "ok": True,
+        "renamed": False,
+        "old_table": current.table,
+        "new_table": new_table,
+        "message": f'Rename table "{current.table}" to "{new_table}"? The data is kept.',
+        "warnings": [],
+    }
+    if not confirm:
+        return result
+
+    async with arc.relay.lock(f"schema_apply:{current.table}"):
+        old_path.rename(new_path)
+        try:
+            async with arc.pgdb.acquire() as conn, psqldb_migrate.migration_lock(conn):
+                plan = await psqldb_migrate.build_plan(
+                    conn,
+                    _schemas_on_disk(),
+                    _patches_on_disk(),
+                    only_table=new_table,
+                    renames={current.table: new_table},
+                )
+                reference = psqldb_migrate.migration_reference()
+                await psqldb_migrate.apply_plan(conn, plan, reference=reference)
+        except psqldb_migrate.MigrationError as exc:
+            new_path.rename(old_path)
+            arc.relay.throw(str(exc), status=400, code="migration_error")
+        except Exception:
+            new_path.rename(old_path)
+            raise
+    psqldb_migrate.write_migration_file(PLUGINS_ROOT / plugin, plugin, plan, reference)
+    arc.pgdb.forget_schema_file(old_path)
+    arc.pgdb.reload_schema_file(new_path, plugin=plugin, is_patch=False)
+    result["renamed"] = True
+    result["warnings"] = plan.warnings
+    return result
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

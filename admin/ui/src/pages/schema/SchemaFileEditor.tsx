@@ -4,7 +4,7 @@ import type { ApplySchemaResult, SchemaField, SchemaFileContent, SchemaIndex, Ta
 import { Button, IconButton } from "../../components/Button";
 import { Badge } from "../../components/Badge";
 import { Select, Switch, TextInput } from "../../components/Field";
-import { ConfirmModal } from "../../components/Modal";
+import { ConfirmModal, Modal } from "../../components/Modal";
 import { useToast } from "../../components/Toast";
 import { useSaveShortcut } from "../../hooks/useSaveShortcut";
 import { Plus, Trash2 } from "lucide-react";
@@ -37,6 +37,11 @@ export function SchemaFileEditor({ plugin, kind, name, isNew, content, plugins, 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // Rename: first ask for the new name, then show what will happen (the API's
+  // own preview message) in a confirmation popup before anything is renamed.
+  const [renameTo, setRenameTo] = useState<string | null>(null);
+  const [renamePreview, setRenamePreview] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
   // The System toggle's PENDING target value — the switch never flips
   // directly on click; a confirm step always sits in between, in either
   // direction, since there's no supported way to migrate a table between
@@ -124,6 +129,41 @@ export function SchemaFileEditor({ plugin, kind, name, isNew, content, plugins, 
     }
   };
 
+  const previewRename = async () => {
+    if (!renameTo) return;
+    setRenaming(true);
+    try {
+      const preview = await call<{ message: string }>("rename_schema_file", {
+        plugin: selectedPlugin,
+        name: fileName,
+        new_name: renameTo,
+        confirm: false,
+      });
+      setRenamePreview(preview.message);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Cannot rename.");
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const doRename = async () => {
+    if (!renameTo) return;
+    setRenaming(true);
+    try {
+      await call("rename_schema_file", { plugin: selectedPlugin, name: fileName, new_name: renameTo, confirm: true });
+      toast.success(`Renamed "${fileName}" to "${renameTo}". The table keeps its data.`);
+      const newName = renameTo;
+      setRenameTo(null);
+      setRenamePreview(null);
+      onSaved(kind, newName, selectedPlugin);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to rename.");
+    } finally {
+      setRenaming(false);
+    }
+  };
+
   const addIndex = () => setIndexes([...(form.index ?? []), { key: "", fields: [] }]);
   const updateIndex = (i: number, patch: Partial<SchemaIndex>) => setIndexes((form.index ?? []).map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
   const removeIndex = (i: number) => setIndexes((form.index ?? []).filter((_, idx) => idx !== i));
@@ -162,6 +202,11 @@ export function SchemaFileEditor({ plugin, kind, name, isNew, content, plugins, 
               Cancel
             </Button>
           )}
+          {!isNew && !isPatch && (
+            <Button variant="ghost" size="sm" onClick={() => setRenameTo(fileName)}>
+              Rename
+            </Button>
+          )}
           {!isNew && (
             <Button
               variant="ghost"
@@ -179,6 +224,36 @@ export function SchemaFileEditor({ plugin, kind, name, isNew, content, plugins, 
         </div>
       </div>
 
+      {renameTo !== null && renamePreview === null && (
+        <Modal
+          title="Rename table"
+          onClose={() => setRenameTo(null)}
+          size="sm"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setRenameTo(null)} disabled={renaming}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={previewRename} loading={renaming} disabled={!renameTo || renameTo === fileName}>
+                Continue
+              </Button>
+            </>
+          }
+        >
+          <p className="mb-2 text-sm text-text-muted">New name for the table (the file name; the table name is made from it).</p>
+          <TextInput value={renameTo} onChange={(e) => setRenameTo(e.target.value)} autoFocus />
+        </Modal>
+      )}
+      {renameTo !== null && renamePreview !== null && (
+        <ConfirmModal
+          title="Rename table"
+          message={renamePreview}
+          confirmLabel="Rename"
+          loading={renaming}
+          onConfirm={doRename}
+          onClose={() => setRenamePreview(null)}
+        />
+      )}
       {confirmingDelete && (
         <ConfirmModal
           title="Delete file"
