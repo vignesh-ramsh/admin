@@ -156,11 +156,13 @@ async def commit_import(job_id: str) -> dict:
     writing to the target table — everything before this point (staging,
     precheck, reviewing errors, optionally replacing the file) is
     reversible; this isn't."""
-    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction"])
+    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "table"])
     if job is None:
         arc.relay.throw("no such import job", status=404, code="not_found")
     if job["direction"] != "Import":
         arc.relay.throw("not an import job", status=409, code="wrong_direction")
+    # start_import vetted the table, but the job row is plain data: re-check where it is consumed.
+    _require_not_protected(job["table"])
     if job["status"] != "PendingReview":
         arc.relay.throw(
             f"job is '{job['status']}' — only a job awaiting review can be committed", status=409, code="not_pending_review"
@@ -185,11 +187,12 @@ async def replace_import_file(job_id: str, file: str) -> dict:
     publicly, and admin deliberately never reaches around another
     plugin's API to touch storage directly (see admin/__init__.py's own
     module docstring)."""
-    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "file"])
+    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "file", "table"])
     if job is None:
         arc.relay.throw("no such import job", status=404, code="not_found")
     if job["direction"] != "Import":
         arc.relay.throw("not an import job", status=409, code="wrong_direction")
+    _require_not_protected(job["table"])
     if job["status"] not in _REPLACEABLE_STATUSES:
         arc.relay.throw(
             f"job is '{job['status']}' — the file can only be replaced while {sorted(_REPLACEABLE_STATUSES)}",
@@ -236,11 +239,12 @@ async def resume_import(job_id: str) -> dict:
     genuinely resumable terminal state, guarding a double-click or a
     second browser tab against launching two overlapping runs of the same
     job."""
-    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction"])
+    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "table"])
     if job is None:
         arc.relay.throw("no such import job", status=404, code="not_found")
     if job["direction"] != "Import":
         arc.relay.throw("not an import job", status=409, code="wrong_direction")
+    _require_not_protected(job["table"])
     if job["status"] not in _RESUMABLE_STATUSES:
         arc.relay.throw(
             f"job is '{job['status']}' — only {sorted(_RESUMABLE_STATUSES)} jobs can be resumed",

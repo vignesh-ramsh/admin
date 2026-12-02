@@ -45,6 +45,7 @@ from typing import Any, AsyncIterator, Final
 import arc
 
 from admin._coerce import CoercionError, coerce_value
+from admin._dataops import require_not_protected
 from admin._pagination import cursor_page
 from admin.jobs._file_reading import read_all_rows
 
@@ -279,6 +280,21 @@ async def _ensure_row_bookkeeping(job: dict) -> None:
     await arc.relay.save(JOB_TABLE, {"id": job["id"], "stats": {"total": row_number, "succeeded": 0, "failed": 0}})
 
 
+async def _refuse_protected_table(job: dict[str, Any]) -> bool:
+    """True (and the job marked Failed) when the job's target table is one the Data Browser may not
+    write. start_import checks this too, but the job row is plain data that the background phases
+    read back, so the check has to sit where the table is finally used."""
+    try:
+        require_not_protected(job["table"])
+    except Exception as exc:  # noqa: BLE001 - relay.throw raises its own error type; any refusal marks the job Failed
+        logger.error(f"import job {job['id']} refused: {exc}")
+        await arc.relay.save(
+            JOB_TABLE, {"id": job["id"], "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}
+        )
+        return True
+    return False
+
+
 async def _run_import_stage(job_id: str) -> None:
     """Queued -> PendingReview (or Failed, if staging itself blows up —
     e.g. the target table was dropped after start_import validated it).
@@ -286,6 +302,8 @@ async def _run_import_stage(job_id: str) -> None:
     job = await arc.relay.get(JOB_TABLE, job_id, arc.relay.all_columns(JOB_TABLE))
     if job is None:
         logger.error(f"import job {job_id} vanished before staging could run")
+        return
+    if await _refuse_protected_table(job):
         return
 
     await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running", "started_at": arc.tz.utcnow()})
@@ -340,6 +358,8 @@ async def _run_import_commit(job_id: str) -> None:
     job = await arc.relay.get(JOB_TABLE, job_id, arc.relay.all_columns(JOB_TABLE))
     if job is None:
         logger.error(f"import job {job_id} vanished before commit could run")
+        return
+    if await _refuse_protected_table(job):
         return
 
     try:

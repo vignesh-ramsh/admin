@@ -36,6 +36,13 @@ PROTECTED_WRITE_TABLES = frozenset(
         # used_at/token_hash by hand and forge either one for any user.
         "_password_resets",
         "_impersonation_tickets",
+        # The import job state machine. `_data_import_export_job.table` names the table the
+        # commit phase writes to, and `.status` decides whether it may run — a raw save_row()
+        # that hand-builds a PendingReview job (or a `_data_import_row`) would aim the commit
+        # at a protected table, which only start_import's own check ever vetted. Only the
+        # import/export endpoints and background jobs write these (via arc.relay directly).
+        "_data_import_export_job",
+        "_data_import_row",
     }
 )
 READ_ERRORS = (SchemaError, ValidationError, arc.relay.QueryError, PaginationError)
