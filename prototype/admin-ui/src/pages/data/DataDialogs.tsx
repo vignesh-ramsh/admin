@@ -35,7 +35,7 @@ export function ApiDialog({ table, filters, search, orderBy, onClose }: { table:
 
 /* ---------- export: a background data job ---------- */
 
-export function ExportDialog({ table, matching, selected, visibleCols, allCols, onClose, onStart }: { table: string; matching: number; selected: number; visibleCols: number; allCols: number; onClose: () => void; onStart: (summary: string) => void }) {
+export function ExportDialog({ table, matching, selected, visibleCols, allCols, onClose, onStart }: { table: string; matching: number; selected: number; visibleCols: number; allCols: number; onClose: () => void; onStart: (summary: string, info: { format: "csv" | "xlsx"; count: number | null; allColumns: boolean }) => void }) {
   const [format, setFormat] = useState<"csv" | "xlsx">("csv");
   const [scope, setScope] = useState<"view" | "selected" | "all">(selected ? "selected" : "view");
   const [cols, setCols] = useState<"visible" | "all">("visible");
@@ -50,7 +50,7 @@ export function ExportDialog({ table, matching, selected, visibleCols, allCols, 
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<Download size={14} />} onClick={() => onStart(`${count === null ? "All rows" : plural(count, "row")} as ${format.toUpperCase()}`)}>Start export</Button>
+          <Button variant="primary" icon={<Download size={14} />} onClick={() => onStart(`${count === null ? "All rows" : plural(count, "row")} as ${format.toUpperCase()}`, { format, count, allColumns: cols === "all" })}>Start export</Button>
         </>
       }
     >
@@ -86,7 +86,9 @@ function parseCsv(text: string): string[][] {
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export function ImportDialog({ table, fields, onClose, onDone }: { table: TableInfo; fields: SchemaField[]; onClose: () => void; onDone: (summary: string) => void }) {
+export interface ImportInfo { file: string; mode: "insert" | "update" | "upsert"; total: number; failed: number; mapping: Record<string, string>; errors: { row: number; message: string; raw: Record<string, string> }[] }
+
+export function ImportDialog({ table, fields, onClose, onDone }: { table: TableInfo; fields: SchemaField[]; onClose: () => void; onDone: (summary: string, info: ImportInfo) => void }) {
   const [step, setStep] = useState<"upload" | "map" | "check">("upload");
   const [fileName, setFileName] = useState("");
   const [grid, setGrid] = useState<string[][]>([]);
@@ -143,7 +145,7 @@ export function ImportDialog({ table, fields, onClose, onDone }: { table: TableI
         ) : step === "check" ? (
           <>
             <Button variant="ghost" onClick={() => setStep("map")}>Back to mapping</Button>
-            <Button variant="primary" icon={<Check size={14} />} onClick={() => onDone(`${plural(body.length - new Set(problems.map((p) => p.row)).size, "row")} ${mode === "insert" ? "inserted" : mode === "update" ? "updated" : "upserted"}`)}>
+            <Button variant="primary" icon={<Check size={14} />} onClick={() => onDone(`${plural(body.length - new Set(problems.map((p) => p.row)).size, "row")} ${mode === "insert" ? "inserted" : mode === "update" ? "updated" : "upserted"}`, { file: fileName, mode, total: body.length, failed: new Set(problems.map((p) => p.row)).size, mapping: Object.fromEntries(Object.entries(mapping).filter(([, v]) => v)), errors: problems.map((p) => ({ row: p.row, message: p.msg, raw: Object.fromEntries(header.map((h, k) => [h, body[p.row - 2]?.[k] ?? ""])) })) })}>
               Commit {formatNumber(body.length - new Set(problems.map((p) => p.row)).size)} valid rows
             </Button>
           </>

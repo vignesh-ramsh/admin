@@ -1,6 +1,6 @@
 # ARC Admin — UI prototype
 
-A working, responsive redesign of the admin console. It goes deep on **Data Browser** and **Schema Builder**, and runs on the console's **real theme engine**: `admin/ui/src/theme/ThemeContext.tsx`, `color.ts` and `presets.ts` are imported as they are, not copied.
+A working, responsive redesign of the whole admin console: Health, Data Browser, Schema Builder, Import/Export, Trash, Users, Roles, Sessions, Access Keys, File Manager, Jobs and Settings. It goes deepest on **Data Browser** and **Schema Builder**, and runs on the console's **real theme engine**: `admin/ui/src/theme/ThemeContext.tsx`, `color.ts` and `presets.ts` are imported as they are, not copied.
 
 ```bash
 cd prototype/admin-ui
@@ -9,7 +9,7 @@ npm run dev        # http://localhost:5173
 npm run build      # static build in dist/ (relative asset paths)
 ```
 
-All data is sample data, held in memory. Schema drafts, views, pins, density and theme choice are kept in `localStorage`.
+All data is sample data, held in memory. Pages share it: a user edited in Users is the same `_users` row Data Browser shows, and a deleted row is the one in Trash. Schema drafts, views, pins, density, tab choices and theme are kept in `localStorage`.
 
 ## What was holding the current UI back
 
@@ -26,7 +26,8 @@ The current console works and is consistent. It reads as "average" for a few con
 ### Shell
 - A sidebar that collapses to a 60px rail (⌘B), and becomes a drawer below 768px. An environment marker (production · acme-hq) is always visible.
 - **Command palette** (⌘K): fuzzy search over pages, every table, every schema file, actions and themes.
-- `?` shows every shortcut. `G` then `D`/`S`/`O` jumps between pages.
+- `?` shows every shortcut. `G` then a letter jumps between pages: `D` data, `S` schema, `O` health, `I` import/export, `U` users, `R` roles, `K` access keys, `F` files, `J` jobs.
+- Sidebar badges are live: imports/exports in progress, failed job runs in the last 24 hours, infected uploads.
 - Breadcrumbs show the current table or schema file.
 
 ### Theme (same engine)
@@ -86,6 +87,28 @@ The current console works and is consistent. It reads as "average" for a few con
 - **New file:** schema or patch, with templates (Blank, Lookup, Person, Transaction) and a preview of the physical table name. **Rename** shows which tables and references it will move. **Delete** is blocked while other tables still reference the file.
 - Applying a schema updates the Data Browser straight away; the two screens share one workspace.
 
+### The other pages
+
+Every page uses one list kit (`pages/kit.tsx`): a page frame, toolbar with search (`/`) and filter pills that carry counts, a sortable table that turns into cards on phones, a fixed bulk bar, detail sheets, and confirmations that ask you to type a name only when the action is risky. Fields and rules follow the real admin API.
+
+- **Health** lists what needs a look, all from live state: unmigrated schema files, drafts, running imports, scheduled tasks whose last run failed, infected uploads, access keys about to expire.
+- **Import / Export.** Running jobs advance live with progress bars. Filter by status or direction. A job's sheet shows the per-row errors (expand the raw row, copy them as CSV), the column mapping or export filters, and "Run again". Starting an import or export in Data Browser files a job here, and the toast links to it.
+- **Trash.** Rows from every table, grouped by day, each with its purge countdown. Before restoring, it checks what would break: a unique value since reused by a live row, or a reference to a row that's gone (offering "Restore both" when that row is also in Trash). Bulk restore runs in dependency order. Deleting in Data Browser lands here, and Undo there respects a restore made here.
+- **Users.** Search, status and role filters, bulk activate/deactivate/sign out. The user sheet has Profile (max sessions, allowed IP/CIDR chips, unlock, reset password), Roles (you can't drop your own Superuser), Sessions and Access keys. "Add user" validates the email, generates a password and ends on a copyable summary.
+- **Roles.** Cards with member avatars. A role's sheet edits its description and members (with undo) and lists the keys scoped to it. Deleting a role in use asks for its name and strips it from users and key scopes.
+- **Sessions.** Active, expired and revoked, by browser or API client, with "online now", "this browser" and an optional group-by-user view with "sign out everywhere".
+- **Access keys.** Keys show prefix, owner, scopes, last use and expiry (keys that never expire are flagged). Create and rotate pick scopes from the owner's own roles (never Superuser), then reveal the key once, masked, with a copyable `ARC_API_KEY=` line and an "I've stored it" check. Revoking a key used in the last day asks for its label.
+- **File Manager.**
+  - *Files:* grid or list view, type, access and scan filters. Each file's sheet shows a preview, the rows that use it, its storage key and checksum, and signed links for private files.
+  - *Uploads:* drag and drop, checked against the size and type limits, then scanned.
+  - *Storage:* local, S3 and Crate backends, each with usage, a connection test, secrets referenced by setting name, and a default switch. A storage still holding files can't be deleted.
+  - *Settings:* antivirus, upload limits, allowed types, retention. These are the same `filer_*` keys the Settings page lists, kept in sync both ways.
+- **Jobs.** Stat tiles cover the last 24 hours. Scheduled tasks show their cron in plain English, the next run in UTC and a strip of recent runs. A task's sheet lists the next five runs and a duration chart. The execution log filters by result, task, trigger and worker, and each run's sheet shows the traceback. "Run now", "Run a task" and a **cron helper** let you test an expression against its next runs.
+- **Settings.** "Your appearance" picks a theme preset and opens the theme studio. Below it, every runtime setting by module, filterable to Changed or Server-only:
+  - Each row shows the value in its unit, with a readable form ("72 hours = 3 days") and the default when changed. Booleans toggle in place, with undo.
+  - The edit sheet validates by type, offers "Use default", and records a note on *why* a setting has its value.
+  - Server-only and secret settings show the exact `arc settings set` command instead of an input.
+
 ### Responsive
 Built for 360px phones up to wide desktops:
 
@@ -112,7 +135,13 @@ src/
   ui/            Button, Badge, Inputs, Popover (sheet on phones), Dialog/Sheet, Tabs, Toast, Code
   pages/data/    DataBrowser, DataGrid, RowPanel, Filters, TableExplorer, Columns, DataDialogs, cells, model
   pages/schema/  SchemaBuilder, FieldList, Inspector, Panels (indexes, relations, JSON, review), Files, logic, rows
-  pages/other/   Overview (Health), Placeholder
-  data/          schemas (on-disk JSON shapes), db (seeded sample rows), workspace (shared state + routing)
+  pages/kit.tsx  Shared list-page kit: PageFrame, Toolbar, FilterPills, DataTable, BulkBar, SheetFrame, Confirm…
+  pages/other/   Overview (Health)
+  pages/datajobs/ Import / Export
+  pages/trash/   Trash
+  pages/access/  Users, Roles, Sessions, AccessKeys, common (password, chips, role pills)
+  pages/system/  Files, Jobs, Settings, cron (parser, next runs, plain-English schedules)
+  data/          schemas (on-disk JSON shapes), db (seeded sample rows), workspace (shared state + routing),
+                 admin (users, roles, sessions, keys, data jobs, trash, files, storages, job log, settings)
   lib/           fieldTypes, format, hooks
 ```

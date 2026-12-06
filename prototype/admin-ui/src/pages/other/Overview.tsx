@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import { Activity, ArrowLeftRight, ArrowRight, CircleCheck, Database, FileCode2, Lock, Pencil, Plus, Puzzle, Rows3, Table2, Trash2 } from "lucide-react";
+import { Activity, ArrowLeftRight, ArrowRight, CircleCheck, CircleX, KeyRound, ShieldX, Database, FileCode2, Lock, Pencil, Plus, Puzzle, Rows3, Table2, Trash2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { formatNumber, initials, plural, relativeTime, NOW } from "../../lib/format";
 import { useLocalState } from "../../lib/hooks";
 import { ADMINS } from "../../data/db";
+import { filesStore, focusStore, isLive, jobsStore, keyState, keysStore, logStore, scheduledStore } from "../../data/admin";
 import { PLUGINS, type SchemaFile } from "../../data/schemas";
 import { fileKey, useWorkspace } from "../../data/workspace";
 import { useTables } from "../data/model";
@@ -32,11 +33,22 @@ export function Overview() {
   const unmigrated = files.filter((f) => !f.applied);
   const draftKeys = Object.keys(drafts);
   const totalRows = tables.reduce((n, t) => n + (t.applied ? t.count : 0), 0);
+  const liveJobs = jobsStore.use().filter((j) => isLive(j.status));
+  const log = logStore.use();
+  const sched = scheduledStore.use();
+  // A schedule whose most recent run failed — not every failure ever logged.
+  const lastFailures = sched.map((s) => log.find((r) => r.task_name === s.task_name && r.status !== "running")).filter((r): r is NonNullable<typeof r> => r?.status === "failed");
+  const infected = filesStore.use().filter((f) => f.status === "infected");
+  const expiring = keysStore.use().filter((k) => keyState(k) === "expiring");
+  const problems = lastFailures.length + (infected.length ? 1 : 0);
 
   const attention = [
     ...unmigrated.map((f) => ({ key: fileKey(f), icon: FileCode2, title: `${f.name} is on disk but not migrated`, detail: `${f.plugin} · ${f.content.fields.length} fields · no table yet`, action: "Review", run: () => openSchema(fileKey(f)) })),
     ...(draftKeys.length ? [{ key: "drafts", icon: Pencil, title: `${plural(draftKeys.length, "schema draft")} waiting in this browser`, detail: draftKeys.map((k) => k.split("/").pop()).join(", "), action: "Open", run: () => openSchema(draftKeys[0]) }] : []),
-    { key: "import", icon: ArrowLeftRight, title: "Import into customer is 64% done", detail: "upsert · 1,240 of 1,936 rows · started 3 min ago", action: "View", run: () => go("data-jobs") },
+    ...liveJobs.map((j) => ({ key: j.id, icon: ArrowLeftRight, title: j.status === "Queued" ? `${j.direction} of ${j.table} is queued` : `${j.direction} ${j.direction === "Import" ? "into" : "of"} ${j.table} is ${Math.floor((j.processed / Math.max(1, j.total ?? 0)) * 100)}% done`, detail: j.status === "Queued" ? `${j.format ?? j.import_type ?? ""} · starts when the job ahead of it finishes · by ${j.created_by}` : `${j.import_type ?? j.format ?? ""} · ${formatNumber(j.processed)} of ${formatNumber(j.total ?? 0)} rows · by ${j.created_by}`, action: "View", run: () => { focusStore.set({ kind: "job", id: j.id }); go("data-jobs"); } })),
+    ...lastFailures.map((r) => ({ key: r.id, icon: CircleX, tone: "danger" as const, title: `${r.task_name} failed ${relativeTime(r.started_at)}`, detail: r.error?.split("\n").pop() ?? "", action: "Look", run: () => { focusStore.set({ kind: "run", id: r.id }); go("jobs"); } })),
+    ...(infected.length ? [{ key: "infected", icon: ShieldX, tone: "danger" as const, title: `${plural(infected.length, "upload")} failed the antivirus scan`, detail: infected.map((f) => f.original_filename).join(", "), action: "Review", run: () => go("files") }] : []),
+    ...(expiring.length ? [{ key: "keys", icon: KeyRound, title: `${plural(expiring.length, "access key")} expire${expiring.length === 1 ? "s" : ""} within two weeks`, detail: expiring.map((k) => k.label).join(", "), action: "Rotate", run: () => go("access-keys") }] : []),
   ];
 
   return (
@@ -48,8 +60,8 @@ export function Overview() {
             <p className="mt-1 text-[13px] text-text-muted">production · acme-hq · {plural(tables.length, "table")}, {formatNumber(totalRows)} rows across {plural(byPlugin.length, "plugin")}</p>
           </div>
           <span className="flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-[13px] font-medium">
-            <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-50" /><span className="relative inline-flex h-2 w-2 rounded-full bg-success" /></span>
-            All systems normal
+            <span className="relative flex h-2 w-2"><span className={cn("absolute inline-flex h-full w-full animate-ping rounded-full opacity-50", problems ? "bg-danger" : "bg-success")} /><span className={cn("relative inline-flex h-2 w-2 rounded-full", problems ? "bg-danger" : "bg-success")} /></span>
+            {problems ? `${plural(problems, "problem")} to look at` : "All systems normal"}
           </span>
         </header>
 
@@ -58,7 +70,7 @@ export function Overview() {
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
             {attention.map((a) => (
               <li key={a.key} className="flex items-center gap-3 px-4 py-3">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning-bg text-warning"><a.icon size={15} /></span>
+                <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", "tone" in a && a.tone === "danger" ? "bg-danger-bg text-danger" : "bg-warning-bg text-warning")}><a.icon size={15} /></span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13.5px] font-medium">{a.title}</p>
                   <p className="truncate text-[12.5px] text-text-faint">{a.detail}</p>

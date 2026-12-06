@@ -14,6 +14,8 @@ import { CommandPalette } from "./CommandPalette";
 import { ThemeMenu } from "./ThemeMenu";
 import { ThemeStudio } from "./ThemeStudio";
 import { ShortcutsDialog } from "./Shortcuts";
+import { OPEN_THEME_STUDIO } from "../pages/system/Settings";
+import { useNavBadges } from "./badges";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { page, go } = useWorkspace();
@@ -33,6 +35,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const gPressed = useRef(0);
 
   useEffect(() => setDrawer(false), [page]);
+  useEffect(() => {
+    const open = () => setStudio(true);
+    window.addEventListener(OPEN_THEME_STUDIO, open);
+    return () => window.removeEventListener(OPEN_THEME_STUDIO, open);
+  }, []);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -57,7 +64,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       } else if (e.key === "g") {
         gPressed.current = Date.now();
       } else if (Date.now() - gPressed.current < 900) {
-        const map: Record<string, Page> = { d: "data", s: "schema", o: "overview", u: "users", i: "data-jobs" };
+        const map: Record<string, Page> = { d: "data", s: "schema", o: "overview", u: "users", i: "data-jobs", r: "roles", k: "access-keys", f: "files", j: "jobs" };
         if (map[e.key]) {
           e.preventDefault();
           go(map[e.key]);
@@ -161,6 +168,7 @@ function Breadcrumbs({ page }: { page: Page }) {
 
 function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mode: "rail" | "full"; onToggle: () => void; onSearch: () => void; onTheme: () => void; onHelp: () => void; closeLabel?: string }) {
   const { page, go } = useWorkspace();
+  const badges = useNavBadges();
   const rail = mode === "rail";
   const [menu, setMenu] = useState(false);
   const userBtn = useRef<HTMLButtonElement>(null);
@@ -197,6 +205,7 @@ function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mo
             <div className="flex flex-col gap-px">
               {g.items.map((it) => {
                 const active = it.page === page;
+                const badge = badges[it.page];
                 return (
                   <button
                     key={it.page}
@@ -214,8 +223,8 @@ function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mo
                     {active && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-accent-action" aria-hidden="true" />}
                     <it.icon size={16} className={cn("shrink-0", active ? "text-accent-700 dark:text-accent-300" : "text-text-faint group-hover:text-text-muted")} />
                     {!rail && <span className="min-w-0 flex-1 truncate text-left">{it.label}</span>}
-                    {!rail && it.badge && <span className="rounded-full bg-accent-action px-1.5 text-[11px] font-semibold leading-[18px] text-accent-fg">{it.badge}</span>}
-                    {rail && it.badge && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent-action ring-2 ring-surface" />}
+                    {!rail && badge && <span title={badge.title} className={cn("tnum rounded-full px-1.5 text-[11px] font-semibold leading-[18px]", badge.tone === "danger" ? "bg-danger text-white" : "bg-accent-action text-accent-fg")}>{badge.n}</span>}
+                    {rail && badge && <span className={cn("absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-surface", badge.tone === "danger" ? "bg-danger" : "bg-accent-action")} />}
                   </button>
                 );
               })}

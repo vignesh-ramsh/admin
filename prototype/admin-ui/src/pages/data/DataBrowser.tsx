@@ -22,6 +22,7 @@ import { AddFilter, FilterChip, newCondition } from "./Filters";
 import { ApiDialog, BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog } from "./DataDialogs";
 import { EMPTY_QUERY, getRows, newRowId, runQuery, setRows, subtitleField, SYSTEM_COLUMNS, titleField, toApiFilters, useRows, useTables, type Condition, type Query, type TableInfo } from "./model";
 import { RowPanel } from "./RowPanel";
+import { addJob, focusStore, trashRows, trashStore, untrash, TRASH_DAYS } from "../../data/admin";
 import { TableExplorer } from "./TableExplorer";
 
 interface SavedView {
@@ -52,7 +53,7 @@ const sameQuery = (a: Query, b: Query) =>
   JSON.stringify(a.conditions.map(({ field, op, value }) => [field, op, value])) === JSON.stringify(b.conditions.map(({ field, op, value }) => [field, op, value]));
 
 export function DataBrowser() {
-  const { dataTable, openTable, pendingRow, clearPendingRow, openSchema, go } = useWorkspace();
+  const { dataTable, openTable, pendingRow, clearPendingRow, pendingDialog, clearPendingDialog, openSchema, go } = useWorkspace();
   const tables = useTables();
   const toast = useToast();
   const phone = usePhone();
@@ -122,11 +123,15 @@ export function DataBrowser() {
     setOpenRow(null);
   }, [table.table]);
   useEffect(() => {
+    if (pendingDialog) {
+      setDialog(pendingDialog);
+      clearPendingDialog();
+    }
     if (pendingRow) {
       setOpenRow(pendingRow);
       clearPendingRow();
     }
-  }, [pendingRow, clearPendingRow]);
+  }, [pendingRow, clearPendingRow, pendingDialog, clearPendingDialog]);
 
   // Page-level keys. Bare letters never fire while typing.
   useEffect(() => {
@@ -174,11 +179,25 @@ export function DataBrowser() {
 
   const doDelete = (ids: string[]) => {
     const before = getRows(table.table);
+    const trashed = trashRows(table.table, before.filter((r) => ids.includes(r.id)));
     setRows(table.table, before.filter((r) => !ids.includes(r.id)));
     setSelected(new Set());
     if (openRow && ids.includes(openRow)) setOpenRow(null);
     setDialog(null);
-    toast.success(`${plural(ids.length, "row")} moved to Trash`, undefined, { label: "Undo", run: () => setRows(table.table, before) });
+    toast.success(`${plural(ids.length, "row")} moved to Trash`, `Restorable for ${TRASH_DAYS} days.`, {
+      label: "Undo",
+      run: () => {
+        // Only what's still in Trash comes back (it may have been restored from the Trash page already),
+        // in its old place, without undoing edits made since.
+        const still = new Set(trashStore.get().filter((t) => trashed.includes(t.id)).map((t) => t.row.id));
+        if (!still.size) return toast.info("Already restored", "Nothing left in Trash to bring back.");
+        const now = getRows(table.table);
+        const cur = new Map(now.map((r) => [r.id, r]));
+        const was = new Set(before.map((r) => r.id));
+        setRows(table.table, [...now.filter((r) => !was.has(r.id)), ...before.flatMap((r) => (cur.has(r.id) ? [cur.get(r.id)!] : still.has(r.id) ? [r] : []))]);
+        untrash(trashed);
+      },
+    });
   };
 
   const sortLabel = query.sort ? `${query.sort.field} ${query.sort.desc ? "↓" : "↑"}` : null;
@@ -448,8 +467,8 @@ export function DataBrowser() {
       </Popover>
 
       {dialog === "api" && <ApiDialog table={table.table} filters={toApiFilters(query.conditions)} search={query.search.trim().split(/\s+/).filter(Boolean)} orderBy={[query.sort ? `${query.sort.desc ? "-" : ""}${query.sort.field}` : "-id"]} onClose={() => setDialog(null)} />}
-      {dialog === "export" && <ExportDialog table={table.table} matching={result.length} selected={selected.size} visibleCols={columns.length} allCols={allCols.length} onClose={() => setDialog(null)} onStart={(s) => { setDialog(null); toast.info("Export queued", s, { label: "View job", run: () => go("data-jobs") }); }} />}
-      {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onDone={(s) => { setDialog(null); toast.success("Import committed", s); }} />}
+      {dialog === "export" && <ExportDialog table={table.table} matching={result.length} selected={selected.size} visibleCols={columns.length} allCols={allCols.length} onClose={() => setDialog(null)} onStart={(s, info) => { setDialog(null); const job = addJob({ table: table.table, direction: "Export", format: info.format, fields: (info.allColumns ? allCols : columns).map((f) => f.name), filters: toApiFilters(query.conditions), total: info.count }); toast.info("Export queued", s, { label: "View job", run: () => { focusStore.set({ kind: "job", id: job.id }); go("data-jobs"); } }); }} />}
+      {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onDone={(s, info) => { setDialog(null); const job = addJob({ table: table.table, direction: "Import", status: info.failed ? "CompletedWithErrors" : "Completed", file: info.file, import_type: info.mode, on_error: "skip", mapping: info.mapping, total: info.total, processed: info.total, failed: info.failed, errors: info.errors.map((e) => ({ row_number: e.row, error: e.message, raw: e.raw })), started_at: NOW.toISOString(), finished_at: NOW.toISOString() }); toast.success("Import committed", s, { label: info.failed ? "See errors" : "View job", run: () => { focusStore.set({ kind: "job", id: job.id }); go("data-jobs"); } }); }} />}
       {dialog === "bulk" && (
         <BulkEditDialog
           fields={table.fields}

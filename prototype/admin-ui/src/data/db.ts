@@ -73,9 +73,18 @@ function recent(r: () => number, days: number) {
 function nameAt(i: number) {
   return `${FIRST[(i * 7) % FIRST.length]} ${LAST[(i * 11 + Math.floor(i / FIRST.length)) % LAST.length]}`;
 }
-function emailOf(name: string, domain = "example.com") {
+/** _users row k — the five console admins come first, so the person
+ *  signed in (Alex Morgan) is a real user everywhere. */
+export function userNameAt(k: number) {
+  return k < ADMINS.length ? ADMINS[k] : nameAt(k + 3);
+}
+export function emailOf(name: string, domain = "example.com") {
   return name.toLowerCase().replace(/[^a-z ]/g, "").replace(" ", ".") + "@" + domain;
 }
+
+/** Rows past the seeded list (trash snapshots) get departments that no longer exist. */
+const FORMER_DEPTS: [string, string][] = [["TRV", "Travel Desk"], ["EVT", "Events"], ["PRT", "Partnerships"]];
+const deptAt = (i: number) => DEPARTMENTS[i] ?? FORMER_DEPTS[(i - DEPARTMENTS.length) % FORMER_DEPTS.length];
 
 function valueFor(table: string, f: SchemaField, i: number, r: () => number, row: Row): unknown {
   const nm = f.name;
@@ -89,18 +98,21 @@ function valueFor(table: string, f: SchemaField, i: number, r: () => number, row
     if (!f.required && r() < 0.12) return null;
     return rowId(tt, Math.floor(r() * (COUNTS[tt] ?? 1)));
   }
+  if (table === "_users" && i < ADMINS.length && nm === "status") return "Active";
+  if (table === "_sessions" && nm === "expires_at") return new Date(NOW + (i % 8 === 6 ? -1 - r() * 9 : 0.2 + r() * 13) * 86400000).toISOString();
+  if (table === "_sessions" && nm === "session_type") return i % 5 === 3 ? "api" : "browser";
   switch (nm) {
     case "employee_code": return `EMP-${1040 + i}`;
-    case "full_name": return nameAt(i + (table === "_users" ? 3 : 0));
+    case "full_name": return table === "_users" ? userNameAt(i) : nameAt(i);
     case "contact_name": return nameAt(i * 3 + 17);
-    case "email": return emailOf(nameAt(i + (table === "_users" ? 3 : 0)));
-    case "user_email": return emailOf(nameAt(Math.floor(r() * 26) + 3));
+    case "email": return emailOf(table === "_users" ? userNameAt(i) : nameAt(i));
+    case "user_email": return emailOf(userNameAt(i < 10 ? i % 5 : Math.floor(r() * 26)));
     case "contact_email": return `ap@${COMPANIES[i % COMPANIES.length].toLowerCase().split(" ")[0]}.example`;
     case "phone": return r() < 0.5 ? `+1 555 01${pad(Math.floor(r() * 100), 2)}` : `+91 98${pad(Math.floor(r() * 1e8), 8)}`;
-    case "code": return table === "department" ? DEPARTMENTS[i][0] : `WH-${CITIES[i].slice(0, 3).toUpperCase()}`;
+    case "code": return table === "department" ? deptAt(i)[0] : `WH-${CITIES[i % CITIES.length].slice(0, 3).toUpperCase()}`;
     case "name":
-      if (table === "department") return DEPARTMENTS[i][1];
-      if (table === "warehouse") return `${CITIES[i]} DC`;
+      if (table === "department") return deptAt(i)[1];
+      if (table === "warehouse") return `${CITIES[i % CITIES.length]} DC`;
       if (table === "product") return `${PRODUCTS[i % PRODUCTS.length]}${i >= PRODUCTS.length ? ` v${Math.floor(i / PRODUCTS.length) + 1}` : ""}`;
       if (table === "_roles") return ["Superuser", "HR Admin", "Sales Ops", "Inventory Clerk", "Auditor", "Viewer"][i];
       return `Item ${i + 1}`;
@@ -142,7 +154,11 @@ function valueFor(table: string, f: SchemaField, i: number, r: () => number, row
     case "skills": return [...new Set([pick(r, SKILLS), pick(r, SKILLS), pick(r, SKILLS)])];
     case "specs": return { weight_kg: Math.round(r() * 80) / 10, warranty_months: pick(r, [12, 24, 36]) };
     case "avatar": return r() < 0.55 ? `avatar-${pad(i + 1, 3)}.jpg` : null;
-    case "filename": return `${pick(r, ["offer-letter", "invoice", "contract", "payslip", "id-proof", "photo"])}-${pad(i + 1, 3)}.${pick(r, ["pdf", "pdf", "png", "xlsx"])}`;
+    case "filename": {
+      const kind = pick(r, ["offer-letter", "invoice", "contract", "payslip", "id-proof", "photo", "stock-count", "price-list"]);
+      const ext = kind === "photo" ? "png" : kind === "id-proof" ? pick(r, ["png", "pdf"]) : kind === "stock-count" || kind === "price-list" ? "xlsx" : "pdf";
+      return `${kind}-${pad(i + 1, 3)}.${ext}`;
+    }
     case "content_type": return null;
     case "notes": return pick(r, NOTES);
     case "reason": return pick(r, ["Family function", "Medical appointment", "Travel", "Rest and recovery", null]);
@@ -177,6 +193,32 @@ export function fieldsFor(s: SchemaFile, files: SchemaFile[] = SCHEMA_FILES): Sc
 
 const cache = new Map<string, Row[]>();
 
+function makeRow(table: string, s: SchemaFile, i: number): Row {
+  const r = rng(hashStr(table) * 31 + i);
+  const created = recent(r, 900);
+  const row: Row = { id: rowId(table, i) };
+  // currency before salary — salary's range depends on it
+  const ordered = fieldsFor(s).sort((a, b) => (a.name === "currency" ? -1 : b.name === "currency" ? 1 : 0));
+  for (const f of ordered) row[f.name] = valueFor(table, f, i, r, row);
+  delete row.__from;
+  delete row.__len;
+  // One upload ClamAV flagged and one still queued for scanning; the rest are clean.
+  if (table === "_files") row.scan_status = i === 7 ? "Infected" : i === 12 ? "Pending" : "Clean";
+  if (table === "_files") row.content_type = String(row.filename).endsWith(".png") ? "image/png" : String(row.filename).endsWith(".xlsx") ? "application/vnd.ms-excel" : "application/pdf";
+  row.created_at = created;
+  row.updated_at = new Date(Math.min(NOW, new Date(created).getTime() + r() * 200 * 86400000)).toISOString();
+  row.created_by = pick(r, ADMINS);
+  row.updated_by = pick(r, ADMINS);
+  return row;
+}
+
+/** A row that was never in the table: index past COUNTS, same generator.
+ *  Trash snapshots use these so they don't duplicate live rows. */
+export function sampleRow(table: string, i: number): Row | null {
+  const s = SCHEMAS.find((x) => tableOf(x) === table);
+  return s ? makeRow(table, s, (COUNTS[table] ?? 20) + i) : null;
+}
+
 export function rowsOf(table: string): Row[] {
   const hit = cache.get(table);
   if (hit) return hit;
@@ -184,22 +226,7 @@ export function rowsOf(table: string): Row[] {
   if (!s) return [];
   const count = COUNTS[table] ?? 20;
   const out: Row[] = [];
-  for (let i = 0; i < count; i++) {
-    const r = rng(hashStr(table) * 31 + i);
-    const created = recent(r, 900);
-    const row: Row = { id: rowId(table, i) };
-    // currency before salary — salary's range depends on it
-    const ordered = fieldsFor(s).sort((a, b) => (a.name === "currency" ? -1 : b.name === "currency" ? 1 : 0));
-    for (const f of ordered) row[f.name] = valueFor(table, f, i, r, row);
-    delete row.__from;
-    delete row.__len;
-    if (table === "_files") row.content_type = String(row.filename).endsWith(".png") ? "image/png" : String(row.filename).endsWith(".xlsx") ? "application/vnd.ms-excel" : "application/pdf";
-    row.created_at = created;
-    row.updated_at = new Date(Math.min(NOW, new Date(created).getTime() + r() * 200 * 86400000)).toISOString();
-    row.created_by = pick(r, ADMINS);
-    row.updated_by = pick(r, ADMINS);
-    out.push(row);
-  }
+  for (let i = 0; i < count; i++) out.push(makeRow(table, s, i));
   if (table === "employee") {
     const contacts = rowsOf("emergency_contact");
     contacts.forEach((c, k) => (c.__parent = out[k % out.length].id));

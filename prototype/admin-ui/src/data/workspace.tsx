@@ -22,9 +22,11 @@ interface WorkspaceValue {
   saveFile: (file: SchemaFile, previousKey?: string) => void;
   deleteFile: (key: string) => void;
   dataTable: string | null;
-  openTable: (table: string, rowId?: string | null) => void;
+  openTable: (table: string, rowId?: string | null, dialog?: "import" | "export" | null) => void;
   pendingRow: string | null;
   clearPendingRow: () => void;
+  pendingDialog: "import" | "export" | null;
+  clearPendingDialog: () => void;
   schemaKey: string | null;
   openSchema: (key: string | null) => void;
 }
@@ -57,6 +59,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [files, setFiles] = useState<SchemaFile[]>(SCHEMA_FILES);
   const [dataTable, setDataTable] = useState<string | null>(() => stored("proto-data-table") ?? "employee");
   const [pendingRow, setPendingRow] = useState<string | null>(null);
+  const [pendingDialog, setPendingDialog] = useState<"import" | "export" | null>(null);
   const [schemaKey, setSchemaKey] = useState<string | null>(() => stored("proto-schema-key") ?? "hr/schemas/Employee");
 
   useEffect(() => {
@@ -84,10 +87,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const deleteFile = useCallback((key: string) => setFiles((xs) => xs.filter((x) => fileKey(x) !== key)), []);
 
   const openTable = useCallback(
-    (table: string, rowId: string | null = null) => {
+    (table: string, rowId: string | null = null, dialog: "import" | "export" | null = null) => {
       setDataTable(table);
       store("proto-data-table", table);
       setPendingRow(rowId);
+      setPendingDialog(dialog);
       go("data");
     },
     [go],
@@ -103,8 +107,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ page, go, files, saveFile, deleteFile, dataTable, openTable, pendingRow, clearPendingRow: () => setPendingRow(null), schemaKey, openSchema }),
-    [page, go, files, saveFile, deleteFile, dataTable, openTable, pendingRow, schemaKey, openSchema],
+    () => ({ page, go, files, saveFile, deleteFile, dataTable, openTable, pendingRow, clearPendingRow: () => setPendingRow(null), pendingDialog, clearPendingDialog: () => setPendingDialog(null), schemaKey, openSchema }),
+    [page, go, files, saveFile, deleteFile, dataTable, openTable, pendingRow, pendingDialog, schemaKey, openSchema],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
