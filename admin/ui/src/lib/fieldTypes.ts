@@ -121,14 +121,15 @@ export function nextFieldId(fields: SchemaField[]): string {
 
 export const SYSTEM_FIELD_NAMES = ["id", "created_at", "updated_at", "created_by", "updated_by"];
 
-/** "LeavePolicy" → "leave_policy" — the stem→physical-table rule. */
+/** "LeavePolicy" → "leavepolicy" — the stem→physical-table rule, the same one the server applies
+ *  (pgdb.model.slugify_table_name): lowercase, every run of anything but a-z, 0-9 or "_" becomes "_", and
+ *  the ends are trimmed of "_". It does NOT split at capitals: "FilerFile" is the table `filerfile`. */
 export function physicalName(stem: string): string {
   return stem
     .trim()
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
 }
 
 /** Max length a new text or select field starts with. */
