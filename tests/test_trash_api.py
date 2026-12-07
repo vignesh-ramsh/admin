@@ -8,6 +8,7 @@ import importlib
 import importlib.util
 import json
 import os
+from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,8 +88,15 @@ def test_trash_reads_and_restore(monkeypatch):
             page = await trash.list_trash_rows()
             assert page["total"] == 4 and page["retention_days"] == 45
             assert {r["id"]: r["label"] for r in page["rows"]}[t_dept] == "Operations"  # named by its snapshot (email when it has no name)
-            assert [r["id"] for r in (await trash.list_trash_rows(q="50%_off"))["rows"]] == [t_ok]  # % and _ are literal
+            assert (await trash.list_trash_rows(q="t%"))["rows"] == []  # % is literal, not a wildcard
+            assert (await trash.list_trash_rows(q="ann_x"))["rows"] == []  # nor is _ ("ann@x.io" would match)
             assert [r["id"] for r in (await trash.list_trash_rows(q="BOB"))["rows"]] == [t_ok]  # who deleted it, any case
+            assert (await trash.list_trash_rows(q="t_dept"))["total"] == 1 and (await trash.list_trash_rows(q="T_EMP"))["total"] == 3  # the table
+            assert [r["id"] for r in (await trash.list_trash_rows(q=t_orphan[:13]))["rows"]] == [t_orphan]  # the trash id
+            assert [r["id"] for r in (await trash.list_trash_rows(q=d1))["rows"]] == [t_dept]  # the deleted row's own id
+            assert (await trash.list_trash_rows(q=str(datetime.now().year)))["total"] == 4  # when
+            assert (await trash.list_trash_rows(q="email"))["rows"] == []  # a column name inside the snapshot is not a match
+            assert (await trash.list_trash_rows(q="Operations"))["rows"] == []  # nor is a value inside it
             assert (await trash.list_trash_rows(table="t_dept"))["total"] == 1
             assert (await trash.list_trash_rows(q="nothing like this"))["rows"] == []
 

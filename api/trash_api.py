@@ -75,7 +75,8 @@ _LABEL_SQL = "COALESCE(" + ", ".join(f"NULLIF(snapshot->>'{name}', '')" for name
 async def list_trash_rows(table: str | None = None, after: str | None = None, limit: int = 50, q: str | None = None) -> dict:
     """Cursor-paginated — {rows, next_cursor, total, retention_days}, same shape every
     other list endpoint in admin returns, plus how long a deleted row is kept (0: forever).
-    `q` is free text over the deleted values and who deleted the row. id DESC alone (UUIDv7 is already
+    `q` is free text over the table name, who deleted the row, when (as text, e.g. "2026-12-07"), the trash
+    entry's id and the deleted row's own id. id DESC alone (UUIDv7 is already
     chronological — see audit_api.list_audit_entries's own docstring for
     the full reasoning), newest-deleted first."""
     limit = int(limit)
@@ -88,7 +89,11 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
 
     if q and q.strip():
         params.append(f"%{_escape_like(q.strip())}%")
-        where.append(f"(snapshot::text ILIKE ${len(params)} ESCAPE '\\' OR deleted_by ILIKE ${len(params)} ESCAPE '\\')")
+        n = len(params)
+        where.append(
+            f"(\"table\" ILIKE ${n} ESCAPE '\\' OR deleted_by ILIKE ${n} ESCAPE '\\' OR deleted_at::text ILIKE ${n} ESCAPE '\\' "
+            f"OR id::text ILIKE ${n} ESCAPE '\\' OR snapshot->>'id' ILIKE ${n} ESCAPE '\\')"
+        )
 
     count_where = f"WHERE {' AND '.join(where)}"
     total = await arc.relay.sql_val(f"SELECT count(*) FROM _trash {count_where}", *params)

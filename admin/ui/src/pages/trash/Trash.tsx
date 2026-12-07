@@ -122,7 +122,7 @@ export function TrashPage() {
       width="max-w-5xl"
     >
       <Toolbar right={total === null ? undefined : plural(total, "row")}>
-        <SearchInput value={q} onChange={setQ} placeholder="Search deleted values…" className="w-full sm:w-64" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search table, ID, deleted by or date…" className="w-full sm:w-64" />
         <FilterPills label="Table" value={table} onChange={(t) => { setTable(t); setSelected(new Set()); }} items={[{ value: "all", label: "All tables", count: counts.isSuccess ? everything : undefined }, ...tableCounts.map(([t, n]) => ({ value: t, label: <span className="font-mono text-[12.5px]">{t}</span>, count: n }))]} />
       </Toolbar>
 

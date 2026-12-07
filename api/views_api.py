@@ -77,8 +77,9 @@ async def _owned_row(view_id: str, email: str) -> dict:
     return row
 
 
-def _default_id(views: list[dict], email: str) -> str | None:
-    """Own default, else shared default, else the plugin's own."""
+def _default_id(views: list[dict]) -> str | None:
+    """Own default, else shared default, else the plugin's own. If a failed write ever left two, the first in
+    list order wins, the same one every time."""
     for wanted in (
         lambda v: v["scope"] == "personal" and v["is_default"],
         lambda v: v["scope"] == "shared" and v["is_default"],
@@ -102,17 +103,29 @@ async def list_views(table: str, identity=None) -> dict:
     schema = schema_or_throw(table)
     rows = await _visible_rows(table, email)
     views = [*builtin_views(schema), *(_present(r, email) for r in rows)]
-    return {"views": views, "default_id": _default_id(views, email)}
+    return {"views": views, "default_id": _default_id(views)}
 
 
-async def _clear_other_defaults(table: str, scope: str, email: str, keep_id: str | None, by: str) -> None:
+async def _other_default_patches(table: str, scope: str, email: str, keep_id: str | None) -> list[dict]:
+    """Patches that switch off the default flag of every view in this default's own set (the caller's personal
+    views, or the table's shared ones) except `keep_id`."""
     filters: dict = {"table": table, "scope": scope, "is_default": True}
     if scope == "personal":
         filters["owner"] = email
     others = await arc.relay.list(_TABLE, filters=filters, fields=["id"], limit=_READ_LIMIT)
-    patches = [{"id": r["id"], "is_default": False} for r in others if str(r["id"]) != keep_id]
-    if patches:
-        await arc.relay.save_many(_TABLE, patches, by=by)
+    return [{"id": r["id"], "is_default": False} for r in others if str(r["id"]) != keep_id]
+
+
+#: What the database's unique-name rule says when it refuses a save; any other validation message is not about the name.
+_DUPLICATE_MARKERS = ("already exists", "must be unique")
+
+
+def _throw_save_error(exc: ValidationError, *, name: str, scope: str) -> None:
+    if any(marker in str(exc) for marker in _DUPLICATE_MARKERS):
+        arc.relay.throw(
+            f"there is already a {scope} view called '{name}' on this table", status=409, code="duplicate_view_name"
+        )
+    arc.relay.throw(str(exc), status=400, code="bad_view")
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -168,14 +181,25 @@ async def save_view(
         "is_default": bool(is_default),
         "position": position,
     }
-    if existing:
-        data["id"] = existing["id"]
     try:
+        if existing:
+            # One write for the view and for switching off the old default: either both happen or neither.
+            data["id"] = existing["id"]
+            patches = await _other_default_patches(table, scope, email, str(existing["id"])) if is_default else []
+            await arc.relay.save_many(_TABLE, [data, *patches], by=by)
+            return _present(data, email)
         saved = await arc.relay.save(_TABLE, data, by=by)
     except ValidationError as exc:
-        arc.relay.throw(str(exc), status=409, code="duplicate_view_name")
+        _throw_save_error(exc, name=name, scope=scope)
+
+    # Two saves racing past the check above can both insert; whichever finds the table over its limit undoes its own.
+    if len(await arc.relay.list(_TABLE, filters={"table": table, "owner": email}, fields=["id"], limit=_READ_LIMIT)) > MAX_VIEWS_PER_OWNER_AND_TABLE:
+        await arc.relay.delete(_TABLE, saved["id"], by=by)
+        arc.relay.throw(f"at most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table", status=409, code="too_many_views")
     if is_default:
-        await _clear_other_defaults(table, scope, email, str(saved["id"]), by)
+        patches = await _other_default_patches(table, scope, email, str(saved["id"]))
+        if patches:
+            await arc.relay.save_many(_TABLE, patches, by=by)
     return _present({**data, "id": saved["id"]}, email)
 
 
