@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+export function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setMatch(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return match;
+}
+
+/** Breakpoints shared by every responsive decision in the shell. */
+export const usePhone = () => useMediaQuery("(max-width: 639px)");
+export const useBelowLg = () => useMediaQuery("(max-width: 1023px)");
+export const useBelowXl = () => useMediaQuery("(max-width: 1279px)");
+
+export function isEditableTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  return t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
+}
+
+export function useLocalState<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : initial;
+    } catch {
+      return initial;
+    }
+  });
+  const set = useCallback(
+    (next: T | ((p: T) => T)) => {
+      setV((prev) => {
+        const val = typeof next === "function" ? (next as (p: T) => T)(prev) : next;
+        try {
+          localStorage.setItem(key, JSON.stringify(val));
+        } catch {
+          /* storage unavailable — keep in memory */
+        }
+        return val;
+      });
+    },
+    [key],
+  );
+  return [v, set];
+}
+
+export function useOutside(refs: React.RefObject<HTMLElement | null>[], onOutside: () => void, active: boolean) {
+  const cb = useRef(onOutside);
+  cb.current = onOutside;
+  useEffect(() => {
+    if (!active) return;
+    const on = (e: PointerEvent) => {
+      if (refs.some((r) => r.current && r.current.contains(e.target as Node))) return;
+      cb.current();
+    };
+    document.addEventListener("pointerdown", on, true);
+    return () => document.removeEventListener("pointerdown", on, true);
+  }, [active, refs]);
+}
+
+export function useElementWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    setW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
+export function copyText(text: string): Promise<boolean> {
+  try {
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+/** True when a dialog is open on top of the detail pop-up a handler lives in. */
+export const modalAbove = () => document.querySelectorAll("[aria-modal='true']").length > 1;

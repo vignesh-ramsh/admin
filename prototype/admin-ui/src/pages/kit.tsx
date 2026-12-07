@@ -1,0 +1,307 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronRight, X } from "lucide-react";
+import { cn } from "../lib/cn";
+import { initials, relativeTime } from "../lib/format";
+import { usePhone } from "../lib/hooks";
+import { Button, IconButton } from "../ui/Button";
+import { Checkbox, Input } from "../ui/Inputs";
+import { Dialog, MaximizeButton } from "../ui/Dialog";
+import type { Tone } from "../ui/Badge";
+
+/* The building blocks every list screen shares, so Users, Sessions,
+   Trash and the rest read as one product: a page header, filter pills
+   with counts, a table that turns into cards on phones, a floating bulk
+   bar and a typed confirm. */
+
+export function PageFrame({ title, description, actions, children, tabs, width = "max-w-7xl" }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; tabs?: ReactNode; width?: string }) {
+  return (
+    <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+      <div className={cn("mx-auto flex w-full flex-col gap-5 p-4 pb-24 sm:p-6 sm:pb-24 lg:px-8", width)}>
+        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-semibold tracking-[-0.015em]">{title}</h1>
+            {description && <p className="mt-1 max-w-2xl text-[13.5px] text-text-muted">{description}</p>}
+          </div>
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </header>
+        {tabs}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function Toolbar({ children, right }: { children: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {children}
+      {right && <div className="ml-auto flex items-center gap-2 text-[12.5px] text-text-faint">{right}</div>}
+    </div>
+  );
+}
+
+export function FilterPills<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; tone?: Tone }[]; label: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="scrollbar-none -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1">
+      {items.map((it) => {
+        const on = it.value === value;
+        return (
+          <button key={it.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(it.value)} className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors max-sm:h-9", on ? "border-accent-500 bg-selected text-text" : "border-border text-text-muted hover:bg-hover hover:text-text")}>
+            {it.tone && <span className={cn("h-1.5 w-1.5 rounded-full", DOT[it.tone])} />}
+            {it.label}
+            {it.count !== undefined && <span className={cn("tnum text-[12px]", on ? "text-text-muted" : "text-text-faint")}>{it.count}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export const DOT: Record<Tone, string> = { neutral: "bg-text-faint", accent: "bg-accent-action", success: "bg-success", warning: "bg-warning", danger: "bg-danger", info: "bg-info" };
+const TXT: Record<Tone, string> = { neutral: "text-text-muted", accent: "text-accent-700 dark:text-accent-300", success: "text-success", warning: "text-warning", danger: "text-danger", info: "text-info" };
+
+export function Status({ tone, children, pulse, className }: { tone: Tone; children: ReactNode; pulse?: boolean; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium", TXT[tone], className)}>
+      <span className="relative flex h-1.5 w-1.5">
+        {pulse && <span className={cn("absolute inline-flex h-full w-full animate-ping rounded-full opacity-60", DOT[tone])} />}
+        <span className={cn("relative inline-flex h-1.5 w-1.5 rounded-full", DOT[tone])} />
+      </span>
+      {children}
+    </span>
+  );
+}
+
+const AV = ["bg-selected text-accent-700 dark:text-accent-300", "bg-info-bg text-info", "bg-success-bg text-success", "bg-warning-bg text-warning", "bg-active text-text-muted"];
+export function Avatar({ name, size = 28, className }: { name: string; size?: number; className?: string }) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return (
+    <span aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.38 }} className={cn("inline-flex shrink-0 items-center justify-center rounded-full font-semibold", AV[h % AV.length], className)}>
+      {initials(name)}
+    </span>
+  );
+}
+
+/** "in 3 days" / "2 hours ago" */
+export const rel = (v: string | null | undefined, never = "Never") => (v ? relativeTime(v).replace(/^(.*) from now$/, "in $1") : never);
+
+export interface Col<T> {
+  key: string;
+  header: ReactNode;
+  cell: (r: T) => ReactNode;
+  sort?: (a: T, b: T) => number;
+  hide?: "md" | "lg" | "xl";
+  align?: "right";
+  className?: string;
+}
+
+const HIDE = { md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" };
+
+export function DataTable<T>({
+  rows, cols, rowKey, onOpen, active, selected, onSelected, card, empty, defaultSort, label, rowClassName,
+}: {
+  rows: T[];
+  cols: Col<T>[];
+  rowKey: (r: T) => string;
+  onOpen?: (r: T) => void;
+  active?: string | null;
+  selected?: Set<string>;
+  onSelected?: (s: Set<string>) => void;
+  card: (r: T) => ReactNode;
+  empty: ReactNode;
+  defaultSort?: { key: string; desc: boolean };
+  label: string;
+  rowClassName?: (r: T) => string | undefined;
+}) {
+  const phone = usePhone();
+  const [sort, setSort] = useState(defaultSort ?? null);
+  const sorted = useMemo(() => {
+    const c = sort && cols.find((x) => x.key === sort.key);
+    if (!c?.sort) return rows;
+    const out = rows.slice().sort(c.sort);
+    return sort!.desc ? out.reverse() : out;
+  }, [rows, cols, sort]);
+  const sel = selected && onSelected;
+  const all = sel && rows.length > 0 && rows.every((r) => selected!.has(rowKey(r)));
+  const some = sel && rows.some((r) => selected!.has(rowKey(r)));
+  const toggle = (k: string) => {
+    if (!sel) return;
+    const n = new Set(selected);
+    if (n.has(k)) n.delete(k);
+    else n.add(k);
+    onSelected!(n);
+  };
+
+  if (!rows.length) return <>{empty}</>;
+
+  if (phone) {
+    return (
+      <ul aria-label={label} className="flex flex-col gap-2">
+        {sorted.map((r) => {
+          const k = rowKey(r);
+          return (
+            <li key={k} className={cn("flex items-stretch gap-1 rounded-xl border bg-surface shadow-card", active === k ? "border-accent-500" : "border-border")}>
+              {sel && <span className="flex items-start pl-3 pt-3.5"><Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select" /></span>}
+              <button type="button" onClick={() => onOpen?.(r)} className="min-w-0 flex-1 p-3 text-left">{card(r)}</button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return (
+    <div className="overflow-clip rounded-xl border border-border bg-surface shadow-card">
+      <table aria-label={label} className="w-full border-collapse text-[13px]">
+        <thead>
+          <tr className="border-b border-border">
+            {sel && (
+              <th className="sticky top-0 z-10 w-10 bg-surface pl-3.5">
+                <Checkbox checked={!!all} indeterminate={!all && !!some} onChange={() => onSelected!(all ? new Set() : new Set(rows.map(rowKey)))} label="Select all" />
+              </th>
+            )}
+            {cols.map((c) => {
+              const on = sort?.key === c.key;
+              return (
+                <th key={c.key} scope="col" aria-sort={on ? (sort!.desc ? "descending" : "ascending") : undefined} className={cn("sticky top-0 z-10 h-10 bg-surface px-3.5 text-left whitespace-nowrap text-[12.5px] font-medium text-text-faint", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>
+                  {c.sort ? (
+                    <button type="button" onClick={() => setSort(on ? (sort!.desc ? null : { key: c.key, desc: true }) : { key: c.key, desc: false })} className={cn("-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-text", on && "text-text")}>
+                      {c.header}
+                      {on && (sort!.desc ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+                    </button>
+                  ) : c.header}
+                </th>
+              );
+            })}
+            {onOpen && <th className="sticky top-0 z-10 w-8 bg-surface" aria-hidden="true" />}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((r) => {
+            const k = rowKey(r);
+            const on = active === k;
+            return (
+              <tr
+                key={k}
+                tabIndex={onOpen ? 0 : undefined}
+                onClick={(e) => { if (!(e.target as HTMLElement).closest("button,a,input,label")) onOpen?.(r); }}
+                onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r); }}
+                className={cn("group border-b border-border outline-none last:border-0 focus-visible:bg-hover", onOpen && "cursor-pointer hover:bg-hover", on && "bg-selected hover:bg-selected", selected?.has(k) && !on && "bg-selected/60", rowClassName?.(r))}
+              >
+                {sel && <td className="w-10 pl-3.5"><Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select row" /></td>}
+                {cols.map((c) => (
+                  <td key={c.key} className={cn("h-[52px] px-3.5 align-middle", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>{c.cell(r)}</td>
+                ))}
+                {onOpen && <td className="w-8 pr-2 text-text-faint"><ChevronRight size={15} className="opacity-0 transition-opacity group-hover:opacity-100" /></td>}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function BulkBar({ count, onClear, children }: { count: number; onClear: () => void; children: ReactNode }) {
+  if (!count) return null;
+  return (
+    <div className="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100%-24px)] -translate-x-1/2 animate-slide-up items-center gap-1 rounded-xl border border-border bg-surface p-1.5 shadow-float max-sm:bottom-3">
+      <span className="px-2 text-[13px] font-medium tnum">{count} selected</span>
+      <span className="mx-1 h-5 w-px bg-border" />
+      {children}
+      <IconButton size="xs" label="Clear selection" icon={<X size={14} />} onClick={onClear} />
+    </div>
+  );
+}
+
+export function EmptyState({ icon, title, children, action }: { icon: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong px-6 py-12 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sunken text-text-faint">{icon}</span>
+      <p className="text-[14px] font-semibold">{title}</p>
+      {children && <p className="max-w-sm text-[13px] text-text-muted">{children}</p>}
+      {action && <div className="mt-2">{action}</div>}
+    </div>
+  );
+}
+
+export function Confirm({ title, icon, children, confirm, danger, typeToConfirm, onConfirm, onClose }: { title: string; icon?: ReactNode; children: ReactNode; confirm: string; danger?: boolean; typeToConfirm?: string; onConfirm: () => void; onClose: () => void }) {
+  const [typed, setTyped] = useState("");
+  const ok = !typeToConfirm || typed === typeToConfirm;
+  return (
+    <Dialog title={title} icon={icon} onClose={onClose} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant={danger ? "danger" : "primary"} disabled={!ok} onClick={onConfirm}>{confirm}</Button></>}>
+      <form className="flex flex-col gap-3 text-[13px] text-text-muted" onSubmit={(e) => { e.preventDefault(); if (ok) onConfirm(); }}>
+        {children}
+        {typeToConfirm && (
+          <label className="flex flex-col gap-1 text-text">Type <span className="font-mono font-medium">{typeToConfirm}</span> to confirm<Input mono autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
+        )}
+      </form>
+    </Dialog>
+  );
+}
+
+/** Sheet content: sticky header, scrolling body, optional sticky footer. */
+export function SheetFrame({ title, subtitle, leading, actions, onClose, children, footer, tabs }: { title: ReactNode; subtitle?: ReactNode; leading?: ReactNode; actions?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; tabs?: ReactNode }) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="border-b border-border">
+        <div className="flex items-start gap-3 px-4 pt-4 pb-3 sm:px-5">
+          {leading}
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[16px] font-semibold">{title}</h2>
+            {subtitle && <div className="mt-0.5 text-[12.5px] text-text-faint">{subtitle}</div>}
+          </div>
+          <div className="-mr-1.5 flex shrink-0 items-center gap-1">
+            {actions}
+            <MaximizeButton />
+            <IconButton label="Close (Esc)" icon={<X size={16} />} onClick={onClose} />
+          </div>
+        </div>
+        {tabs && <div className="px-3 sm:px-4">{tabs}</div>}
+      </header>
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">{children}</div>
+      {footer && <footer className="flex items-center gap-2 border-t border-border bg-surface px-4 py-3 sm:px-5">{footer}</footer>}
+    </div>
+  );
+}
+
+export function KV({ items, className }: { items: [ReactNode, ReactNode][]; className?: string }) {
+  return (
+    <dl className={cn("grid grid-cols-[minmax(96px,auto)_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13px]", className)}>
+      {items.map(([k, v], i) => (
+        <div key={i} className="contents">
+          <dt className="text-text-faint">{k}</dt>
+          <dd className="min-w-0 [overflow-wrap:anywhere]">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function Section({ title, description, children, aside, className }: { title: ReactNode; description?: ReactNode; children: ReactNode; aside?: ReactNode; className?: string }) {
+  return (
+    <section className={cn("flex flex-col gap-3", className)}>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h3 className="text-[14px] font-semibold">{title}</h3>
+          {description && <p className="mt-0.5 text-[12.5px] text-text-faint">{description}</p>}
+        </div>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Meter({ value, tone = "accent", className }: { value: number; tone?: Tone; className?: string }) {
+  return (
+    <span className={cn("block h-1.5 overflow-hidden rounded-full bg-active", className)} role="progressbar" aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
+      <span className={cn("block h-full rounded-full transition-[width] duration-500", DOT[tone])} style={{ width: `${Math.max(2, Math.min(100, value * 100))}%` }} />
+    </span>
+  );
+}
+
+export function Mono({ children, className }: { children: ReactNode; className?: string }) {
+  return <code className={cn("rounded bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-text", className)}>{children}</code>;
+}
