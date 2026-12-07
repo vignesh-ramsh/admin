@@ -96,7 +96,7 @@ export const userByEmail = (email: string) => usersStore.get().find((u) => u.ema
 export const displayName = (u: Pick<UserRec, "full_name" | "email"> | undefined) => u?.full_name || u?.email || "Unknown";
 
 /** Another screen asked to open a specific user, role or key. */
-export const focusStore = createStore<{ kind: "user" | "role" | "key" | "job" | "run"; id: string } | null>(() => null);
+export const focusStore = createStore<{ kind: "user" | "role" | "key" | "run"; id: string } | null>(() => null);
 
 /* ================= sessions ================= */
 
@@ -188,78 +188,6 @@ export function keyState(k: AccessKeyRec): KeyState {
   if (!k.expires_at) return "active";
   const left = new Date(k.expires_at).getTime() - T;
   return left < 0 ? "expired" : left < 14 * 86400000 ? "expiring" : "active";
-}
-
-/* ================= data jobs ================= */
-
-export type JobStatus = "Queued" | "PendingReview" | "Running" | "Completed" | "CompletedWithErrors" | "Failed";
-export interface RowError { row_number: number; error: string; raw: Record<string, string> }
-export interface DataJobRec {
-  id: string;
-  table: string;
-  direction: "Import" | "Export";
-  status: JobStatus;
-  file: string | null;
-  import_type?: "insert" | "update" | "upsert";
-  on_error?: "abort" | "skip";
-  match_on?: string[];
-  mapping?: Record<string, string>;
-  format?: "csv" | "xlsx";
-  fields?: string[];
-  filters?: Record<string, unknown> | null;
-  total: number | null;
-  processed: number;
-  failed: number;
-  started_at: string | null;
-  finished_at: string | null;
-  created_by: string;
-  error: string | null;
-  errors: RowError[];
-}
-
-export const jobsStore = createStore<DataJobRec[]>(() => {
-  const j = (p: Partial<DataJobRec> & Pick<DataJobRec, "table" | "direction" | "status">, startedMin: number | null, durSec: number): DataJobRec => ({
-    id: uid("job"), file: null, total: null, processed: 0, failed: 0, created_by: ADMINS[0], error: null, errors: [],
-    started_at: startedMin === null ? null : at(startedMin), finished_at: startedMin === null || p.status === "Running" || p.status === "Queued" ? null : new Date(T - startedMin * 60000 + durSec * 1000).toISOString(), ...p,
-  });
-  const errs: RowError[] = [
-    { row_number: 14, error: "email: “ap@quantra” is not a valid email address", raw: { company: "Quantra Finance", email: "ap@quantra", owner: "Diego Alvarez" } },
-    { row_number: 57, error: "owner: no user called “Sam Rivera” — reference not found", raw: { company: "Helix Biotech", email: "ap@helix.example", owner: "Sam Rivera" } },
-    { row_number: 58, error: "company: value is required", raw: { company: "", email: "ops@pinecrest.example", owner: "Aisha Khan" } },
-    { row_number: 203, error: "customer_code: “CUS-0091” already exists (unique)", raw: { company: "Atlas Freight", email: "ap@atlas.example", customer_code: "CUS-0091" } },
-  ];
-  return [
-    j({ table: "customer", direction: "Import", status: "Running", file: "customers-q4.csv", import_type: "upsert", on_error: "skip", match_on: ["customer_code"], mapping: { "Customer code": "customer_code", Company: "company", "AP email": "email", Owner: "owner" }, total: 1936, processed: 1240, created_by: ADMINS[2] }, 3, 0),
-    j({ table: "employee", direction: "Export", status: "Queued", format: "xlsx", fields: ["employee_code", "full_name", "department", "status", "joined_on"], filters: { status: { eq: "Active" } }, created_by: ADMINS[1] }, null, 0),
-    j({ table: "deal", direction: "Import", status: "CompletedWithErrors", file: "deals-backfill.xlsx", import_type: "insert", on_error: "skip", mapping: { Title: "title", Customer: "customer", Stage: "stage", Amount: "amount", Owner: "owner" }, total: 186, processed: 186, failed: 4, errors: errs, created_by: ADMINS[2] }, 95, 41),
-    j({ table: "leave_request", direction: "Export", status: "Completed", format: "csv", fields: ["employee", "from_date", "to_date", "leave_type", "status"], filters: { from_date: { gte: "2026-10-01" } }, total: 164, processed: 164, created_by: ADMINS[1] }, 60 * 5, 6),
-    j({ table: "product", direction: "Import", status: "Failed", file: "price-list-dec.csv", import_type: "update", on_error: "abort", match_on: ["sku"], mapping: { SKU: "sku", Price: "unit_price" }, total: 72, processed: 18, error: "Aborted at row 19: unit_price “12,40” isn't a number. Nothing was written — imports that abort roll back.", created_by: ADMINS[3] }, 60 * 26, 3),
-    j({ table: "employee", direction: "Import", status: "Completed", file: "new-joiners-nov.csv", import_type: "insert", on_error: "abort", mapping: { Code: "employee_code", Name: "full_name", Email: "email", Department: "department", "Joined on": "joined_on" }, total: 12, processed: 12, created_by: ADMINS[1] }, 60 * 24 * 3, 2),
-    j({ table: "stock_move", direction: "Export", status: "Completed", format: "xlsx", fields: ["product", "warehouse", "quantity", "moved_at"], filters: null, total: 210, processed: 210, created_by: ADMINS[3] }, 60 * 24 * 4, 9),
-    j({ table: "customer", direction: "Export", status: "Completed", format: "csv", fields: ["customer_code", "company", "email", "owner"], filters: null, total: 96, processed: 96, created_by: ADMINS[4] }, 60 * 24 * 9, 4),
-    j({ table: "department", direction: "Import", status: "Completed", file: "departments.csv", import_type: "upsert", on_error: "abort", match_on: ["code"], mapping: { Code: "code", Name: "name" }, total: 18, processed: 18, created_by: ADMINS[0] }, 60 * 24 * 21, 1),
-    j({ table: "deal", direction: "Export", status: "Failed", format: "xlsx", fields: ["title", "stage", "amount"], filters: { amount: { gt: 0 } }, total: null, processed: 0, error: "Storage “archive-s3” refused the upload: AccessDenied (403). Check the bucket policy, then retry.", created_by: ADMINS[2] }, 60 * 24 * 33, 2),
-  ];
-});
-
-export const isLive = (s: JobStatus) => s === "Running" || s === "Queued";
-
-/** Advance running jobs — called on an interval by whichever screen shows them. */
-export function tickJobs() {
-  const js = jobsStore.get();
-  if (!js.some((j) => isLive(j.status))) return;
-  jobsStore.set(js.map((j) => {
-    if (j.status === "Queued" && !js.some((x) => x.status === "Running")) return { ...j, status: "Running", started_at: NOW.toISOString(), total: j.total ?? (getRows(j.table).length || 1) };
-    if (j.status !== "Running" || j.total === null) return j;
-    const processed = Math.min(j.total, j.processed + Math.max(1, Math.round(j.total * 0.035)));
-    if (processed < j.total) return { ...j, processed };
-    return { ...j, processed, status: j.failed ? "CompletedWithErrors" : "Completed", finished_at: NOW.toISOString() };
-  }));
-}
-export function addJob(p: Partial<DataJobRec> & Pick<DataJobRec, "table" | "direction">) {
-  const job: DataJobRec = { id: uid("job"), status: "Queued", file: null, total: null, processed: 0, failed: 0, started_at: null, finished_at: null, created_by: CURRENT_USER.name, error: null, errors: [], ...p };
-  jobsStore.set((js) => [job, ...js]);
-  return job;
 }
 
 /* ================= trash ================= */

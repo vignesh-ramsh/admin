@@ -1,9 +1,7 @@
-import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from "./auth/AuthPages";
 import { useWorkspace } from "./data/workspace";
-import { tickJobs } from "./data/admin";
 import { AppShell } from "./shell/AppShell";
 import { DataBrowser } from "./pages/data/DataBrowser";
 import { SchemaBuilder } from "./pages/schema/SchemaBuilder";
@@ -23,11 +21,6 @@ import { SettingsPage } from "./pages/system/Settings";
    rest of the path itself, through useWorkspace(). */
 function Signed() {
   const { page } = useWorkspace();
-  // Still the sample "server" for the pages that have not moved to the API: running jobs advance.
-  useEffect(() => {
-    const id = window.setInterval(tickJobs, 800);
-    return () => window.clearInterval(id);
-  }, []);
   return (
     <AppShell>
       <Routes>

@@ -25,6 +25,23 @@ _DIRECTIONS = frozenset({"Import", "Export"})
 _TERMINAL_STATUSES = frozenset({"Completed", "CompletedWithErrors", "Failed"})
 
 
+_STATUSES = ("Queued", "PendingReview", "Running", "Completed", "CompletedWithErrors", "Failed")
+
+
+def _escape_like(value: str) -> str:
+    """A literal % or _ in a search must not become a wildcard."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def _file_names(file_ids: list) -> dict[str, str]:
+    """{filerfile id: the name it was uploaded as}, for several jobs in one query."""
+    ids = sorted({str(i) for i in file_ids if i})
+    if not ids:
+        return {}
+    rows = await arc.relay.list("filerfile", fields=["id", "original_filename"], filters={"id": {"in": ids}}, limit=None)
+    return {str(r["id"]): r["original_filename"] for r in rows}
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_data_jobs(
     direction: str | None = None,
@@ -32,7 +49,13 @@ async def list_data_jobs(
     status: str | None = None,
     after: str | None = None,
     limit: int = 50,
+    q: str | None = None,
 ) -> dict:
+    """Cursor-paginated jobs of both directions, newest first: `{rows, next_cursor, total}`.
+
+    `status` is one status or several separated by commas ("Queued,Running"). `q` is free text over
+    the table and who started the job. Each row is the whole job plus `file_name`, what an
+    import's file was called when it was uploaded (None for an export, or once the file is gone)."""
     schema = arc.pgdb.schema(JOB_TABLE)
     filters: dict = {}
     if direction:
@@ -42,17 +65,40 @@ async def list_data_jobs(
     if table:
         filters["table"] = table
     if status:
-        filters["status"] = status
+        wanted = [part.strip() for part in status.split(",") if part.strip()]
+        unknown = [part for part in wanted if part not in _STATUSES]
+        if unknown or not wanted:
+            arc.relay.throw(f"status must be one or more of {list(_STATUSES)}", code="bad_status")
+        filters["status"] = wanted[0] if len(wanted) == 1 else {"in": wanted}
+    extra_where, extra_params = "", []
+    if q and q.strip():
+        extra_where = "(\"table\" ILIKE $1 ESCAPE '\\' OR created_by ILIKE $1 ESCAPE '\\')"
+        extra_params = [f"%{_escape_like(q.strip())}%"]
     rows, next_cursor, total = await cursor_page(
         JOB_TABLE,
         schema,
         fields=arc.relay.all_columns(JOB_TABLE),  # type: ignore  # cursor_page wants list[str]; all_columns() is intentionally narrower (see arc/stubs.py)
         filters=filters or None,
-        order_by=("id", False),
+        order_by=("created_at", True),
         after=after,
         limit=limit,
+        extra_where=extra_where,
+        extra_params=extra_params,
     )
+    names = await _file_names([r["file"] for r in rows if r["direction"] == "Import"])
+    for row in rows:
+        row["file_name"] = names.get(str(row["file"])) if row["file"] else None
     return {"rows": rows, "next_cursor": next_cursor, "total": total}
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_data_jobs_by_status() -> dict:
+    """`{counts: {status: n}}` over every job, a status with no jobs counted as 0. The page's filter
+    pills and the sidebar badge read this instead of paging through the log."""
+    rows = await arc.relay.sql(f'SELECT status, count(*) AS n FROM "{JOB_TABLE}" GROUP BY status')
+    counts = {status: 0 for status in _STATUSES}
+    counts.update({r["status"]: int(r["n"]) for r in rows if r["status"] in counts})
+    return {"counts": counts}
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -66,6 +112,9 @@ async def get_data_job(job_id: str) -> dict:
 
     job["download_url"] = None
     job["scan_pending"] = False
+    job["file_name"] = None
+    if job["direction"] == "Import" and job.get("file"):
+        job["file_name"] = (await _file_names([job["file"]])).get(str(job["file"]))
     if job["direction"] == "Export" and job["status"] == "Completed" and job.get("file"):
         file_row = await load_filerfile_row_by_id(job["file"])
         if file_row is None:

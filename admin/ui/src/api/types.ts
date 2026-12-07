@@ -423,6 +423,27 @@ export interface DataJob {
   error: string | null;
   download_url: string | null;
   scan_pending: boolean;
+  /** What an import's file was called when it was uploaded; null for an export or once the file is gone. */
+  file_name: string | null;
+}
+
+/** admin.list_data_jobs(): newest first, cursor-paged. `download_url` is only computed by get_data_job. */
+export type DataJobRow = Omit<DataJob, "download_url" | "scan_pending">;
+export interface DataJobPage {
+  rows: DataJobRow[];
+  next_cursor: string | null;
+  total: number | null;
+}
+
+/** admin.count_data_jobs_by_status(): every status is present, 0 when there are none. */
+export interface DataJobCounts {
+  counts: Record<DataJob["status"], number>;
+}
+
+export interface ImportRowErrorPage {
+  rows: ImportRowError[];
+  next_cursor: string | null;
+  total: number | null;
 }
 
 export interface ImportRowError {

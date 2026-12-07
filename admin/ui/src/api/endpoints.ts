@@ -2,6 +2,9 @@ import { call } from "./client";
 import type {
   AuditEntry,
   DataJob,
+  DataJobCounts,
+  DataJobPage,
+  ImportRowErrorPage,
   HealthReportV1,
   ImportPreview,
   MigrationPlan,
@@ -102,6 +105,15 @@ export const schemaFiles = {
 };
 
 export const dataJobs = {
+  list: (p: { direction?: "Import" | "Export"; status?: string; q?: string; after?: string | null; limit?: number }) =>
+    call<DataJobPage>("list_data_jobs", { direction: p.direction ?? null, status: p.status ?? null, q: p.q?.trim() || null, after: p.after ?? null, limit: p.limit ?? 25 }, { method: "GET" }),
+  counts: () => call<DataJobCounts>("count_data_jobs_by_status", {}, { method: "GET" }),
+  get: (id: string) => call<DataJob>("get_data_job", { job_id: id }, { method: "GET" }),
+  rowErrors: (id: string, after?: string | null) => call<ImportRowErrorPage>("list_import_row_errors", { job_id: id, after: after ?? null, limit: 50 }, { method: "GET" }),
+  commit: (id: string) => call<DataJob>("commit_import", { job_id: id }),
+  resume: (id: string) => call<DataJob>("resume_import", { job_id: id }),
+  replaceFile: (id: string, file: string) => call<DataJob>("replace_import_file", { job_id: id, file }),
+  prune: (olderThanDays = 30) => call<{ ok: boolean; deleted: number }>("prune_data_import_export_log", { older_than_days: olderThanDays }),
   startExport: (p: { table: string; fields: string[]; format: "csv" | "xlsx"; filters?: Record<string, unknown> | null; search?: string[] | null }) =>
     call<DataJob>("start_export", { table: p.table, fields: p.fields, format: p.format, filters: p.filters ?? null, search: p.search?.length ? p.search : null }),
   previewImport: (fileId: string) => call<ImportPreview>("preview_import_columns", { file: fileId }, { method: "GET" }),

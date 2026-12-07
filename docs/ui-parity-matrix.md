@@ -15,7 +15,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 |---|---|---|
 | Data Browser | Done | G1 |
 | Schema Builder | Done | G2–G4 |
-| Import / Export | Partial | G5–G6 |
+| Import / Export | Done | G5–G6 |
 | Trash | Partial | G7–G8 |
 | Health | Backend done | G9–G10 |
 | Users | Partial | G11–G12 |
@@ -123,4 +123,5 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
   - Rename is blocked while the draft is unsaved, the table is not migrated, anything references it, or a patch is filed under it.
   - A patch's impact is judged only on the fields that patch touches (`patch_removed` on `preview_schema_impact`).
   - The backup checkbox (G4) stays as a confirmation step in the dialog; destructive operations also need the table name typed.
+- **Import / Export ported:** the page reads `list_data_jobs` (newest first, `status` may be several values, `q` searches table and person, rows carry `file_name`) and `count_data_jobs_by_status` (filter pills and the sidebar badge). The sheet runs the whole import lifecycle the server has: an import stops at *Needs review* (read and checked, nothing written) and is committed with `commit_import`, its file swapped with `replace_import_file`, or, once finished with errors, retried with `resume_import`. A completed export downloads through the signed link `get_data_job` computes, and waits while filer's scan is pending. G5 (Run again) is `start_export` with the stored settings; G6 (Copy as CSV) reads `list_import_row_errors` page by page. Jobs are polled every 4 s while one is queued or running.
 - **Health:** the report format is fixed in [health-format.md](health-format.md). `admin_health_report` returns it for every capability, framework ones apart from plugins. pgdb, redix, relay, lineup, gateway and admin now report checks and metrics.
