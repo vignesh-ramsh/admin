@@ -97,14 +97,18 @@ export interface Role {
   id: string;
   name: string;
   description: string | null;
+  created_by: string | null;
+  updated_by: string | null;
 }
+
+export type UserStatus = "Active" | "Inactive" | "Locked";
 
 export interface User {
   id: string;
   email: string;
   username: string | null;
   full_name: string | null;
-  status: "Active" | "Inactive" | "Locked";
+  status: UserStatus;
   has_roles: string[] | null;
   max_sessions: number | null;
   allowed_ips: string[] | null;
@@ -112,17 +116,30 @@ export interface User {
   last_login_at: string | null;
   created_by: string | null;
   updated_by: string | null;
+  /** Sessions that are neither revoked nor expired. */
+  active_sessions: number;
 }
+
+export interface CursorPage<T> {
+  rows: T[];
+  next_cursor: string | null;
+  total: number;
+}
+export type UserPage = CursorPage<User>;
+export type RolePage = CursorPage<Role>;
 
 export interface Session {
   id: string;
   user: string;
+  /** "Fixed" or "Extended", as chosen at sign-in. */
   session_type: string;
   expires_at: string;
   revoked_at: string | null;
   ip_address: string | null;
+  user_agent: string | null;
   last_seen_at: string | null;
 }
+export type SessionPage = CursorPage<Session>;
 
 export interface AccessKey {
   id: string;
@@ -133,6 +150,14 @@ export interface AccessKey {
   expires_at: string | null;
   last_used_at: string | null;
   revoked_at: string | null;
+}
+export type AccessKeyPage = CursorPage<AccessKey>;
+
+export interface CreatedUser {
+  user: User;
+  /** Only when the server made the password up (none was sent). */
+  generated_password: string | null;
+  skipped_unknown_roles: string[];
 }
 
 /* Editable schema/patch file content — the raw JSON shape on disk

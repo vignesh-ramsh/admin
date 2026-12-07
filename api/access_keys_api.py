@@ -62,10 +62,11 @@ async def list_access_keys(
     after: str | None = None,
     limit: int = 50,
     state: str | None = None,
+    scope: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
     other list endpoint now returns. `email` is an exact scope (a specific
-    user's own keys); `q` is the admin screen's free-text search — label,
+    user's own keys); `scope` keeps keys whose scopes include that role; `q` is the admin screen's free-text search — label,
     key prefix, or the owning user's email — via the extra_where hook,
     since matching against another table's column has no Query Engine
     filter operator (docs/arc.MD §3.4). `state` narrows to one of active, expiring (active and
@@ -86,6 +87,8 @@ async def list_access_keys(
         )
         extra_params = [pattern]
     extra_where, extra_params = all_of((extra_where, extra_params), _state_clause(state))
+    if scope:
+        extra_where, extra_params = all_of((extra_where, extra_params), ("COALESCE(scopes ? $1, false)", [scope]))
 
     rows, next_cursor, total = await cursor_page(
         "_access_keys",

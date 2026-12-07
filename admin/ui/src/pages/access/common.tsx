@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Copy, Plus, RefreshCw, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
-import { displayName, settingsStore, type UserRec, type UserStatus } from "../../data/admin";
-import { CURRENT_USER } from "../../data/db";
+import { useAuth } from "../../auth/AuthContext";
+import { nameOf } from "../../data/users";
+import type { UserStatus } from "../../api/types";
 import type { Tone } from "../../ui/Badge";
 import { Badge } from "../../ui/Badge";
 import { IconButton } from "../../ui/Button";
@@ -11,15 +12,21 @@ import { Input } from "../../ui/Inputs";
 import { Avatar, Meter } from "../kit";
 
 export const STATUS_TONE: Record<UserStatus, Tone> = { Active: "success", Inactive: "neutral", Locked: "danger" };
-export const isMe = (u: Pick<UserRec, "email">) => u.email === CURRENT_USER.email;
 
-export function UserCell({ u, sub }: { u: UserRec | undefined; sub?: React.ReactNode }) {
-  const name = displayName(u);
+/** Whether this address is the signed-in administrator's own. */
+export function useIsMe() {
+  const { email } = useAuth();
+  return (other: { email: string } | undefined) => !!email && !!other && other.email.toLowerCase() === email.toLowerCase();
+}
+
+export function UserCell({ u, sub }: { u: { email: string; full_name?: string | null } | undefined; sub?: React.ReactNode }) {
+  const isMe = useIsMe();
+  const name = nameOf(u);
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <Avatar name={name} size={30} />
       <span className="min-w-0">
-        <span className="flex items-center gap-1.5 truncate font-medium text-text">{name}{u && isMe(u) && <Badge tone="accent">you</Badge>}</span>
+        <span className="flex items-center gap-1.5 truncate font-medium text-text">{name}{isMe(u) && <Badge tone="accent">you</Badge>}</span>
         <span className="block truncate text-[12.5px] text-text-faint">{sub ?? u?.email}</span>
       </span>
     </span>
@@ -43,12 +50,10 @@ export function generatePassword(n = 18) {
   crypto.getRandomValues(a);
   return Array.from(a, (x) => CHARS[x % CHARS.length]).join("");
 }
-export function minPasswordLength() {
-  const s = settingsStore.get().find((x) => x.key === "authn_password_min_length");
-  return Number(s?.value ?? s?.default ?? 12);
-}
+/** A hint while typing. The server judges the real strength and says why when it refuses a password. */
+const HINT_MIN_LENGTH = 12;
 export function strength(pw: string): { score: number; label: string; tone: Tone } {
-  const min = minPasswordLength();
+  const min = HINT_MIN_LENGTH;
   if (!pw) return { score: 0, label: "", tone: "neutral" };
   if (pw.length < min) return { score: 0.2, label: `At least ${min} characters`, tone: "danger" };
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;

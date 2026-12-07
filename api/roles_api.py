@@ -50,6 +50,11 @@ async def list_roles(q: str | None = None, after: str | None = None, limit: int 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def create_role(name: str, description: str | None = None, identity=None) -> dict:
+    name = name.strip()
+    if not name or name == "*":  # "*" is the full-bypass marker access keys already refuse
+        arc.relay.throw("That role name can't be used.", code="invalid_role")
+    if await arc.relay.get("_roles", {"name": name}, ["id"]) is not None:
+        arc.relay.throw(f"A role named {name} already exists.", status=409, code="role_exists")
     try:
         return await arc.relay.save(
             "_roles", {"name": name, "description": description}, by=by_of(identity)
@@ -77,6 +82,8 @@ async def update_role(name: str, description: str | None = None, identity=None) 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def delete_role(name: str, identity=None) -> dict:
+    if name == "Superuser":  # the role every admin check rests on
+        arc.relay.throw("The Superuser role is built in and can't be deleted.", status=400, code="built_in_role")
     role = await arc.relay.get("_roles", {"name": name}, ["id"])
     if role is None:
         arc.relay.throw("no such role", status=404, code="not_found")

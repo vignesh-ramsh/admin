@@ -81,6 +81,26 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+async def _guard_last_superuser(user_id, *, why: str) -> None:
+    """Somebody must stay able to sign in as Superuser: refuse a change that would leave no OTHER
+    active holder of the role."""
+    others = await arc.relay.sql_val(
+        'SELECT count(*) FROM "_users" WHERE COALESCE(has_roles ? $1, false) AND status = \'Active\' AND id <> $2::uuid',
+        SUPERUSER_ROLE_NAME,
+        str(user_id),
+    )
+    if not others:
+        arc.relay.throw(
+            f"{why} — they are the only active Superuser. Make someone else a Superuser first.",
+            status=400,
+            code="last_superuser",
+        )
+
+
+def _is_self(identity, user: dict) -> bool:
+    return identity is not None and (identity.email or "").lower() == (user.get("email") or "").lower()
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_user_emails() -> list[dict]:
     """Genuinely every user's {id, email} — the id -> email lookup Sessions
@@ -93,38 +113,111 @@ async def list_user_emails() -> list[dict]:
     return await arc.relay.list("_users", fields=["id", "email"], order_by=["email"], limit=None)
 
 
+_STATUSES = ("Active", "Inactive", "Locked")
+#: "has no role": no value, a value that is not an array, or an empty array.
+_NO_ROLE_SQL = "(has_roles IS NULL OR jsonb_typeof(has_roles) <> 'array' OR jsonb_array_length(has_roles) = 0)"
+
+
+async def _active_session_counts(user_ids: list) -> dict[str, int]:
+    """{user_id: live sessions} for the given users in ONE grouped query. "Live" is the
+    `active` state of list_sessions: not revoked and not expired."""
+    if not user_ids:
+        return {}
+    rows = await arc.relay.sql(
+        'SELECT "user", count(*) AS n FROM "_sessions" '
+        'WHERE revoked_at IS NULL AND expires_at > $1 AND "user" = ANY($2::uuid[]) GROUP BY "user"',
+        arc.tz.utcnow(),
+        [str(i) for i in user_ids],
+    )
+    return {str(row["user"]): row["n"] for row in rows}
+
+
+def _shape_user(row: dict, sessions: dict[str, int]) -> dict:
+    return {**row, "id": str(row["id"]), "active_sessions": sessions.get(str(row["id"]), 0)}
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_users(
-    role: str | None = None, q: str | None = None, after: str | None = None, limit: int = 50
+    role: str | None = None,
+    q: str | None = None,
+    after: str | None = None,
+    limit: int = 50,
+    status: str | None = None,
+    no_role: bool = False,
+    not_role: str | None = None,
 ) -> dict:
-    """Cursor-paginated — {rows, next_cursor, total}, same shape every
-    other cursor-paginated list endpoint returns (admin._pagination.
-    cursor_page). `role`/`q` both go through the extra_where hook: role
-    membership (`has_roles` is a JSONB array — no Query Engine filter
-    operator for that, docs/arc.MD §3.4) via the `?` "does this JSONB
-    array contain this string element" operator, `q` as an email-prefix
-    ILIKE — same semantics list_users always had, just no longer requiring
-    every user in the system to be fetched first to apply them."""
+    """Cursor-paginated by email — {rows, next_cursor, total}, same shape every
+    other cursor-paginated list endpoint returns (admin._pagination.cursor_page).
+    Each row carries `active_sessions` (live sessions, counted for the page in one query).
+
+    Everything but `status` goes through the extra_where hook, because role membership
+    (`has_roles` is a JSONB array — no Query Engine filter operator for that, docs/arc.MD §3.4)
+    needs the `?` "does this array contain this string" operator:
+      `role`      holds this role
+      `not_role`  does NOT hold this role (the "add people to a role" picker)
+      `no_role`   holds no role at all
+      `q`         text in the email, name or username, any case
+      `status`    Active, Inactive or Locked (comma-separated for several)"""
     extra_clauses: list[str] = []
     extra_params: list = []
     if role:
         extra_params.append(role)
-        extra_clauses.append(f"has_roles ? ${len(extra_params)}")
-    if q:
-        extra_params.append(f"{_escape_like(q)}%")
-        extra_clauses.append(f"email ILIKE ${len(extra_params)} ESCAPE '\\'")
+        extra_clauses.append(f"COALESCE(has_roles ? ${len(extra_params)}, false)")
+    if not_role:
+        extra_params.append(not_role)
+        extra_clauses.append(f"NOT COALESCE(has_roles ? ${len(extra_params)}, false)")
+    if no_role:
+        extra_clauses.append(_NO_ROLE_SQL)
+    if q and q.strip():
+        extra_params.append(f"%{_escape_like(q.strip())}%")
+        n = len(extra_params)
+        extra_clauses.append(
+            f"(email ILIKE ${n} ESCAPE '\\' OR full_name ILIKE ${n} ESCAPE '\\' OR username ILIKE ${n} ESCAPE '\\')"
+        )
+
+    filters = None
+    if status:
+        wanted = [part.strip() for part in status.split(",") if part.strip()]
+        if not wanted or any(part not in _STATUSES for part in wanted):
+            arc.relay.throw(f"status must be one of {', '.join(_STATUSES)}", code="bad_status")
+        filters = {"status": wanted[0] if len(wanted) == 1 else {"in": wanted}}
 
     rows, next_cursor, total = await cursor_page(
         "_users",
         arc.pgdb.schema("_users"),
         fields=_USER_LIST_FIELDS,
+        filters=filters,
         order_by=("email", False),
         after=after,
         limit=limit,
         extra_where=" AND ".join(extra_clauses),
         extra_params=extra_params,
     )
-    return {"rows": rows, "next_cursor": next_cursor, "total": total}
+    sessions = await _active_session_counts([r["id"] for r in rows])
+    return {"rows": [_shape_user(r, sessions) for r in rows], "next_cursor": next_cursor, "total": total}
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def get_user(user_id: str) -> dict:
+    """One user, shaped like a list_users row. The page opens a user it may not have loaded
+    (a link from a role or a session), so it asks for it by id."""
+    rows = await arc.relay.list("_users", fields=_USER_LIST_FIELDS, filters={"id": user_id}, limit=1)
+    if not rows:
+        arc.relay.throw("no such user", status=404, code="not_found")
+    sessions = await _active_session_counts([rows[0]["id"]])
+    return _shape_user(rows[0], sessions)
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_users_by_status() -> dict:
+    """{"counts": {Active, Inactive, Locked: n}} across every user — the filter pills' numbers.
+    Every status is present, zero when nobody has it."""
+    rows = await arc.relay.sql('SELECT status, count(*) AS n FROM "_users" GROUP BY status')
+    counts = {status: 0 for status in _STATUSES}
+    for row in rows:
+        if row["status"] in counts:
+            counts[row["status"]] = row["n"]
+    return {"counts": counts}
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -161,6 +254,8 @@ async def create_user(
     email = email.strip().lower()
     roles = list(roles or [])
     allowed_ips = _validate_allowed_ips(allowed_ips)
+    if await arc.relay.get("_users", {"email": email}, ["id"]) is not None:
+        arc.relay.throw("Someone already uses this email.", status=409, code="email_taken")
 
     if superuser:
         if await arc.relay.get("_roles", {"name": SUPERUSER_ROLE_NAME}, ["id"]) is None:
@@ -262,6 +357,13 @@ async def update_profile(
     if user is None:
         arc.relay.throw("no such user", status=404, code="not_found")
 
+    if username and not clear_username:
+        # The same normalising authn's own username hook applies (strip, lowercase), so a clash is found here
+        # and answered with a reason instead of surfacing as a unique-index error.
+        owner = await arc.relay.get("_users", {"username": username.strip().lower()}, ["id"])
+        if owner is not None and owner["id"] != user["id"]:
+            arc.relay.throw("Someone already uses this username.", status=409, code="username_taken")
+
     update: dict = {"id": user["id"]}
     if full_name is not None:
         update["full_name"] = full_name.strip() or None
@@ -293,9 +395,14 @@ async def set_status(
 ) -> dict:
     if status not in ("Active", "Inactive", "Locked"):
         arc.relay.throw("status must be Active, Inactive, or Locked", code="bad_status")
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
+    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
     if user is None:
         arc.relay.throw("no such user", status=404, code="not_found")
+    if status != "Active":
+        if _is_self(identity, user):
+            arc.relay.throw("You can't deactivate or lock your own account.", status=400, code="cannot_lock_self")
+        if SUPERUSER_ROLE_NAME in (user.get("has_roles") or []) and user.get("status") == "Active":
+            await _guard_last_superuser(user["id"], why="Can't deactivate or lock this user")
 
     update: dict = {"id": user["id"], "status": status}
     if status == "Active":
@@ -318,8 +425,11 @@ async def set_status(
             update["locked_until"] = (
                 parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
             )
-    await arc.relay.save("_users", update, by=by_of(identity))
-    return {"ok": True}
+    by = by_of(identity)
+    await arc.relay.save("_users", update, by=by)
+    # An account that may not sign in has no business keeping the sessions it already has.
+    revoked = await arc.authn.revoke_user_sessions(user["id"], by=by) if status != "Active" else 0
+    return {"ok": True, "sessions_revoked": revoked}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -336,10 +446,15 @@ async def add_role(email: str, role: str, identity=None) -> dict:
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def remove_role(email: str, role: str, identity=None) -> dict:
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "has_roles"])
+    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
     if user is None:
         arc.relay.throw("no such user", status=404, code="not_found")
     before = list(user.get("has_roles") or [])
+    if role == SUPERUSER_ROLE_NAME and role in before:
+        if _is_self(identity, user):
+            arc.relay.throw("You can't remove your own Superuser role.", status=400, code="cannot_demote_self")
+        if user.get("status") == "Active":
+            await _guard_last_superuser(user["id"], why="Can't remove Superuser")
     current = [r for r in before if r != role]
     if current != before:  # idempotent, same as the CLI
         await arc.relay.save("_users", {"id": user["id"], "has_roles": current}, by=by_of(identity))

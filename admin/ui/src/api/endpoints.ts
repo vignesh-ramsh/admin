@@ -1,6 +1,14 @@
 import { call } from "./client";
 import type {
+  AccessKeyPage,
   AuditEntry,
+  CreatedUser,
+  Role,
+  RolePage,
+  SessionPage,
+  User,
+  UserPage,
+  UserStatus,
   DataJob,
   DataJobCounts,
   DataJobPage,
@@ -131,4 +139,57 @@ export const trash = {
   counts: () => call<{ counts: Record<string, number> }>("count_trash_by_table", {}, { method: "GET" }),
   get: (trashId: string) => call<TrashRowDetail>("get_trash_row", { trash_id: trashId }, { method: "GET" }),
   restore: (trashId: string) => call<{ id: string; table: string }>("restore_trash_row", { trash_id: trashId }),
+};
+
+export const users = {
+  list: (p: { q?: string; status?: string; role?: string; notRole?: string; noRole?: boolean; after?: string | null; limit?: number }) =>
+    call<UserPage>(
+      "list_users",
+      { q: p.q?.trim() || null, status: p.status || null, role: p.role || null, not_role: p.notRole || null, no_role: !!p.noRole, after: p.after ?? null, limit: p.limit ?? 50 },
+      { method: "GET" },
+    ),
+  get: (id: string) => call<User>("get_user", { user_id: id }, { method: "GET" }),
+  counts: () => call<{ counts: Record<UserStatus, number> }>("count_users_by_status", {}, { method: "GET" }),
+  /** Every user's id and email: the lookup that names the owner of a session or key. */
+  emails: () => call<{ id: string; email: string }[]>("list_user_emails", {}, { method: "GET" }),
+  create: (p: { email: string; password: string; roles: string[]; full_name?: string }) =>
+    call<CreatedUser>("create_user", { email: p.email, password: p.password, roles: p.roles, full_name: p.full_name?.trim() || null }),
+  updateProfile: (email: string, p: { full_name: string; username: string; max_sessions: number | null; allowed_ips: string[] }) =>
+    call<{ ok: true }>("update_profile", {
+      email,
+      full_name: p.full_name,
+      username: p.username || null,
+      clear_username: !p.username,
+      allowed_ips: p.allowed_ips,
+      max_sessions: p.max_sessions,
+      clear_max_sessions: p.max_sessions === null,
+    }),
+  setStatus: (email: string, status: UserStatus) => call<{ ok: true; sessions_revoked: number }>("set_status", { email, status }),
+  addRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("add_role", { email, role }),
+  removeRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("remove_role", { email, role }),
+  setPassword: (email: string, password: string) => call<{ ok: true; sessions_revoked: number }>("set_password", { email, password }),
+};
+
+export const roles = {
+  list: (p: { q?: string; after?: string | null; limit?: number }) =>
+    call<RolePage>("list_roles", { q: p.q?.trim() || null, after: p.after ?? null, limit: p.limit ?? 100 }, { method: "GET" }),
+  /** {role: members} */
+  memberCounts: () => call<Record<string, number>>("count_users_by_role", {}, { method: "GET" }),
+  /** {role: live keys scoped to it} */
+  keyCounts: () => call<Record<string, number>>("count_keys_by_scope", {}, { method: "GET" }),
+  create: (name: string, description: string | null) => call<Role>("create_role", { name, description }),
+  update: (name: string, description: string | null) => call<Role>("update_role", { name, description }),
+  remove: (name: string) => call<{ ok: true; users_updated: number }>("delete_role", { name }),
+};
+
+export const sessions = {
+  list: (p: { email?: string; state?: string; after?: string | null; limit?: number }) =>
+    call<SessionPage>("list_sessions", { email: p.email ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 }, { method: "GET" }),
+  revoke: (id: string) => call<{ ok: true }>("revoke_session", { session_id: id }),
+  clearFor: (email: string) => call<{ ok: true; revoked: number }>("clear_sessions", { email }),
+};
+
+export const accessKeys = {
+  list: (p: { email?: string; scope?: string; state?: string; after?: string | null; limit?: number }) =>
+    call<AccessKeyPage>("list_access_keys", { email: p.email ?? null, scope: p.scope ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 }, { method: "GET" }),
 };

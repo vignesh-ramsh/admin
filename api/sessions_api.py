@@ -42,7 +42,7 @@ def _state_clause(state: str | None) -> tuple[str, list]:
     return "revoked_at IS NULL AND expires_at > $1 AND last_seen_at >= $2", [now, arc.tz.ago(minutes=ONLINE_MINUTES)]
 
 
-@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_sessions(
     email: str | None = None,
     q: str | None = None,
