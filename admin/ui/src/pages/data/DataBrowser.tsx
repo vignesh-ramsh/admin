@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Download, FileCode2, Lock, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Table2, Trash2, Upload, X } from "lucide-react";
-import type { SchemaField } from "@/api/types";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ChevronDown, Download, FileCode2, Lock, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
+import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from "@/api/endpoints";
+import { keys } from "@/api/query";
+import type { Row, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatNumber, plainValue, plural } from "../../lib/format";
 import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone } from "../../lib/hooks";
-import { CURRENT_USER, rowId, type Row } from "../../data/db";
-import { useWorkspace, fileKey } from "../../data/workspace";
+import { useWorkspace } from "../../data/workspace";
+import { loadRefLabels, useRefLabelVersion } from "../../data/refs";
+import { asDataRows, type DataRow } from "../../data/rows";
+import { useTable, useTableList, type TableInfo, type TableListItem } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";
 import { SearchInput } from "../../ui/Inputs";
@@ -14,76 +20,156 @@ import { Segmented } from "../../ui/Tabs";
 import { Sheet } from "../../ui/Dialog";
 import { useToast } from "../../ui/Toast";
 import { usePageCrumb } from "../../shell/crumbs";
-import { NOW } from "../../lib/format";
 import { CellView, defaultWidth } from "./cells";
 import { ColumnsMenu, type ColumnState } from "./Columns";
 import { DataGrid, type Density, type GridHandle } from "./DataGrid";
 import { AddFilter, FilterChip, newCondition } from "./Filters";
-import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog } from "./DataDialogs";
-import { EMPTY_QUERY, getRows, newRowId, runQuery, setRows, subtitleField, SYSTEM_COLUMNS, titleField, toApiFilters, useRows, useTables, type Condition, type Query, type TableInfo } from "./model";
+import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, type ExportScope } from "./DataDialogs";
+import { EMPTY_QUERY, queryKey, queryOfView, requestOf, subtitleField, titleField, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
-import { addJob, focusStore, trashRows, trashStore, untrash, TRASH_DAYS } from "../../data/admin";
 import { TableExplorer } from "./TableExplorer";
 
-interface SavedView {
-  id: string;
-  name: string;
-  query: Query;
+const ALL_ROWS = { id: "all", name: "All rows" } as const;
+const UNDO_LIMIT = 50;
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 
-const c = (field: string, op: string, value: unknown): Condition => ({ id: Math.random(), field, op, value });
-function builtinViews(table: string): SavedView[] {
-  const all = { id: "all", name: "All rows", query: EMPTY_QUERY };
-  if (table === "employee")
-    return [
-      all,
-      { id: "eng", name: "Active engineers", query: { search: "", sort: { field: "joined_on", desc: true }, conditions: [c("status", "in", ["Active"]), c("department", "eq", rowId("department", 0))] } },
-      { id: "remote", name: "Remote staff", query: { search: "", sort: null, conditions: [c("is_remote", "eq", true)] } },
-      { id: "new", name: "Joined this year", query: { search: "", sort: { field: "joined_on", desc: true }, conditions: [c("joined_on", "gte", "2026-01-01")] } },
-    ];
-  if (table === "leave_request") return [all, { id: "pending", name: "Pending approval", query: { search: "", sort: { field: "from_date", desc: false }, conditions: [c("status", "in", ["Pending"])] } }];
-  if (table === "deal") return [all, { id: "open", name: "Open pipeline", query: { search: "", sort: { field: "amount", desc: true }, conditions: [c("stage", "not_in", ["Won", "Lost"])] } }];
-  return [all];
-}
+const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
 
-const PAGE = 50;
-const sameQuery = (a: Query, b: Query) =>
-  a.search.trim() === b.search.trim() &&
-  JSON.stringify(a.sort) === JSON.stringify(b.sort) &&
-  JSON.stringify(a.conditions.map(({ field, op, value }) => [field, op, value])) === JSON.stringify(b.conditions.map(({ field, op, value }) => [field, op, value]));
-
+/* The page: resolves which table the address bar names, then hands the table
+   to TableView (keyed by table, so filters, selection and scroll never leak
+   from one table into the next). */
 export function DataBrowser() {
-  const { dataTable, openTable, pendingRow, clearPendingRow, pendingDialog, clearPendingDialog, openSchema, go } = useWorkspace();
-  const tables = useTables();
+  const { dataTable } = useWorkspace();
+  const navigate = useNavigate();
+  const list = useTableList();
+  const current = useTable(dataTable);
+
+  // `/data` alone lands on the first table people actually keep data in.
+  useEffect(() => {
+    if (dataTable || !list.items.length) return;
+    const first = list.items.find((t) => !t.system && !t.child) ?? list.items[0];
+    navigate(`/data/${encodeURIComponent(first.table)}`, { replace: true });
+  }, [dataTable, list.items, navigate]);
+
+  return (
+    <Frame tables={list.items} active={dataTable}>
+      {(tablesButton) => {
+        if (list.error) return <Message icon={<SearchX size={20} />} title="Could not load the tables" detail={list.error.message} action={<Button onClick={() => list.refetch()}>Retry</Button>} />;
+        if (list.loading || !dataTable) return <Message title="Loading tables…" />;
+        if (!current.listed) return <Message icon={<SearchX size={20} />} title={`No table called “${dataTable}”`} detail="It may have been renamed or removed. Pick another from the list." />;
+        if (current.error) return <Message icon={<SearchX size={20} />} title="Could not load this table" detail={current.error.message} action={<Button onClick={() => current.refetch()}>Retry</Button>} />;
+        if (!current.table) return <Message title="Loading…" />;
+        return <TableView key={current.table.table} table={current.table} metas={list.metas} tablesButton={tablesButton} />;
+      }}
+    </Frame>
+  );
+}
+
+function Message({ icon, title, detail, action }: { icon?: ReactNode; title: string; detail?: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+      {icon && <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-active text-text-faint">{icon}</span>}
+      <p className="text-[15px] font-semibold">{title}</p>
+      {detail && <p className="max-w-sm text-[13px] text-text-muted">{detail}</p>}
+      {action && <div className="mt-1">{action}</div>}
+    </div>
+  );
+}
+
+/* The table list beside the page; on narrow screens a pop-over instead. */
+function Frame({ tables, active, children }: { tables: TableListItem[]; active: string | null; children: (tablesButton: ReactNode) => ReactNode }) {
+  const { openTable } = useWorkspace();
+  const belowLg = useBelowLg();
+  const [explorer, setExplorer] = useLocalState("arc-admin-explorer", true);
+  const [pinned, setPinned] = useLocalState<string[]>("arc-admin-pins", []);
+  const [pop, setPop] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== "[" || e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
+      e.preventDefault();
+      if (belowLg) setPop((v) => !v);
+      else setExplorer(!explorer);
+    };
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, [belowLg, explorer, setExplorer]);
+
+  const explorerEl = (
+    <TableExplorer
+      tables={tables}
+      active={active}
+      onSelect={(t) => { openTable(t); setPop(false); }}
+      pinned={pinned}
+      onTogglePin={(t) => setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]))}
+      onHide={belowLg ? undefined : () => setExplorer(false)}
+      autoFocus={belowLg}
+    />
+  );
+  const tablesButton =
+    belowLg || !explorer ? (
+      <Button ref={btn} variant="secondary" icon={belowLg ? <Table2 size={14} /> : <PanelLeftOpen size={14} />} onClick={() => (belowLg ? setPop((v) => !v) : setExplorer(true))} className="max-sm:max-w-[55vw]">
+        {belowLg ? <span className="truncate font-mono">{active ?? "Tables"}</span> : "Tables"}
+        {belowLg && <ChevronDown size={13} className="text-text-faint" />}
+      </Button>
+    ) : null;
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      {!belowLg && explorer && <aside className="w-[248px] shrink-0 border-r border-border bg-surface">{explorerEl}</aside>}
+      <section className="flex min-w-0 flex-1 flex-col">{children(tablesButton)}</section>
+      {belowLg && (
+        <Popover anchor={btn.current} open={pop} onClose={() => setPop(false)} width={300} title="Tables" className="h-[min(520px,70vh)]">
+          <div className="h-[min(520px,70vh)] max-sm:h-[70dvh]">{explorerEl}</div>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+type Dialogs = null | "export" | "import" | "bulk" | "delete";
+
+function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: TableMeta[]; tablesButton: ReactNode }) {
+  const { dataRow, openTable, openSchema, go } = useWorkspace();
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const qc = useQueryClient();
   const toast = useToast();
   const phone = usePhone();
-  const belowLg = useBelowLg();
   const belowXl = useBelowXl();
-  const table: TableInfo = tables.find((t) => t.table === dataTable) ?? tables[0];
-  const rows = useRows(table.table);
+  useRefLabelVersion();
 
-  const [explorer, setExplorer] = useLocalState("proto-explorer", true);
-  const [pinned, setPinned] = useLocalState<string[]>("proto-pins", ["employee", "leave_request"]);
-  const [density, setDensity] = useLocalState<Density>("proto-density", "compact");
-  const [colStates, setColStates] = useLocalState<Record<string, ColumnState>>("proto-cols", {});
-  const [customViews, setCustomViews] = useLocalState<Record<string, SavedView[]>>("proto-views", {});
-  const [queries, setQueries] = useState<Record<string, Query>>({});
-  const [activeView, setActiveView] = useState<Record<string, string>>({});
-  const [loaded, setLoaded] = useState(PAGE);
+  const [density, setDensity] = useLocalState<Density>("arc-admin-density", "compact");
+  const [colStates, setColStates] = useLocalState<Record<string, ColumnState>>("arc-admin-cols", {});
+  const [activeViewId, setActiveViewId] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Query | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [openRow, setOpenRow] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<null | "export" | "import" | "bulk" | "delete">(null);
+  const [allMatching, setAllMatching] = useState(false);
+  const [dialog, setDialog] = useState<Dialogs>(null);
   const [deleteIds, setDeleteIds] = useState<string[]>([]);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [tablesPop, setTablesPop] = useState(false);
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [viewName, setViewName] = useState("");
+  const [viewShared, setViewShared] = useState(false);
+  const [viewMenu, setViewMenu] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [seed, setSeed] = useState<Row | null>(null);
+  const [newKey, setNewKey] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const panelDirty = useRef(false);
   const filterBtn = useRef<HTMLButtonElement>(null);
-  const tablesBtn = useRef<HTMLButtonElement>(null);
   const saveViewBtn = useRef<HTMLButtonElement>(null);
+  const viewMenuBtn = useRef<HTMLButtonElement>(null);
   const moreBtn = useRef<HTMLButtonElement>(null);
   const grid = useRef<GridHandle>(null);
 
@@ -95,15 +181,28 @@ export function DataBrowser() {
     [table.table],
   );
 
-  const views = useMemo(() => [...builtinViews(table.table), ...(customViews[table.table] ?? [])], [table.table, customViews]);
-  const viewId = activeView[table.table] ?? "all";
-  const view = views.find((v) => v.id === viewId) ?? views[0];
-  const query = queries[table.table] ?? view.query;
-  const setQuery = (q: Query) => setQueries((s) => ({ ...s, [table.table]: q }));
-  const viewDirty = !sameQuery(query, view.query);
+  /* ---------- views ---------- */
+  const viewsQuery = useQuery({ queryKey: keys.views(table.table), queryFn: () => viewsApi.list(table.table), staleTime: 30_000, enabled: table.applied });
+  const savedViews = viewsQuery.data?.views ?? [];
+  const wantedId = activeViewId ?? viewsQuery.data?.default_id ?? ALL_ROWS.id;
+  const view = savedViews.find((v) => v.id === wantedId);
+  const viewQuery = useMemo<Query>(() => (view ? queryOfView(view.query) : EMPTY_QUERY), [view]);
+  const query = edits ?? viewQuery;
+  const setQuery = (q: Query) => setEdits(q);
+  const viewDirty = edits !== null && queryKey(edits) !== queryKey(viewQuery);
+  const resetEdits = () => setEdits(null);
+  const pickView = (id: string) => { setActiveViewId(id); setEdits(null); };
 
-  // Columns: schema order, `list: false` hidden by default, system columns available but off.
-  const allCols: SchemaField[] = useMemo(() => [...table.fields.filter((f) => f.type !== "TABLE" && f.type !== "UUID"), ...SYSTEM_COLUMNS], [table.fields]);
+  // "Rows that point here" opens a table with one condition already set.
+  useEffect(() => {
+    const seedFilter = (location.state as { filter?: { field: string; value: string } } | null)?.filter;
+    if (!seedFilter) return;
+    setActiveViewId(ALL_ROWS.id);
+    setEdits({ ...EMPTY_QUERY, conditions: [{ id: Date.now(), field: seedFilter.field, op: "eq", value: seedFilter.value }] });
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- columns ---------- */
+  const allCols: SchemaField[] = useMemo(() => [...table.fields.filter((f) => f.type !== "TABLE" && f.type !== "UUID"), ...table.systemFields], [table.fields, table.systemFields]);
   const defaultCols: ColumnState = useMemo(() => ({ order: allCols.map((f) => f.name), hidden: allCols.filter((f) => f.list === false).map((f) => f.name), widths: {} }), [allCols]);
   const colState = colStates[table.table] ?? defaultCols;
   const setColState = (s: ColumnState) => setColStates((m) => ({ ...m, [table.table]: s }));
@@ -112,385 +211,481 @@ export function DataBrowser() {
     return ordered.filter((f) => !colState.hidden.includes(f.name));
   }, [allCols, colState]);
   const widths = useMemo(() => Object.fromEntries(allCols.map((f) => [f.name, colState.widths[f.name] || defaultWidth(f)])), [allCols, colState.widths]);
+  const filterFields = allCols;
 
-  const result = useMemo(() => runQuery(rows, [...table.fields], query), [rows, table.fields, query]);
-  const order = useMemo(() => result.map((r) => r.id), [result]);
+  /* ---------- rows ---------- */
+  const debouncedSearch = useDebounced(query.search, 250);
+  const request = useMemo(() => requestOf({ ...query, search: debouncedSearch }), [query, debouncedSearch]);
+  const ready = table.applied && (viewsQuery.isSuccess || viewsQuery.isError);
+  const rowsQuery = useInfiniteQuery({
+    queryKey: keys.rowsQuery(table.table, request),
+    queryFn: ({ pageParam }) => rowsApi.list({ table: table.table, ...request, after: pageParam, with_total: pageParam === null }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+    enabled: ready,
+    placeholderData: keepPreviousData,
+  });
+  const rows: DataRow[] = useMemo(() => asDataRows((rowsQuery.data?.pages ?? []).flatMap((p) => p.rows)), [rowsQuery.data]);
+  const first = rowsQuery.data?.pages[0];
+  const total = first?.total ?? null;
+  const totalCapped = !!first?.total_capped;
+  const order = useMemo(() => rows.map((r) => r.id), [rows]);
+  const filtered = request.filters !== null || request.search.length > 0;
 
   useEffect(() => {
-    setLoaded(PAGE);
+    if (rows.length) void loadRefLabels(table.fields, rows);
+  }, [rows, table.fields]);
+  useEffect(() => {
     setSelected(new Set());
-  }, [table.table, query]);
-  useEffect(() => {
-    setOpenRow(null);
-  }, [table.table]);
-  useEffect(() => {
-    if (pendingDialog) {
-      setDialog(pendingDialog);
-      clearPendingDialog();
-    }
-    if (pendingRow) {
-      setOpenRow(pendingRow);
-      clearPendingRow();
-    }
-  }, [pendingRow, clearPendingRow, pendingDialog, clearPendingDialog]);
+    setAllMatching(false);
+  }, [request]);
 
-  // Page-level keys. Bare letters never fire while typing.
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
-      if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
-      else if (e.key === "f") { e.preventDefault(); setFilterOpen(true); }
-      else if (e.key === "n" && !table.readOnly && table.applied) { e.preventDefault(); setOpenRow("new"); }
-      else if (e.key === "[") { e.preventDefault(); belowLg ? setTablesPop((v) => !v) : setExplorer(!explorer); }
-      else if (e.key === "Escape" && selected.size && !openRow) setSelected(new Set());
-    };
-    document.addEventListener("keydown", on);
-    return () => document.removeEventListener("keydown", on);
-  }, [table, belowLg, explorer, setExplorer, selected.size, openRow]);
+  const loadMore = useCallback(() => {
+    if (rowsQuery.hasNextPage && !rowsQuery.isFetchingNextPage) void rowsQuery.fetchNextPage();
+  }, [rowsQuery]);
+  const refreshRows = () => qc.invalidateQueries({ queryKey: keys.rows(table.table) });
 
-  const loadMore = useCallback(() => setLoaded((n) => (n < result.length ? n + PAGE : n)), [result.length]);
-
-  const stamp = { updated_at: NOW.toISOString(), updated_by: CURRENT_USER.name };
-  const saveRow = (values: Row, opts: { another?: boolean }) => {
-    const before = getRows(table.table);
-    if (openRow === "new" || (values as Record<string, unknown>).__duplicate) {
-      const { __duplicate: _d, ...clean } = values as Record<string, unknown>;
-      void _d;
-      const row = { ...clean, id: newRowId(), created_at: NOW.toISOString(), created_by: CURRENT_USER.name, ...stamp, __flash: true } as Row;
-      setRows(table.table, [row, ...before]);
-      setQuery({ ...EMPTY_QUERY, sort: null });
-      toast.success(`${table.stem} created`, undefined, { label: "Undo", run: () => setRows(table.table, before) });
-      if (opts.another) {
-        setOpenRow(null);
-        requestAnimationFrame(() => setOpenRow("new"));
-      } else setOpenRow(row.id);
-      return;
-    }
-    setRows(table.table, before.map((r) => (r.id === values.id ? { ...values, ...stamp } : r)));
-    toast.success("Changes saved", undefined, { label: "Undo", run: () => setRows(table.table, before) });
-  };
-
-  const doDelete = (ids: string[]) => {
-    const before = getRows(table.table);
-    const trashed = trashRows(table.table, before.filter((r) => ids.includes(r.id)));
-    setRows(table.table, before.filter((r) => !ids.includes(r.id)));
-    setSelected(new Set());
-    if (openRow && ids.includes(openRow)) setOpenRow(null);
-    setDialog(null);
-    toast.success(`${plural(ids.length, "row")} moved to Trash`, `Restorable for ${TRASH_DAYS} days.`, {
-      label: "Undo",
-      run: () => {
-        // Only what's still in Trash comes back (it may have been restored from the Trash page already),
-        // in its old place, without undoing edits made since.
-        const still = new Set(trashStore.get().filter((t) => trashed.includes(t.id)).map((t) => t.row.id));
-        if (!still.size) return toast.info("Already restored", "Nothing left in Trash to bring back.");
-        const now = getRows(table.table);
-        const cur = new Map(now.map((r) => [r.id, r]));
-        const was = new Set(before.map((r) => r.id));
-        setRows(table.table, [...now.filter((r) => !was.has(r.id)), ...before.flatMap((r) => (cur.has(r.id) ? [cur.get(r.id)!] : still.has(r.id) ? [r] : []))]);
-        untrash(trashed);
-      },
-    });
-  };
-
-  const sortLabel = query.sort ? `${query.sort.field} ${query.sort.desc ? "↓" : "↑"}` : null;
-  const readOnly = table.readOnly;
-  const panelRow = openRow && openRow !== "new" ? rows.find((r) => r.id === openRow) ?? null : null;
-  const panelOpen = openRow === "new" || !!panelRow;
+  /* ---------- the open row ---------- */
+  const isNewRow = dataRow === "new";
+  const listed = !isNewRow && dataRow ? rows.find((r) => r.id === dataRow) : undefined;
+  const rowQuery = useQuery({
+    queryKey: keys.row(table.table, dataRow ?? ""),
+    queryFn: () => rowsApi.get(table.table, dataRow!),
+    enabled: !!dataRow && !isNewRow,
+    placeholderData: listed,
+    staleTime: 10_000,
+  });
+  const panelRow: DataRow | null = rowQuery.data ? { ...rowQuery.data, id: String(rowQuery.data.id) } : null;
+  const panelOpen = isNewRow || !!dataRow;
+  const openRow = (id: string | null) => openTable(table.table, id);
   const closePanel = () => {
     if (panelDirty.current) {
       toast.info("You have unsaved changes", "Save with ⌘S, or discard them first.");
       return;
     }
-    setOpenRow(null);
+    setSeed(null);
+    openRow(null);
     requestAnimationFrame(() => grid.current?.focus());
   };
 
-  const panel = panelOpen && (
-    <RowPanel
-      key={openRow === "new" ? "new" : "row"}
-      table={table}
-      tables={tables}
-      row={panelRow}
-      isNew={openRow === "new"}
-      order={order}
-      onClose={closePanel}
-      onDirty={(n) => { panelDirty.current = n > 0; }}
-      onNavigate={setOpenRow}
-      onSave={saveRow}
-      onDelete={(id) => { setDeleteIds([id]); setDialog("delete"); }}
-      onOpenFiltered={(t, field, id) => {
-        setQueries((s) => ({ ...s, [t]: { search: "", sort: null, conditions: [{ id: Date.now(), field, op: "eq", value: id }] } }));
-        openTable(t);
-      }}
-      onEditSchema={() => openSchema(fileKey(table.file))}
-    />
-  );
+  // ?dialog=import|export, from a link elsewhere.
+  useEffect(() => {
+    const d = params.get("dialog");
+    if (d === "import" || d === "export") {
+      setDialog(d);
+      setParams({}, { replace: true });
+    }
+  }, [params, setParams]);
 
-  const explorerEl = (
-    <TableExplorer
-      tables={tables}
-      active={table.table}
-      onSelect={(t) => { openTable(t); setTablesPop(false); }}
-      pinned={pinned}
-      onTogglePin={(t) => setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]))}
-      onHide={belowLg ? undefined : () => setExplorer(false)}
-      autoFocus={belowLg}
-    />
-  );
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
+      if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
+      else if (e.key === "f") { e.preventDefault(); setFilterOpen(true); }
+      else if (e.key === "n" && !table.readOnly && table.applied) { e.preventDefault(); setSeed(null); openRow("new"); }
+      else if (e.key === "Escape" && selected.size && !panelOpen) { setSelected(new Set()); setAllMatching(false); }
+    };
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  });
+
+  /* ---------- writes ---------- */
+  const saveRow = async (values: Row, opts: { another?: boolean }): Promise<boolean> => {
+    const creating = !values.id;
+    const previous = panelRow;
+    try {
+      const saved = await rowsApi.save(table.table, values);
+      await Promise.all([refreshRows(), qc.invalidateQueries({ queryKey: keys.row(table.table, String(saved.id ?? values.id)) })]);
+      if (creating) {
+        toast.success(`${table.stem} created`);
+        setSeed(null);
+        if (opts.another) {
+          setNewKey((n) => n + 1);
+          openRow("new");
+        } else openRow(String(saved.id));
+      } else {
+        const undo = previous ? Object.fromEntries(Object.keys(values).filter((k) => k !== "id").map((k) => [k, previous[k] ?? null])) : null;
+        toast.success("Changes saved", undefined, undo ? { label: "Undo", run: () => void rowsApi.save(table.table, { id: values.id, ...undo }).then(() => { void refreshRows(); void qc.invalidateQueries({ queryKey: keys.row(table.table, String(values.id)) }); }).catch((e) => toast.error("Could not undo", errorText(e))) } : undefined);
+      }
+      return true;
+    } catch (e) {
+      toast.error("Could not save", errorText(e));
+      return false;
+    }
+  };
+
+  const restoreDeleted = async (ids: string[]) => {
+    try {
+      const page = await trashApi.list(table.table, null, Math.max(ids.length, 1));
+      const details = await Promise.all(page.rows.map((t) => trashApi.get(t.id)));
+      const wanted = new Set(ids);
+      const mine = details.filter((d) => wanted.has(String(d.snapshot.id)));
+      if (!mine.length) return toast.info("Already restored", "Nothing left in Trash to bring back.");
+      await Promise.all(mine.map((d) => trashApi.restore(d.id)));
+      void refreshRows();
+      toast.success(`${plural(mine.length, "row")} restored`);
+    } catch (e) {
+      toast.error("Could not restore", errorText(e));
+    }
+  };
+
+  const doDelete = async (ids: string[]) => {
+    setBusy(true);
+    try {
+      let count = ids.length;
+      if (allMatching) count = (await rowsApi.removeByFilter(table.table, request.filters, request.search.length ? request.search : null)).count;
+      else if (ids.length === 1) await rowsApi.remove(table.table, ids[0]);
+      else await rowsApi.removeMany(table.table, ids);
+      setSelected(new Set());
+      setAllMatching(false);
+      setDialog(null);
+      if (dataRow && ids.includes(dataRow)) { panelDirty.current = false; openRow(null); }
+      void refreshRows();
+      toast.success(`${plural(count, "row")} moved to Trash`, "Restore them from Trash.", !allMatching && ids.length <= UNDO_LIMIT ? { label: "Undo", run: () => void restoreDeleted(ids) } : undefined);
+    } catch (e) {
+      toast.error("Could not delete", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bulkEdit = async (f: SchemaField, value: unknown) => {
+    setBusy(true);
+    try {
+      const patch = { [f.name]: value };
+      const ids = [...selected];
+      const before = new Map(rows.filter((r) => selected.has(r.id)).map((r) => [r.id, r[f.name] ?? null]));
+      const count = allMatching ? (await rowsApi.saveByFilter(table.table, request.filters, request.search.length ? request.search : null, patch)).count : (await rowsApi.saveMany(table.table, ids, patch)).count;
+      setDialog(null);
+      setSelected(new Set());
+      setAllMatching(false);
+      void refreshRows();
+      const groups = new Map<string, { value: unknown; ids: string[] }>();
+      if (!allMatching) for (const [id, v] of before) { const k = JSON.stringify(v); groups.set(k, { value: v, ids: [...(groups.get(k)?.ids ?? []), id] }); }
+      const undoable = !allMatching && groups.size > 0 && groups.size <= 10;
+      toast.success(`${plural(count, "row")} updated`, `${f.name} → ${plainValue(f, value) || "empty"}`, undoable ? { label: "Undo", run: () => void Promise.all([...groups.values()].map((g) => rowsApi.saveMany(table.table, g.ids, { [f.name]: g.value }))).then(refreshRows).catch((e) => toast.error("Could not undo", errorText(e))) } : undefined);
+    } catch (e) {
+      toast.error("Could not update", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startExport = async (o: { format: "csv" | "xlsx"; scope: ExportScope; allColumns: boolean }) => {
+    setBusy(true);
+    try {
+      const scope = o.scope === "selected" && allMatching ? "view" : o.scope;
+      const filters = scope === "selected" ? { id: { in: [...selected] } } : scope === "view" ? request.filters : null;
+      const search = scope === "view" ? request.search : null;
+      await dataJobs.startExport({ table: table.table, fields: ["id", ...(o.allColumns ? allCols : columns).map((f) => f.name).filter((n) => n !== "id")], format: o.format, filters, search });
+      setDialog(null);
+      toast.info("Export queued", `${o.format.toUpperCase()} · ${scope === "all" ? "every row" : scope === "selected" ? plural(selected.size, "row") : "this view"}`, { label: "View job", run: () => go("data-jobs") });
+    } catch (e) {
+      toast.error("Could not start the export", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveView = async (mode: "new" | "update") => {
+    const name = mode === "update" && view ? view.name : viewName.trim();
+    if (!name) return;
+    setBusy(true);
+    try {
+      const saved = await viewsApi.save({ table: table.table, name, query: { filters: request.filters, search: requestOf(query).search, order_by: request.order_by }, scope: mode === "update" && view ? (view.scope === "shared" ? "shared" : "personal") : viewShared ? "shared" : "personal", view_id: mode === "update" ? view?.id : undefined });
+      await qc.invalidateQueries({ queryKey: keys.views(table.table) });
+      setActiveViewId(saved.id);
+      setEdits(null);
+      setViewName("");
+      setSaveViewOpen(false);
+      toast.success(`View “${saved.name}” saved`);
+    } catch (e) {
+      toast.error("Could not save the view", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setDefaultView = async (id: string | null) => {
+    setViewMenu(false);
+    try {
+      await viewsApi.setDefault(table.table, id);
+      await qc.invalidateQueries({ queryKey: keys.views(table.table) });
+      toast.success(id ? "Default view set" : "Default view cleared");
+    } catch (e) {
+      toast.error("Could not change the default", errorText(e));
+    }
+  };
+  const deleteView = async () => {
+    if (!view) return;
+    setViewMenu(false);
+    try {
+      await viewsApi.remove(view.id);
+      await qc.invalidateQueries({ queryKey: keys.views(table.table) });
+      pickView(ALL_ROWS.id);
+      toast.success(`View “${view.name}” deleted`);
+    } catch (e) {
+      toast.error("Could not delete the view", errorText(e));
+    }
+  };
+
+  /* ---------- render ---------- */
+  const readOnly = table.readOnly;
+  const sortLabel = query.sort ? `${query.sort.field} ${query.sort.desc ? "↓" : "↑"}` : null;
+  const matchingLabel = total === null ? "" : `${formatNumber(total)}${totalCapped ? "+" : ""}`;
+  const toggleId = (id: string) => { setAllMatching(false); setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
+  const selectedCount = allMatching ? (total ?? selected.size) : selected.size;
+  const allViewTab = { id: ALL_ROWS.id, name: ALL_ROWS.name };
+  const tabs = [allViewTab, ...savedViews.map((v) => ({ id: v.id, name: v.name }))];
+  const activeTab = tabs.some((t) => t.id === wantedId) ? wantedId : ALL_ROWS.id;
 
   return (
-    <div className="flex min-h-0 flex-1">
-      {!belowLg && explorer && <aside className="w-[248px] shrink-0 border-r border-border bg-surface">{explorerEl}</aside>}
-
-      <section className="flex min-w-0 flex-1 flex-col">
-        {/* Table header */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2.5 sm:px-4">
-          {(belowLg || !explorer) && (
-            <Button ref={tablesBtn} variant="secondary" icon={belowLg ? <Table2 size={14} /> : <PanelLeftOpen size={14} />} onClick={() => (belowLg ? setTablesPop((v) => !v) : setExplorer(true))} className="max-sm:max-w-[55vw]">
-              {belowLg ? <span className="truncate font-mono">{table.table}</span> : "Tables"}
-              {belowLg && <ChevronDown size={13} className="text-text-faint" />}
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2.5 sm:px-4">
+        {tablesButton}
+        <div className="flex min-w-0 items-center gap-2 max-lg:hidden">
+          <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em]">{table.stem}</h1>
+          <span className="font-mono text-[12.5px] text-text-faint">{table.plugin}.{table.table}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
+          {table.audit && <Badge tone="accent">audited</Badge>}
+          {table.child && <Badge tone="info">child table</Badge>}
+          {table.system && <Badge tone="neutral"><Lock size={10} /> system</Badge>}
+          {!table.applied && <Badge tone="warning" dot>not migrated</Badge>}
+        </div>
+        <div className="ml-auto flex items-center gap-1.5">
+          {!readOnly && table.applied && (
+            <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={() => { setSeed(null); openRow("new"); }}>
+              <span className="max-sm:hidden">New row</span>
             </Button>
           )}
-          <div className="flex min-w-0 items-center gap-2 max-lg:hidden">
-            <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em]">{table.stem}</h1>
-            <span className="font-mono text-[12.5px] text-text-faint">{table.plugin}.{table.table}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
-            {table.audit && <Badge tone="accent">audited</Badge>}
-            {table.child && <Badge tone="info">child table</Badge>}
-            {table.system && <Badge tone="neutral"><Lock size={10} /> system</Badge>}
-            {!table.applied && <Badge tone="warning" dot>not migrated</Badge>}
-          </div>
-          <div className="ml-auto flex items-center gap-1.5">
-            {!readOnly && table.applied && (
-              <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={() => setOpenRow("new")}>
-                <span className="max-sm:hidden">New row</span>
-              </Button>
-            )}
-            <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
-          </div>
+          <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
         </div>
+      </div>
 
-        {readOnly ? (
-          <div className="flex items-center gap-3 border-b border-border bg-info-bg px-4 py-2 text-[13px] text-info">
-            <Lock size={14} className="shrink-0" />
-            <span className="flex-1"><strong>{table.table}</strong> belongs to {table.plugin} and is read-only here, so nothing bypasses its own validation.</span>
-            <Button size="xs" variant="secondary" onClick={() => go("users")}>Open its screen</Button>
-          </div>
-        ) : null}
+      {readOnly && (
+        <div className="flex items-center gap-3 border-b border-border bg-info-bg px-4 py-2 text-[13px] text-info">
+          <Lock size={14} className="shrink-0" />
+          <span className="flex-1"><strong>{table.table}</strong> belongs to {table.plugin} and is read-only here, so nothing bypasses its own validation.</span>
+          {table.plugin === "authn" && <Button size="xs" variant="secondary" onClick={() => go("users")}>Open its screen</Button>}
+        </div>
+      )}
 
-        {!table.applied ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-warning-bg text-warning"><Table2 size={22} /></span>
-            <h2 className="text-[16px] font-semibold">{table.stem} hasn't been migrated yet</h2>
-            <p className="max-w-sm text-[13px] text-text-muted">The schema file exists on disk, but the table isn't in the database. Review and apply it to start adding rows.</p>
-            <Button variant="primary" icon={<FileCode2 size={14} />} onClick={() => openSchema(fileKey(table.file))}>Review in Schema Builder</Button>
+      {!table.applied ? (
+        <Message icon={<Table2 size={22} />} title={`${table.stem} hasn't been migrated yet`} detail="The schema file exists on disk, but the table isn't in the database. Review and apply it to start adding rows." action={<Button variant="primary" icon={<FileCode2 size={14} />} onClick={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}>Review in Schema Builder</Button>} />
+      ) : (
+        <>
+          {/* Views */}
+          <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 pt-1.5 sm:px-4">
+            {tabs.map((v) => {
+              const on = v.id === activeTab;
+              const isDefault = (viewsQuery.data?.default_id ?? ALL_ROWS.id) === v.id;
+              return (
+                <button key={v.id} type="button" onClick={() => pickView(v.id)} className={cn("relative flex h-8 shrink-0 items-center gap-1.5 rounded-t-md px-2.5 text-[13px] font-medium max-sm:h-10", on ? "text-text" : "text-text-muted hover:text-text")}>
+                  {v.name}
+                  {isDefault && v.id !== ALL_ROWS.id && <Star size={10} className="fill-current text-text-faint" aria-label="Default view" />}
+                  {on && viewDirty && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
+                  {on && <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-full bg-accent-action" />}
+                </button>
+              );
+            })}
+            <IconButton ref={viewMenuBtn} size="xs" label="View actions" icon={<MoreVertical size={14} />} onClick={() => setViewMenu((v) => !v)} />
+            {viewDirty && (
+              <span className="ml-1 flex shrink-0 items-center gap-1">
+                {view?.editable && <Button size="xs" variant="ghost" icon={<Save size={13} />} disabled={busy} onClick={() => void saveView("update")}>Update view</Button>}
+                <Button ref={saveViewBtn} size="xs" variant="ghost" icon={<Save size={13} />} onClick={() => setSaveViewOpen(true)}>Save as new</Button>
+                <Button size="xs" variant="ghost" onClick={resetEdits}>Reset</Button>
+              </span>
+            )}
           </div>
-        ) : (
-          <>
-            {/* Views */}
-            <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 pt-1.5 sm:px-4">
-              {views.map((v) => {
-                const on = v.id === view.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => { setActiveView((s) => ({ ...s, [table.table]: v.id })); setQueries((s) => { const n = { ...s }; delete n[table.table]; return n; }); }}
-                    className={cn("relative flex h-8 shrink-0 items-center gap-1.5 rounded-t-md px-2.5 text-[13px] font-medium max-sm:h-10", on ? "text-text" : "text-text-muted hover:text-text")}
-                  >
-                    {v.name}
-                    {on && viewDirty && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-                    {on && <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-full bg-accent-action" />}
-                  </button>
-                );
-              })}
-              {viewDirty && (
-                <span className="ml-1 flex shrink-0 items-center gap-1">
-                  <Button ref={saveViewBtn} size="xs" variant="ghost" icon={<Save size={13} />} onClick={() => setSaveViewOpen(true)}>Save view</Button>
-                  <Button size="xs" variant="ghost" onClick={() => setQueries((s) => { const n = { ...s }; delete n[table.table]; return n; })}>Reset</Button>
+
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
+            <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className="w-full sm:w-60" onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />
+            <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap")}>
+              {query.conditions.map((cd) => (
+                <FilterChip
+                  key={cd.id}
+                  field={filterFields.find((f) => f.name === cd.field)}
+                  cond={cd}
+                  onChange={(n) => setQuery({ ...query, conditions: query.conditions.map((x) => (x.id === cd.id ? n : x)) })}
+                  onRemove={() => setQuery({ ...query, conditions: query.conditions.filter((x) => x.id !== cd.id) })}
+                />
+              ))}
+              <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact={phone && query.conditions.length > 0} />
+              {sortLabel && (
+                <span className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-strong pl-2 text-[12.5px] text-text-muted max-sm:h-10">
+                  Sorted by <span className="font-mono text-text">{sortLabel}</span>
+                  <button type="button" aria-label="Clear sort" onClick={() => setQuery({ ...query, sort: null })} className="flex h-full w-7 items-center justify-center text-text-faint hover:text-text"><X size={12} /></button>
                 </span>
               )}
+              {(query.conditions.length > 0 || query.search) && (
+                <button type="button" onClick={() => setQuery({ ...query, search: "", conditions: [] })} className="shrink-0 px-1 text-[12.5px] text-text-faint hover:text-text">Clear all</button>
+              )}
             </div>
-
-            {/* Toolbar */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-              <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className="w-full sm:w-60" onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />
-              <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap")}>
-                {query.conditions.map((cd) => (
-                  <FilterChip
-                    key={cd.id}
-                    field={[...table.fields, ...SYSTEM_COLUMNS].find((f) => f.name === cd.field)}
-                    cond={cd}
-                    onChange={(n) => setQuery({ ...query, conditions: query.conditions.map((x) => (x.id === cd.id ? n : x)) })}
-                    onRemove={() => setQuery({ ...query, conditions: query.conditions.filter((x) => x.id !== cd.id) })}
-                  />
-                ))}
-                <AddFilter fields={[...table.fields, ...SYSTEM_COLUMNS]} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact={phone && query.conditions.length > 0} />
-                {sortLabel && (
-                  <span className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-strong pl-2 text-[12.5px] text-text-muted max-sm:h-10">
-                    Sorted by <span className="font-mono text-text">{sortLabel}</span>
-                    <button type="button" aria-label="Clear sort" onClick={() => setQuery({ ...query, sort: null })} className="flex h-full w-7 items-center justify-center text-text-faint hover:text-text"><X size={12} /></button>
-                  </span>
-                )}
-                {(query.conditions.length > 0 || query.search) && (
-                  <button type="button" onClick={() => setQuery({ ...query, search: "", conditions: [] })} className="shrink-0 px-1 text-[12.5px] text-text-faint hover:text-text">Clear all</button>
-                )}
+            {!phone && (
+              <div className="ml-auto flex items-center gap-1.5">
+                <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} compact={belowXl} />
+                <Segmented label="Row density" value={density} onChange={setDensity} items={[{ value: "compact", label: <Rows3 size={14} />, title: "Compact rows" }, { value: "comfortable", label: <Table2 size={14} />, title: "Comfortable rows" }]} />
+                <IconButton label="Refresh" icon={<RefreshCw size={15} className={cn(rowsQuery.isFetching && "animate-spin")} />} onClick={() => void rowsQuery.refetch()} />
               </div>
+            )}
+          </div>
+
+          {/* Body */}
+          <div className="relative flex min-h-0 flex-1">
+            <div className="flex min-w-0 flex-1 flex-col">
+              {rowsQuery.isError ? (
+                <Message icon={<SearchX size={20} />} title="Could not load rows" detail={errorText(rowsQuery.error)} action={<Button onClick={() => void rowsQuery.refetch()}>Retry</Button>} />
+              ) : rowsQuery.isPending || !ready ? (
+                <Message title="Loading rows…" />
+              ) : rows.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-active text-text-faint"><SearchX size={20} /></span>
+                  <p className="text-[15px] font-semibold">{filtered ? "No rows match this view" : `${table.stem} has no rows yet`}</p>
+                  <p className="max-w-sm text-[13px] text-text-muted">{filtered ? "Nothing passes the current filters or search." : "Add the first one, or import a file."}</p>
+                  <div className="mt-1 flex gap-2">
+                    {filtered ? <Button onClick={() => setQuery({ ...query, search: "", conditions: [] })}>Clear filters</Button> : !readOnly && <Button icon={<Upload size={14} />} onClick={() => setDialog("import")}>Import</Button>}
+                    {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={() => { setSeed(null); openRow("new"); }}>New row</Button>}
+                  </div>
+                </div>
+              ) : phone ? (
+                <CardList table={table} rows={rows} hasMore={!!rowsQuery.hasNextPage} total={total} onOpen={openRow} onMore={loadMore} openId={dataRow} />
+              ) : (
+                <DataGrid
+                  ref={grid}
+                  rows={rows}
+                  hasMore={!!rowsQuery.hasNextPage}
+                  onLoadMore={loadMore}
+                  columns={columns}
+                  widths={widths}
+                  onResize={(n, w) => setColState({ ...colState, widths: { ...colState.widths, [n]: w } })}
+                  sort={query.sort}
+                  onSort={(field, desc) => setQuery({ ...query, sort: desc === null ? null : { field, desc } })}
+                  density={density}
+                  selected={selected}
+                  onToggle={toggleId}
+                  onToggleAll={() => { setAllMatching(false); setSelected((s) => (rows.every((r) => s.has(r.id)) ? new Set() : new Set(rows.map((r) => r.id)))); }}
+                  openRowId={dataRow}
+                  onOpen={openRow}
+                  readOnly={readOnly}
+                  onOpenRef={(t, value, field) => openTable(t, field && field !== "id" ? null : value, null, field && field !== "id" ? { field, value } : null)}
+                  onHide={(n) => setColState({ ...colState, hidden: [...colState.hidden, n] })}
+                  onFilter={(f) => setQuery({ ...query, conditions: [...query.conditions, newCondition(f)] })}
+                />
+              )}
+
               {!phone && (
-                <div className="ml-auto flex items-center gap-1.5">
-                  <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} compact={belowXl} />
-                  <Segmented label="Row density" value={density} onChange={setDensity} items={[{ value: "compact", label: <Rows3 size={14} />, title: "Compact rows" }, { value: "comfortable", label: <Table2 size={14} />, title: "Comfortable rows" }]} />
-                  <IconButton label="Refresh" icon={<RefreshCw size={15} />} onClick={() => toast.info("Up to date", `${plural(rows.length, "row")} in ${table.table}`)} />
+                <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[12px] text-text-faint">
+                  <span className="tnum">
+                    Showing <span className="text-text-muted">{formatNumber(rows.length)}</span>{total !== null && <> of <span className="text-text-muted">{matchingLabel}</span></>} rows
+                    {rowsQuery.isFetching && !rowsQuery.isPending && " · updating…"}
+                  </span>
+                  <span className="ml-auto hidden items-center gap-3 lg:flex">
+                    <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
+                    <span className="flex items-center gap-1"><Kbd>↵</Kbd> or click to open</span>
+                    <span className="flex items-center gap-1"><Kbd>Space</Kbd> select</span>
+                  </span>
                 </div>
               )}
             </div>
 
-            {/* Body */}
-            <div className="relative flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
-                {result.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-active text-text-faint"><SearchX size={20} /></span>
-                    <p className="text-[15px] font-semibold">{rows.length ? "No rows match this view" : `${table.stem} has no rows yet`}</p>
-                    <p className="max-w-sm text-[13px] text-text-muted">{rows.length ? `${plural(rows.length, "row")} in the table; none pass ${query.conditions.length ? plural(query.conditions.length, "filter") : "the search"}.` : "Add the first one, or import a CSV."}</p>
-                    <div className="mt-1 flex gap-2">
-                      {rows.length ? <Button onClick={() => setQuery({ ...query, search: "", conditions: [] })}>Clear filters</Button> : <Button icon={<Upload size={14} />} onClick={() => setDialog("import")}>Import</Button>}
-                      {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={() => setOpenRow("new")}>New row</Button>}
-                    </div>
-                  </div>
-                ) : phone ? (
-                  <CardList table={table} rows={result.slice(0, loaded)} total={result.length} onOpen={setOpenRow} onMore={loadMore} openId={openRow} />
-                ) : (
-                  <DataGrid
-                    ref={grid}
-                    rows={result}
-                    loaded={loaded}
-                    onLoadMore={loadMore}
-                    columns={columns}
-                    widths={widths}
-                    onResize={(n, w) => setColState({ ...colState, widths: { ...colState.widths, [n]: w } })}
-                    sort={query.sort}
-                    onSort={(field, desc) => setQuery({ ...query, sort: desc === null ? null : { field, desc } })}
-                    density={density}
-                    selected={selected}
-                    onToggle={(id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
-                    onToggleAll={() => setSelected((s) => { const ids = result.slice(0, loaded).map((r) => r.id); return ids.every((i) => s.has(i)) ? new Set() : new Set(ids); })}
-                    openRowId={openRow}
-                    onOpen={setOpenRow}
-                    readOnly={readOnly}
-                    onOpenRef={(t, id) => openTable(t, id)}
-                    onHide={(n) => setColState({ ...colState, hidden: [...colState.hidden, n] })}
-                    onFilter={(f) => setQuery({ ...query, conditions: [...query.conditions, newCondition(f)] })}
-                  />
+            {/* Bulk bar */}
+            {selected.size > 0 && !readOnly && (
+              <div className="absolute bottom-12 left-1/2 z-30 flex max-w-[calc(100%-24px)] animate-slide-up items-center gap-1 rounded-xl bg-surface p-1.5 shadow-float" style={{ transform: "translateX(-50%)" }}>
+                <span className="px-2 text-[13px] font-medium tnum">{allMatching ? `All ${matchingLabel}` : selected.size} selected</span>
+                {!allMatching && rowsQuery.hasNextPage && total !== null && !totalCapped && (
+                  <Button size="xs" variant="ghost" onClick={() => setAllMatching(true)}>Select all {formatNumber(total)}</Button>
                 )}
-
-                {!phone && (
-                  <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[12px] text-text-faint">
-                    <span className="tnum">
-                      Showing <span className="text-text-muted">{formatNumber(Math.min(loaded, result.length))}</span> of <span className="text-text-muted">{formatNumber(result.length)}</span> rows{result.length !== rows.length && ` · ${formatNumber(rows.length)} in table`}
-                    </span>
-                    <span className="ml-auto hidden items-center gap-3 lg:flex">
-                      <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
-                      <span className="flex items-center gap-1"><Kbd>↵</Kbd> or click to open</span>
-                      <span className="flex items-center gap-1"><Kbd>Space</Kbd> select</span>
-                    </span>
-                  </div>
-                )}
+                <span className="mx-1 h-5 w-px bg-border" />
+                <Button size="xs" variant="ghost" icon={<Pencil size={13} />} onClick={() => setDialog("bulk")}>Edit</Button>
+                <Button size="xs" variant="ghost" icon={<Download size={13} />} onClick={() => setDialog("export")}>Export</Button>
+                <Button size="xs" variant="danger-ghost" icon={<Trash2 size={13} />} onClick={() => { setDeleteIds([...selected]); setDialog("delete"); }}>Delete</Button>
+                <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={14} />} onClick={() => { setSelected(new Set()); setAllMatching(false); }} />
               </div>
-
-              {/* Bulk bar */}
-              {selected.size > 0 && !readOnly && (
-                <div className="absolute bottom-12 left-1/2 z-30 flex max-w-[calc(100%-24px)] animate-slide-up items-center gap-1 rounded-xl bg-surface p-1.5 shadow-float" style={{ transform: "translateX(-50%)" }}>
-                  <span className="px-2 text-[13px] font-medium tnum">{selected.size} selected</span>
-                  {selected.size < result.length && (
-                    <Button size="xs" variant="ghost" onClick={() => setSelected(new Set(result.map((r) => r.id)))}>Select all {formatNumber(result.length)}</Button>
-                  )}
-                  <span className="mx-1 h-5 w-px bg-border" />
-                  <Button size="xs" variant="ghost" icon={<Pencil size={13} />} onClick={() => setDialog("bulk")}>Edit</Button>
-                  <Button size="xs" variant="ghost" icon={<Download size={13} />} onClick={() => setDialog("export")}>Export</Button>
-                  <Button size="xs" variant="danger-ghost" icon={<Trash2 size={13} />} onClick={() => { setDeleteIds([...selected]); setDialog("delete"); }}>Delete</Button>
-                  <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={14} />} onClick={() => setSelected(new Set())} />
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </section>
+            )}
+          </div>
+        </>
+      )}
 
       {panelOpen && (
-        <Sheet label={openRow === "new" ? `New ${table.stem}` : `${table.stem} row`} onClose={closePanel} width={620}>
-          {panel}
+        <Sheet label={isNewRow ? `New ${table.stem}` : `${table.stem} row`} onClose={closePanel} width={620}>
+          {isNewRow || panelRow ? (
+            <RowPanel
+              key={isNewRow ? `new-${newKey}` : panelRow!.id}
+              table={table}
+              tables={metas}
+              row={isNewRow ? null : panelRow}
+              isNew={isNewRow}
+              seed={isNewRow ? seed : null}
+              order={order}
+              onClose={closePanel}
+              onDirty={(n) => { panelDirty.current = n > 0; }}
+              onNavigate={openRow}
+              onSave={saveRow}
+              onDuplicate={(values) => {
+                // A copy starts without the row's identity and without values that must stay unique.
+                const uniques = new Set(table.fields.filter((f) => f.unique).map((f) => f.name));
+                const copy = Object.fromEntries(Object.entries(values).filter(([k]) => !["id", "created_at", "created_by", "updated_at", "updated_by"].includes(k) && !uniques.has(k)));
+                setSeed(copy);
+                setNewKey((n) => n + 1);
+                openRow("new");
+              }}
+              onDelete={(id) => { setDeleteIds([id]); setDialog("delete"); }}
+              onOpenFiltered={(t, field, id) => openTable(t, null, null, { field, value: id })}
+              onEditSchema={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}
+            />
+          ) : rowQuery.isError ? (
+            <div className="p-6"><Message icon={<SearchX size={20} />} title="Could not open this row" detail={errorText(rowQuery.error)} action={<Button onClick={closePanel}>Close</Button>} /></div>
+          ) : (
+            <div className="p-6 text-[13px] text-text-faint">Loading…</div>
+          )}
         </Sheet>
       )}
 
-      {belowLg && (
-        <PopoverTables anchor={tablesBtn.current} open={tablesPop} onClose={() => setTablesPop(false)}>
-          {explorerEl}
-        </PopoverTables>
-      )}
-
       <Popover anchor={moreBtn.current} open={moreOpen} onClose={() => setMoreOpen(false)} placement="bottom-end" width={230} title="Table actions" className="p-1">
-        {!readOnly && <MenuItem icon={<Upload size={14} />} onSelect={() => { setMoreOpen(false); setDialog("import"); }}>Import CSV…</MenuItem>}
+        {!readOnly && <MenuItem icon={<Upload size={14} />} onSelect={() => { setMoreOpen(false); setDialog("import"); }}>Import…</MenuItem>}
         <MenuItem icon={<Download size={14} />} onSelect={() => { setMoreOpen(false); setDialog("export"); }}>Export…</MenuItem>
         <MenuSep />
-        <MenuItem icon={<FileCode2 size={14} />} onSelect={() => { setMoreOpen(false); openSchema(fileKey(table.file)); }}>Schema</MenuItem>
+        <MenuItem icon={<FileCode2 size={14} />} onSelect={() => { setMoreOpen(false); openSchema(`${table.plugin}/schemas/${table.stem}`); }}>Schema</MenuItem>
       </Popover>
 
-      <Popover anchor={saveViewBtn.current} open={saveViewOpen} onClose={() => setSaveViewOpen(false)} width={280} title="Save view">
-        <form
-          className="flex flex-col gap-2 p-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!viewName.trim()) return;
-            const v: SavedView = { id: `v${Date.now()}`, name: viewName.trim(), query };
-            setCustomViews((m) => ({ ...m, [table.table]: [...(m[table.table] ?? []), v] }));
-            setActiveView((s) => ({ ...s, [table.table]: v.id }));
-            setQueries((s) => { const n = { ...s }; delete n[table.table]; return n; });
-            setViewName("");
-            setSaveViewOpen(false);
-            toast.success(`View “${v.name}” saved`);
-          }}
-        >
+      <Popover anchor={viewMenuBtn.current} open={viewMenu} onClose={() => setViewMenu(false)} placement="bottom-start" width={230} title="View actions" className="p-1">
+        {activeTab !== ALL_ROWS.id && (viewsQuery.data?.default_id === activeTab
+          ? <MenuItem icon={<Star size={14} />} onSelect={() => void setDefaultView(null)}>Stop opening this view first</MenuItem>
+          : <MenuItem icon={<Star size={14} />} onSelect={() => void setDefaultView(activeTab)}>Open this view first</MenuItem>)}
+        {activeTab === ALL_ROWS.id && viewsQuery.data?.default_id && <MenuItem icon={<Star size={14} />} onSelect={() => void setDefaultView(null)}>Open All rows first</MenuItem>}
+        {view?.editable && (
+          <>
+            <MenuSep />
+            <MenuItem icon={<Trash2 size={14} />} danger onSelect={() => void deleteView()}>Delete view</MenuItem>
+          </>
+        )}
+        {activeTab === ALL_ROWS.id && !viewsQuery.data?.default_id && <p className="px-3 py-2 text-[12.5px] text-text-faint">Save a view to give it a name and keep these filters.</p>}
+      </Popover>
+
+      <Popover anchor={saveViewBtn.current} open={saveViewOpen} onClose={() => setSaveViewOpen(false)} width={290} title="Save view">
+        <form className="flex flex-col gap-2 p-3" onSubmit={(e) => { e.preventDefault(); void saveView("new"); }}>
           <label htmlFor="view-name" className="text-[13px] font-medium">Name this view</label>
-          <input id="view-name" autoFocus value={viewName} onChange={(e) => setViewName(e.target.value)} placeholder="e.g. Pune engineering" className="h-8 rounded-md border border-border-strong bg-surface px-2.5 text-base outline-none focus:border-accent-500 sm:text-[13px]" />
-          <p className="text-[12px] text-text-faint">Saves filters, search and sort.</p>
-          <Button type="submit" variant="primary" size="xs" className="self-end">Save view</Button>
+          <input id="view-name" autoFocus value={viewName} onChange={(e) => setViewName(e.target.value)} placeholder="e.g. Pune engineering" maxLength={80} className="h-8 rounded-md border border-border-strong bg-surface px-2.5 text-base outline-none focus:border-accent-500 sm:text-[13px]" />
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={viewShared} onChange={(e) => setViewShared(e.target.checked)} className="accent-[var(--accent-action)]" />
+            Share with every administrator
+          </label>
+          <p className="text-[12px] text-text-faint">Saves filters, search and sort. {viewShared ? "Only you can change it." : "Only you see it."}</p>
+          <Button type="submit" variant="primary" size="xs" className="self-end" disabled={busy || !viewName.trim()}>Save view</Button>
         </form>
       </Popover>
 
-      {dialog === "export" && <ExportDialog table={table.table} matching={result.length} selected={selected.size} visibleCols={columns.length} allCols={allCols.length} onClose={() => setDialog(null)} onStart={(s, info) => { setDialog(null); const job = addJob({ table: table.table, direction: "Export", format: info.format, fields: (info.allColumns ? allCols : columns).map((f) => f.name), filters: toApiFilters(query.conditions), total: info.count }); toast.info("Export queued", s, { label: "View job", run: () => { focusStore.set({ kind: "job", id: job.id }); go("data-jobs"); } }); }} />}
-      {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onDone={(s, info) => { setDialog(null); const job = addJob({ table: table.table, direction: "Import", status: info.failed ? "CompletedWithErrors" : "Completed", file: info.file, import_type: info.mode, on_error: "skip", mapping: info.mapping, total: info.total, processed: info.total, failed: info.failed, errors: info.errors.map((e) => ({ row_number: e.row, error: e.message, raw: e.raw })), started_at: NOW.toISOString(), finished_at: NOW.toISOString() }); toast.success("Import committed", s, { label: info.failed ? "See errors" : "View job", run: () => { focusStore.set({ kind: "job", id: job.id }); go("data-jobs"); } }); }} />}
-      {dialog === "bulk" && (
-        <BulkEditDialog
-          fields={table.fields}
-          count={selected.size}
-          onClose={() => setDialog(null)}
-          onApply={(f, v) => {
-            const before = getRows(table.table);
-            setRows(table.table, before.map((r) => (selected.has(r.id) ? { ...r, [f.name]: v, ...stamp } : r)));
-            toast.success(`${plural(selected.size, "row")} updated`, `${f.name} → ${plainValue(f, v) || "empty"}`, { label: "Undo", run: () => setRows(table.table, before) });
-            setDialog(null);
-            setSelected(new Set());
-          }}
-        />
-      )}
-      {dialog === "delete" && <DeleteDialog count={deleteIds.length} table={table.table} onClose={() => setDialog(null)} onConfirm={() => doDelete(deleteIds)} />}
-    </div>
-  );
-}
-
-function PopoverTables({ anchor, open, onClose, children }: { anchor: HTMLElement | null; open: boolean; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <Popover anchor={anchor} open={open} onClose={onClose} width={300} title="Tables" className="h-[min(520px,70vh)]">
-      <div className="h-[min(520px,70vh)] max-sm:h-[70dvh]">{children}</div>
-    </Popover>
+      {dialog === "export" && <ExportDialog table={table.table} matching={total} matchingCapped={totalCapped} selected={allMatching ? 0 : selected.size} visibleCols={columns.length} allCols={allCols.length} busy={busy} onClose={() => setDialog(null)} onStart={(o) => void startExport(o)} />}
+      {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onStarted={() => { setDialog(null); toast.info("Import queued", "Review and commit it under Import / Export.", { label: "View job", run: () => go("data-jobs") }); }} />}
+      {dialog === "bulk" && <BulkEditDialog fields={table.fields} count={selectedCount} onClose={() => setDialog(null)} onApply={(f, v) => void bulkEdit(f, v)} />}
+      {dialog === "delete" && <DeleteDialog count={allMatching ? selectedCount : deleteIds.length} table={table.table} onClose={() => setDialog(null)} onConfirm={() => void doDelete(deleteIds)} />}
+    </>
   );
 }
 
 /* Phones: a row is a card — title, key facts, tap to open. */
-function CardList({ table, rows, total, onOpen, onMore, openId }: { table: TableInfo; rows: Row[]; total: number; onOpen: (id: string) => void; onMore: () => void; openId: string | null }) {
+function CardList({ table, rows, hasMore, total, onOpen, onMore, openId }: { table: TableInfo; rows: DataRow[]; hasMore: boolean; total: number | null; onOpen: (id: string) => void; onMore: () => void; openId: string | null }) {
   const tf = titleField(table);
   const sf = subtitleField(table);
   const facts = table.fields.filter((f) => f.list !== false && f !== tf && f !== sf && ["SELECT", "REFERENCE", "DATE", "DECIMAL", "BOOLEAN"].includes(f.type)).slice(0, 4);
@@ -517,10 +712,10 @@ function CardList({ table, rows, total, onOpen, onMore, openId }: { table: Table
           </li>
         ))}
       </ul>
-      {rows.length < total ? (
-        <Button className="mt-3 w-full" onClick={onMore}>Load more · {formatNumber(total - rows.length)} left</Button>
+      {hasMore ? (
+        <Button className="mt-3 w-full" onClick={onMore}>Load more{total !== null ? ` · ${formatNumber(Math.max(0, total - rows.length))} left` : ""}</Button>
       ) : (
-        <p className="py-4 text-center text-[12.5px] text-text-faint">{plural(total, "row")}</p>
+        <p className="py-4 text-center text-[12.5px] text-text-faint">{plural(rows.length, "row")}</p>
       )}
     </div>
   );

@@ -6,7 +6,7 @@ import { NOW } from "../../lib/format";
 import { copyText } from "../../lib/hooks";
 import { addJob, focusStore, isLive, jobsStore, type DataJobRec, type JobStatus } from "../../data/admin";
 import { useWorkspace } from "../../data/workspace";
-import { useTables } from "../data/model";
+import { useMockTables as useTables } from "../../data/mock";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Badge, type Tone } from "../../ui/Badge";
 import { Button } from "../../ui/Button";

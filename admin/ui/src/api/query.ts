@@ -1,0 +1,35 @@
+import { QueryClient } from "@tanstack/react-query";
+import { ApiError } from "./client";
+
+/* One cache for the whole console. Lists are cheap to refetch and an
+   administrator expects to see current data, so entries go stale quickly; the
+   cache is there to share one request between screens and to make going back
+   instant, not to hide changes. A 4xx is a real answer (no such table,
+   forbidden): retrying it only delays the message. */
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 15_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: (count, err) => !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
+    },
+  },
+});
+
+/** Every query key in one place, so a write can name what it made stale. */
+export const keys = {
+  tableMeta: ["table-meta"] as const,
+  tableSchema: (table: string) => ["table-schema", table] as const,
+  rows: (table: string) => ["rows", table] as const,
+  rowsQuery: (table: string, query: unknown) => ["rows", table, query] as const,
+  row: (table: string, id: string) => ["row", table, id] as const,
+  audit: (table: string, id: string) => ["audit", table, id] as const,
+  views: (table: string) => ["views", table] as const,
+  schemaFiles: (plugin: string) => ["schema-files", plugin] as const,
+  schemaFile: (plugin: string, kind: string, name: string) => ["schema-file", plugin, kind, name] as const,
+  impact: (table: string, draft: string) => ["schema-impact", table, draft] as const,
+  plan: ["migration-plan"] as const,
+  refLabels: ["ref-labels"] as const,
+  trash: ["trash"] as const,
+};

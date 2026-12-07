@@ -11,7 +11,7 @@ import { copyText, isEditableTarget, useBelowLg, useBelowXl, useLocalState, useP
 import { tableOf } from "../../data/db";
 import type { SchemaFile } from "../../data/schemas";
 import { fileKey, useWorkspace } from "../../data/workspace";
-import { getRows, setRows as setTableRows } from "../data/model";
+import { getRows, setRows as setTableRows } from "../../data/mock";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";

@@ -2,7 +2,7 @@ import type { SchemaField, SchemaFileContent } from "@/api/types";
 import type { SchemaFile } from "../../data/schemas";
 import { tableOf } from "../../data/db";
 import { DEFAULT_LENGTH, isNumeric, nextFieldId, physicalName, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, typeMeta, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
-import { getRows } from "../data/model";
+import { getRows } from "../../data/mock";
 
 /* ================= validation ================= */
 

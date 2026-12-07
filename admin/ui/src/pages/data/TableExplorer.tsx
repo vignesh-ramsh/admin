@@ -3,7 +3,7 @@ import { ChevronDown, Lock, PanelLeftClose, Pin, PinOff, Rows3, Table2 } from "l
 import { cn } from "../../lib/cn";
 import { IconButton } from "../../ui/Button";
 import { SearchInput } from "../../ui/Inputs";
-import type { TableInfo } from "./model";
+import type { TableListItem as TableInfo } from "../../data/tables";
 
 type Scope = "all" | "parent" | "child" | "system";
 

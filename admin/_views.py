@@ -67,6 +67,10 @@ def normalize_query(schema: Any, query: Any) -> dict:
     if filters is not None:
         if not isinstance(filters, dict):
             raise ViewError("filters must be an object")
+        if relay_query.ANY_OF_KEY in filters:
+            # list_rows accepts OR groups, but the Data Browser's filter bar cannot show or edit one,
+            # so a view that carried one would open as something other than what was saved.
+            raise ViewError("OR groups are not supported in views yet")
         try:
             coerced = coerce_filters(schema, filters)
             relay_query.parse_filters(schema, coerced)

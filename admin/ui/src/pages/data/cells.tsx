@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, FileText, Link2, Minus, Paperclip, Rows3, Search } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatBytes, formatDate, formatDateTime, formatMoney, formatNumber, relativeTime } from "../../lib/format";
 import { isNumeric, typeMeta } from "../../lib/fieldTypes";
-import { refLabel, schemaByStem, tableOf, type Row } from "../../data/db";
+import type { Row } from "@/api/types";
+import { refLabel, tableOfStem, useRefLabelVersion } from "../../data/refs";
+import { useRefOptions } from "../../data/refOptions";
 import { OptionPill } from "../../ui/Badge";
 import { CONTROL, Input, Select, Switch, Textarea } from "../../ui/Inputs";
 import { Popover } from "../../ui/Popover";
-import { getRows } from "./model";
 
 /* ---------- validation (same rules as admin's pages/data/validate.ts) ---------- */
 
@@ -69,7 +70,8 @@ export const alignRight = (f: SchemaField) => isNumeric(f.type);
 
 /* ---------- read-only cell ---------- */
 
-export function CellView({ field: f, row, onOpenRef }: { field: SchemaField; row: Row; onOpenRef?: (table: string, id: string) => void }) {
+export function CellView({ field: f, row, onOpenRef }: { field: SchemaField; row: Row; onOpenRef?: (table: string, value: string, field?: string) => void }) {
+  useRefLabelVersion();
   const v = row[f.name];
   if (v === null || v === undefined || v === "") return <span className="text-text-faint/70" aria-label="empty">—</span>;
   switch (f.type) {
@@ -87,13 +89,13 @@ export function CellView({ field: f, row, onOpenRef }: { field: SchemaField; row
       return <span className="tnum">{f.name === "size" ? formatBytes(Number(v)) : formatNumber(Number(v))}</span>;
     case "REFERENCE": {
       const label = refLabel(f, v);
-      const target = schemaByStem(f.target ?? "");
+      const target = tableOfStem(f.target);
       return (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            if (target) onOpenRef?.(tableOf(target), String(v));
+            if (target) onOpenRef?.(target, String(v), f.target_field);
           }}
           className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-sunken px-1.5 py-px text-[12.5px] text-text hover:border-accent-400 hover:text-accent-700 dark:hover:text-accent-300"
           title={`Open ${label} in ${f.target}`}
@@ -249,13 +251,8 @@ export function RefPicker({ field: f, value, onChange, invalid, id }: { field: S
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const btn = useRef<HTMLButtonElement>(null);
-  const target = schemaByStem(f.target ?? "");
-  const rows = target ? getRows(tableOf(target)) : [];
-  const key = f.target_field || "id";
-  const results = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return rows.filter((r) => !t || String(r[key] ?? "").toLowerCase().includes(t)).slice(0, 50);
-  }, [rows, q, key]);
+  useRefLabelVersion();
+  const { options: results, loading } = useRefOptions(f, q, open);
   const label = value ? refLabel(f, value) : null;
   return (
     <>
@@ -276,13 +273,14 @@ export function RefPicker({ field: f, value, onChange, invalid, id }: { field: S
             </button>
           )}
           {results.map((r) => (
-            <button key={r.id} type="button" onClick={() => { onChange(r.id); setOpen(false); }} className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-hover max-sm:py-2.5", r.id === value && "bg-selected")}>
-              <span className="min-w-0 flex-1 truncate">{String(r[key] ?? r.id)}</span>
-              <span className="shrink-0 font-mono text-[11.5px] text-text-faint">{String(r.id).slice(0, 8)}</span>
-              {r.id === value && <Check size={13} className="text-accent-700 dark:text-accent-300" />}
+            <button key={r.id} type="button" onClick={() => { onChange(r.value); setOpen(false); }} className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-hover max-sm:py-2.5", r.value === value && "bg-selected")}>
+              <span className="min-w-0 flex-1 truncate">{r.label}</span>
+              <span className="shrink-0 font-mono text-[11.5px] text-text-faint">{r.id.slice(0, 8)}</span>
+              {r.value === value && <Check size={13} className="text-accent-700 dark:text-accent-300" />}
             </button>
           ))}
-          {results.length === 0 && <p className="px-2 py-3 text-[13px] text-text-faint">No {f.target} matches “{q}”.</p>}
+          {results.length === 0 && !loading && <p className="px-2 py-3 text-[13px] text-text-faint">{q ? `No ${f.target} matches “${q}”.` : `No ${f.target} rows yet.`}</p>}
+          {loading && results.length === 0 && <p className="px-2 py-3 text-[13px] text-text-faint">Searching…</p>}
         </div>
       </Popover>
     </>

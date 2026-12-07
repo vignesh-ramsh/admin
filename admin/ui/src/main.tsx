@@ -1,6 +1,11 @@
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router-dom";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/theme/ThemeContext";
 import "./index.css";
+import { queryClient } from "./api/query";
+import { AuthProvider } from "./auth/AuthContext";
 import { ToastProvider } from "./ui/Toast";
 import { WorkspaceProvider } from "./data/workspace";
 import { CrumbProvider } from "./shell/crumbs";
@@ -44,14 +49,23 @@ try {
   /* ignore */
 }
 
+/* basename must match vite.config.ts's `base` and the prefix admin mounts the SPA under. */
 createRoot(document.getElementById("root")!).render(
-  <ThemeProvider>
-    <ToastProvider>
-      <WorkspaceProvider>
-        <CrumbProvider>
-          <App />
-        </CrumbProvider>
-      </WorkspaceProvider>
-    </ToastProvider>
-  </ThemeProvider>,
+  <StrictMode>
+    <BrowserRouter basename="/admin">
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <AuthProvider>
+            <ToastProvider>
+              <WorkspaceProvider>
+                <CrumbProvider>
+                  <App />
+                </CrumbProvider>
+              </WorkspaceProvider>
+            </ToastProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </BrowserRouter>
+  </StrictMode>,
 );

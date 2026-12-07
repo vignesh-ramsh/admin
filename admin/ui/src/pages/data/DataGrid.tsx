@@ -4,7 +4,7 @@ import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
 import { shortId } from "../../lib/format";
-import type { Row } from "../../data/db";
+import type { DataRow as Row } from "../../data/rows";
 import { Checkbox } from "../../ui/Inputs";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/Toast";
@@ -18,7 +18,8 @@ export interface GridHandle {
 
 interface Props {
   rows: Row[];
-  loaded: number;
+  /** More rows exist on the server than are loaded. */
+  hasMore: boolean;
   onLoadMore: () => void;
   columns: SchemaField[];
   widths: Record<string, number>;
@@ -32,7 +33,7 @@ interface Props {
   openRowId: string | null;
   onOpen: (id: string) => void;
   readOnly: boolean;
-  onOpenRef: (table: string, id: string) => void;
+  onOpenRef: (table: string, value: string, field?: string) => void;
   onHide: (name: string) => void;
   onFilter: (f: SchemaField) => void;
 }
@@ -48,7 +49,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   const [active, setActive] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; f: SchemaField } | null>(null);
   const rowH = p.density === "compact" ? 34 : 44;
-  const shown = p.rows.slice(0, p.loaded);
+  const shown = p.rows;
   const totalW = SEL_W + ID_W + p.columns.reduce((s, c) => s + (p.widths[c.name] ?? 160), 0);
 
   useImperativeHandle(ref, () => ({
@@ -58,14 +59,14 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
     },
   }));
 
-  // Infinite scroll — the same cursor paging list_rows does, 50 at a time.
+  // Infinite scroll — the next list_rows page (50 rows) is fetched when the last row nears.
   useEffect(() => {
     const el = sentinel.current;
-    if (!el) return;
+    if (!el || !p.hasMore) return;
     const io = new IntersectionObserver((es) => es[0].isIntersecting && p.onLoadMore(), { root: scroller.current, rootMargin: "300px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [p.onLoadMore, p.loaded, p.rows.length]);
+  }, [p.onLoadMore, p.hasMore, p.rows.length]);
 
   useEffect(() => {
     if (active === null) return;
@@ -75,7 +76,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   // A new result set invalidates the cursor position.
   useEffect(() => {
     setActive((a) => (a !== null && a < p.rows.length ? a : null));
-  }, [p.rows]);
+  }, [p.rows.length]);
 
   // Follow the pop-up's J/K navigation so the cursor is where the user left off.
   useEffect(() => {
@@ -89,7 +90,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   const move = (d: number) =>
     setActive((a) => {
       const r = Math.max(0, Math.min(shown.length - 1, (a ?? 0) + d));
-      if (r >= p.loaded - 5) p.onLoadMore();
+      if (p.hasMore && r >= shown.length - 5) p.onLoadMore();
       return r;
     });
 
@@ -215,7 +216,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
               </tr>
             );
           })}
-          {p.loaded < p.rows.length && (
+          {p.hasMore && (
             <tr ref={sentinel}>
               <td colSpan={p.columns.length + 2} className="h-10 px-3 text-[12.5px] text-text-faint">Loading more…</td>
             </tr>

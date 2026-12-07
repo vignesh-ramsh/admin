@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ADMINS, CURRENT_USER, emailOf, rng, sampleRow, type Row } from "./db";
-import { getRows, setRows } from "../pages/data/model";
+import { getRows, setRows } from "./mock";
 import { NOW } from "../lib/format";
 
 /* Everything the Access, Data-jobs, Trash, File Manager, Jobs and

@@ -1,19 +1,52 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { createContext, useContext, useState } from "react";
 import { SCHEMA_FILES, type SchemaFile } from "./schemas";
 
-/* One in-memory "server" for the whole prototype: schema files as saved
-   on disk, plus cross-page navigation. Applying a schema in Schema
-   Builder changes what Data Browser shows — the two screens are one
-   product, not two tools. */
+/* Where the console is, and how pages send you somewhere else.
+
+   The address bar is the source of truth: `/data/<table>/<row id | new>`,
+   `/schema/<plugin>/<schemas|patches>/<name>`, `/health`, `/users`, ...
+   Links, bookmarks and the back button all work, and a pop-up that is open on
+   a row is just a longer URL.
+
+   `files` below is still the in-memory sample set: it goes when the Schema
+   Builder reads the real schema files (see data/schemaFiles.ts). */
 
 export type Page =
   | "overview" | "data" | "data-jobs" | "schema" | "trash"
   | "users" | "roles" | "sessions" | "access-keys"
   | "files" | "jobs" | "settings";
 
-const PAGES: Page[] = ["overview", "data", "data-jobs", "schema", "trash", "users", "roles", "sessions", "access-keys", "files", "jobs", "settings"];
+export const PAGE_PATHS: Record<Page, string> = {
+  overview: "/health",
+  data: "/data",
+  "data-jobs": "/data-jobs",
+  schema: "/schema",
+  trash: "/trash",
+  users: "/users",
+  roles: "/roles",
+  sessions: "/sessions",
+  "access-keys": "/access-keys",
+  files: "/files",
+  jobs: "/jobs",
+  settings: "/settings",
+};
+
+export function pageFromPath(pathname: string): Page {
+  const first = "/" + (pathname.split("/")[1] ?? "");
+  return (Object.keys(PAGE_PATHS) as Page[]).find((p) => PAGE_PATHS[p] === first) ?? "overview";
+}
 
 export const fileKey = (f: Pick<SchemaFile, "plugin" | "kind" | "name">) => `${f.plugin}/${f.kind}/${f.name}`;
+
+export interface TableFilterSeed {
+  field: string;
+  value: string;
+}
+
+/** The pop-up dialogs a link can open on a table. */
+export type TableDialog = "import" | "export";
 
 interface WorkspaceValue {
   page: Page;
@@ -21,57 +54,33 @@ interface WorkspaceValue {
   files: SchemaFile[];
   saveFile: (file: SchemaFile, previousKey?: string) => void;
   deleteFile: (key: string) => void;
+  /** The table in the address bar (`/data/<table>`), if any. */
   dataTable: string | null;
-  openTable: (table: string, rowId?: string | null, dialog?: "import" | "export" | null) => void;
-  pendingRow: string | null;
-  clearPendingRow: () => void;
-  pendingDialog: "import" | "export" | null;
-  clearPendingDialog: () => void;
+  /** The row in the address bar: an id, or "new". */
+  dataRow: string | null;
+  /** `filter` opens the table with one condition already set ("rows that point here"). */
+  openTable: (table: string, rowId?: string | null, dialog?: TableDialog | null, filter?: TableFilterSeed | null) => void;
+  /** "plugin/kind/name" of the schema file in the address bar, if any. */
   schemaKey: string | null;
   openSchema: (key: string | null) => void;
 }
 
 const Ctx = createContext<WorkspaceValue | null>(null);
 
-function pageFromHash(): Page {
-  const h = window.location.hash.replace(/^#/, "");
-  return (PAGES as string[]).includes(h) ? (h as Page) : "data";
-}
-
-function stored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function store(key: string, v: string | null) {
-  try {
-    if (v === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, v);
-  } catch {
-    /* ignore */
-  }
-}
+const decode = (s: string | undefined) => (s ? decodeURIComponent(s) : null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [page, setPage] = useState<Page>(pageFromHash);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [files, setFiles] = useState<SchemaFile[]>(SCHEMA_FILES);
-  const [dataTable, setDataTable] = useState<string | null>(() => stored("proto-data-table") ?? "employee");
-  const [pendingRow, setPendingRow] = useState<string | null>(null);
-  const [pendingDialog, setPendingDialog] = useState<"import" | "export" | null>(null);
-  const [schemaKey, setSchemaKey] = useState<string | null>(() => stored("proto-schema-key") ?? "hr/schemas/Employee");
 
-  useEffect(() => {
-    const on = () => setPage(pageFromHash());
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
+  const page = pageFromPath(location.pathname);
+  const parts = location.pathname.split("/").filter(Boolean);
+  const dataTable = page === "data" ? decode(parts[1]) : null;
+  const dataRow = page === "data" ? decode(parts[2]) : null;
+  const schemaKey = page === "schema" && parts.length >= 4 ? parts.slice(1, 4).map(decodeURIComponent).join("/") : null;
 
-  const go = useCallback((p: Page) => {
-    setPage(p);
-    if (window.location.hash !== `#${p}`) window.location.hash = p;
-  }, []);
+  const go = useCallback((p: Page) => navigate(PAGE_PATHS[p]), [navigate]);
 
   const saveFile = useCallback((file: SchemaFile, previousKey?: string) => {
     setFiles((xs) => {
@@ -83,32 +92,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
-
   const deleteFile = useCallback((key: string) => setFiles((xs) => xs.filter((x) => fileKey(x) !== key)), []);
 
   const openTable = useCallback(
-    (table: string, rowId: string | null = null, dialog: "import" | "export" | null = null) => {
-      setDataTable(table);
-      store("proto-data-table", table);
-      setPendingRow(rowId);
-      setPendingDialog(dialog);
-      go("data");
+    (table: string, rowId: string | null = null, dialog: TableDialog | null = null, filter: TableFilterSeed | null = null) => {
+      const path = `/data/${encodeURIComponent(table)}${rowId ? `/${encodeURIComponent(rowId)}` : ""}`;
+      navigate(dialog ? `${path}?dialog=${dialog}` : path, filter ? { state: { filter } } : undefined);
     },
-    [go],
+    [navigate],
   );
 
   const openSchema = useCallback(
-    (key: string | null) => {
-      setSchemaKey(key);
-      store("proto-schema-key", key);
-      go("schema");
-    },
-    [go],
+    (key: string | null) => navigate(key ? `/schema/${key.split("/").map(encodeURIComponent).join("/")}` : "/schema"),
+    [navigate],
   );
 
   const value = useMemo(
-    () => ({ page, go, files, saveFile, deleteFile, dataTable, openTable, pendingRow, clearPendingRow: () => setPendingRow(null), pendingDialog, clearPendingDialog: () => setPendingDialog(null), schemaKey, openSchema }),
-    [page, go, files, saveFile, deleteFile, dataTable, openTable, pendingRow, pendingDialog, schemaKey, openSchema],
+    () => ({ page, go, files, saveFile, deleteFile, dataTable, dataRow, openTable, schemaKey, openSchema }),
+    [page, go, files, saveFile, deleteFile, dataTable, dataRow, openTable, schemaKey, openSchema],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

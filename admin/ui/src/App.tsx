@@ -1,4 +1,7 @@
 import { useEffect } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { useAuth } from "./auth/AuthContext";
+import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from "./auth/AuthPages";
 import { useWorkspace } from "./data/workspace";
 import { tickJobs } from "./data/admin";
 import { AppShell } from "./shell/AppShell";
@@ -15,32 +18,54 @@ import { FilesPage } from "./pages/system/Files";
 import { JobsPage } from "./pages/system/Jobs";
 import { SettingsPage } from "./pages/system/Settings";
 
-const PAGES = {
-  overview: Overview,
-  data: DataBrowser,
-  schema: SchemaBuilder,
-  "data-jobs": DataJobsPage,
-  trash: TrashPage,
-  users: UsersPage,
-  roles: RolesPage,
-  sessions: SessionsPage,
-  "access-keys": AccessKeysPage,
-  files: FilesPage,
-  jobs: JobsPage,
-  settings: SettingsPage,
-} as const;
-
-export function App() {
+/* The address bar picks the page; the shell stays mounted while it changes.
+   A page that owns deeper URLs (the open table, row or schema file) reads the
+   rest of the path itself, through useWorkspace(). */
+function Signed() {
   const { page } = useWorkspace();
-  // The prototype's "server": running imports and exports advance whichever page is open.
+  // Still the sample "server" for the pages that have not moved to the API: running jobs advance.
   useEffect(() => {
     const id = window.setInterval(tickJobs, 800);
     return () => window.clearInterval(id);
   }, []);
-  const Page = PAGES[page];
   return (
     <AppShell>
-      <Page key={page} />
+      <Routes>
+        <Route path="/health" element={<Overview />} />
+        <Route path="/data/*" element={<DataBrowser />} />
+        <Route path="/schema/*" element={<SchemaBuilder />} />
+        <Route path="/data-jobs" element={<DataJobsPage />} />
+        <Route path="/trash" element={<TrashPage />} />
+        <Route path="/users" element={<UsersPage />} />
+        <Route path="/roles" element={<RolesPage />} />
+        <Route path="/sessions" element={<SessionsPage />} />
+        <Route path="/access-keys" element={<AccessKeysPage />} />
+        <Route path="/files/*" element={<FilesPage />} />
+        <Route path="/jobs/*" element={<JobsPage />} />
+        <Route path="/settings/*" element={<SettingsPage />} />
+        <Route path="*" element={<Navigate to={page === "overview" ? "/health" : "/data"} replace />} />
+      </Routes>
     </AppShell>
+  );
+}
+
+export function App() {
+  const { loading, authenticated } = useAuth();
+  if (loading) return null;
+  if (!authenticated) {
+    return (
+      <Routes>
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="*" element={<LoginPage />} />
+      </Routes>
+    );
+  }
+  return (
+    <Routes>
+      <Route path="/login" element={<Navigate to="/health" replace />} />
+      <Route path="/" element={<Navigate to="/data" replace />} />
+      <Route path="*" element={<Signed />} />
+    </Routes>
   );
 }

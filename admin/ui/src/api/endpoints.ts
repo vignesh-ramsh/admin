@@ -1,0 +1,107 @@
+import { call } from "./client";
+import type {
+  AuditEntry,
+  DataJob,
+  ImportPreview,
+  MigrationPlan,
+  ApplySchemaResult,
+  Row,
+  RowPage,
+  SavedView,
+  SchemaFileContent,
+  SchemaFileList,
+  SchemaImpact,
+  TableMeta,
+  TableSchema,
+  TrashRow,
+  TrashRowDetail,
+  ViewList,
+  ViewQuery,
+} from "./types";
+
+/* Typed wrappers over the whitelisted admin functions (admin/api/*.py).
+   Reads go as GET or QUERY (QUERY carries a body, so large filters fit);
+   everything that changes something is POST. */
+
+export const tables = {
+  meta: () => call<TableMeta[]>("list_table_meta", { surface: "data_browser" }, { method: "GET" }),
+  schemaMeta: () => call<TableMeta[]>("list_table_meta", { surface: "schema_builder" }, { method: "GET" }),
+  schema: (table: string) => call<TableSchema>("get_table_schema", { table }, { method: "GET" }),
+  plugins: (surface: "data_browser" | "schema_builder") => call<string[]>("list_plugins", { surface }, { method: "GET" }),
+};
+
+export interface RowsRequest {
+  table: string;
+  filters?: Record<string, unknown> | null;
+  search?: string[];
+  order_by?: string[];
+  after?: string | null;
+  limit?: number;
+  with_total?: boolean;
+}
+
+export const rows = {
+  list: ({ table, filters, search, order_by, after, limit = 50, with_total = true }: RowsRequest) =>
+    call<RowPage>(
+      "list_rows",
+      { table, filters: filters ?? null, search: search?.length ? search : null, order_by: order_by?.length ? order_by : null, after: after ?? null, limit, with_total },
+      { method: "QUERY" },
+    ),
+  get: (table: string, id: string) => call<Row>("get_row", { table, id }, { method: "GET" }),
+  save: (table: string, data: Record<string, unknown>) => call<Row>("save_row", { table, data }),
+  saveMany: (table: string, ids: string[], patch: Record<string, unknown>) =>
+    call<{ ok: true; count: number; rows: Row[] }>("save_rows_bulk", { table, ids, patch }),
+  saveByFilter: (table: string, filters: Record<string, unknown> | null, search: string[] | null, patch: Record<string, unknown>) =>
+    call<{ ok: true; count: number }>("save_rows_bulk_by_filter", { table, filters, search, patch }),
+  remove: (table: string, id: string) => call<{ ok: true }>("delete_row", { table, id }),
+  removeMany: (table: string, ids: string[]) => call<{ ok: true; count: number }>("delete_rows", { table, ids }),
+  removeByFilter: (table: string, filters: Record<string, unknown> | null, search: string[] | null) =>
+    call<{ ok: true; count: number }>("delete_rows_by_filter", { table, filters, search }),
+};
+
+export const audit = {
+  /** `plugin` is the one that owns the table (its audit trail is `_audit_<plugin>`). */
+  entries: (plugin: string, table: string, rowId: string) =>
+    call<{ rows: AuditEntry[]; next_cursor: string | null }>("list_audit_entries", { plugin, table, row_id: rowId, limit: 50 }, { method: "QUERY" }),
+};
+
+export const views = {
+  list: (table: string) => call<ViewList>("list_views", { table }, { method: "GET" }),
+  save: (p: { table: string; name: string; query: ViewQuery; scope?: "personal" | "shared"; view_id?: string; is_default?: boolean }) =>
+    call<SavedView>("save_view", p),
+  setDefault: (table: string, viewId: string | null) => call<{ ok: true }>("set_default_view", { table, view_id: viewId }),
+  reorder: (table: string, ids: string[]) => call<{ ok: true }>("reorder_views", { table, view_ids: ids }),
+  remove: (viewId: string) => call<{ ok: true }>("delete_view", { view_id: viewId }),
+};
+
+export const schemaFiles = {
+  list: (plugin: string) => call<SchemaFileList>("list_schema_files", { plugin }, { method: "GET" }),
+  getSchema: (plugin: string, name: string) => call<SchemaFileContent>("get_schema_file", { plugin, name }, { method: "GET" }),
+  getPatch: (plugin: string, name: string) => call<SchemaFileContent>("get_patch_file", { plugin, name }, { method: "GET" }),
+  saveSchema: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_schema_file", { plugin, name, content }),
+  savePatch: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_patch_file", { plugin, name, content }),
+  deleteSchema: (plugin: string, name: string) => call<{ ok: true }>("delete_schema_file", { plugin, name }),
+  deletePatch: (plugin: string, name: string) => call<{ ok: true }>("delete_patch_file", { plugin, name }),
+  rename: (plugin: string, name: string, newName: string, confirm = false) =>
+    call<Record<string, unknown>>("rename_schema_file", { plugin, name, new_name: newName, confirm }),
+  plan: (plugin?: string, table?: string) => call<MigrationPlan>("preview_migration_plan", { plugin: plugin ?? null, table: table ?? null }, { method: "GET" }),
+  applySchema: (plugin: string, name: string, confirm: boolean) => call<ApplySchemaResult>("apply_schema_file", { plugin, name, confirm }),
+  applyPatch: (plugin: string, name: string, confirm: boolean) => call<ApplySchemaResult>("apply_patch_file", { plugin, name, confirm }),
+  migrateCommand: (plugin?: string, table?: string) => call<{ command: string }>("get_migrate_command", { plugin: plugin ?? null, table: table ?? null }, { method: "GET" }),
+  impact: (table: string, content: SchemaFileContent) => call<SchemaImpact>("preview_schema_impact", { table, content }, { method: "QUERY" }),
+};
+
+export const dataJobs = {
+  startExport: (p: { table: string; fields: string[]; format: "csv" | "xlsx"; filters?: Record<string, unknown> | null; search?: string[] | null }) =>
+    call<DataJob>("start_export", { table: p.table, fields: p.fields, format: p.format, filters: p.filters ?? null, search: p.search?.length ? p.search : null }),
+  previewImport: (fileId: string) => call<ImportPreview>("preview_import_columns", { file: fileId }, { method: "GET" }),
+  startImport: (p: { table: string; file: string; column_mapping: Record<string, string>; on_error: "abort" | "skip"; import_type: "insert" | "update" | "upsert"; match_on?: string[] | null; null_on_empty?: boolean }) =>
+    call<DataJob>("start_import", { ...p, match_on: p.match_on?.length ? p.match_on : null }),
+};
+
+export const trash = {
+  list: (table?: string, after?: string | null, limit = 50) =>
+    call<{ rows: TrashRow[]; next_cursor: string | null; total: number }>("list_trash_rows", { table: table ?? null, after: after ?? null, limit }, { method: "GET" }),
+  get: (trashId: string) => call<TrashRowDetail>("get_trash_row", { trash_id: trashId }, { method: "GET" }),
+  restore: (trashId: string) => call<{ id: string; table: string }>("restore_trash_row", { trash_id: trashId }),
+};

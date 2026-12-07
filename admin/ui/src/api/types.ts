@@ -46,7 +46,8 @@ export type Row = Record<string, unknown>;
 export interface RowPage {
   rows: Row[];
   next_cursor: string | null;
-  total: number;
+  /** Null when the request asked for no count (`with_total: false`). */
+  total: number | null;
   /** list_rows only: `total` stopped at the server's count cap, so more rows match than it says (show "10,000+"). */
   total_capped?: boolean;
 }
@@ -155,6 +156,12 @@ export interface TableMeta {
   /** For a child table, the physical table name of the parent that owns it
    *  (resolved server-side from the parent's TABLE field). Null otherwise. */
   parent_table: string | null;
+  /** False while the schema file exists only on disk (its table is not migrated yet). */
+  applied: boolean;
+  /** Rows cannot be written through the generic Data Browser (own screen or trigger-managed). */
+  read_only: boolean;
+  /** This table's own REFERENCE fields; `target` is another table's `name`. */
+  references: { field: string; target: string }[];
 }
 
 export interface AuditEntry {
@@ -409,4 +416,62 @@ export interface FilerStorageTestResult {
   ok: boolean;
   detail: string;
   ms: number;
+}
+
+/* Saved views (admin/api/views_api.py). `query` is the part of a list_rows call
+   that says WHAT to look at, in list_rows' own formats. */
+export interface ViewQuery {
+  filters: Record<string, unknown> | null;
+  search: string[];
+  order_by: string[];
+}
+
+export interface SavedView {
+  id: string;
+  name: string;
+  scope: "builtin" | "shared" | "personal";
+  owner: string | null;
+  query: ViewQuery;
+  is_default: boolean;
+  position: number;
+  /** The caller may change or delete it (they own it; built-ins never are). */
+  editable: boolean;
+}
+
+export interface ViewList {
+  views: SavedView[];
+  default_id: string | null;
+}
+
+/* admin.preview_schema_impact — what a draft would do to the rows already in its table. */
+export interface FieldImpact {
+  /** The live column name. */
+  name: string;
+  /** SELECT columns: rows per stored value. */
+  option_usage?: Record<string, number>;
+  /** Rows with a value (reported for a dropped or re-pointed field). */
+  filled?: number;
+  /** Rows that are NULL or blank (reported for a field made required). */
+  blank?: number;
+  /** Rows sharing a value with another row (reported for a field made unique). */
+  duplicates?: number;
+  /** Rows whose value would not read as the new type. */
+  unconvertible?: number;
+  /** Rows whose value is not among a SELECT's new options. */
+  outside_options?: number;
+  /** Rows whose text is longer than the new length. */
+  too_long?: number;
+  /** Rows that would lose decimal places. */
+  rounded?: number;
+  /** Rows too large for the new precision. */
+  overflow?: number;
+  examples?: { duplicates?: string[]; unconvertible?: string[]; too_long?: string[] };
+}
+
+export interface SchemaImpact {
+  table: string;
+  applied: boolean;
+  row_count: number;
+  fields: Record<string, FieldImpact>;
+  unique_together: Record<string, { duplicates: number; examples: string[] }>;
 }

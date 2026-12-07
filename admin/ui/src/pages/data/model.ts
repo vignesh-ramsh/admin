@@ -1,58 +1,12 @@
-import { useMemo, useSyncExternalStore } from "react";
-import type { SchemaField } from "@/api/types";
-import { fieldsFor, refLabel, rowCount, rowsOf, schemaByStem, tableOf, type Row } from "../../data/db";
-import type { SchemaFile } from "../../data/schemas";
-import { useWorkspace } from "../../data/workspace";
+import type { SchemaField, TableMeta, ViewQuery } from "@/api/types";
 import { isNumeric, isTemporal, isTextual } from "../../lib/fieldTypes";
 
-/* ---------- tables ---------- */
+/* The Data Browser's idea of a table and of a query. The rows themselves, and
+   the filtering and sorting of them, are the server's: a Query below is turned
+   into a list_rows request (see requestOf) and never run in the browser. */
 
-export interface TableInfo {
-  table: string;
-  stem: string;
-  plugin: string;
-  system: boolean;
-  child: boolean;
-  audit: boolean;
-  readOnly: boolean;
-  applied: boolean;
-  fields: SchemaField[];
-  count: number;
-  file: SchemaFile;
-}
-
-export const SYSTEM_COLUMNS: SchemaField[] = [
-  { id: "sys:created_at", name: "created_at", type: "DATETIME", list: false },
-  { id: "sys:updated_at", name: "updated_at", type: "DATETIME", list: false },
-  { id: "sys:created_by", name: "created_by", type: "STRING", list: false },
-  { id: "sys:updated_by", name: "updated_by", type: "STRING", list: false },
-];
-
-export function useTables(): TableInfo[] {
-  const { files } = useWorkspace();
-  return useMemo(
-    () =>
-      files
-        .filter((f) => f.kind === "schemas")
-        .map((f) => ({
-          table: tableOf(f),
-          stem: f.name,
-          plugin: f.plugin,
-          system: !!f.content.system,
-          child: !!f.content.child,
-          audit: !!f.content.audit,
-          readOnly: !!f.readOnly,
-          applied: f.applied,
-          fields: fieldsFor(f, files),
-          count: f.applied ? rowCount(tableOf(f)) : 0,
-          file: f,
-        })),
-    [files],
-  );
-}
-
-/** The column a row is known by — its name/title, not its UUID. */
-export function titleField(t: TableInfo): SchemaField | undefined {
+/** The column a row is known by (its name or title, not its UUID). */
+export function titleField(t: { fields: SchemaField[] }): SchemaField | undefined {
   const pref = ["full_name", "name", "company", "title", "contact_name", "filename", "email"];
   for (const p of pref) {
     const f = t.fields.find((x) => x.name === p);
@@ -60,44 +14,16 @@ export function titleField(t: TableInfo): SchemaField | undefined {
   }
   return t.fields.find((f) => f.unique && f.type !== "UUID") ?? t.fields.find((f) => isTextual(f.type));
 }
-export function subtitleField(t: TableInfo): SchemaField | undefined {
+export function subtitleField(t: { fields: SchemaField[] }): SchemaField | undefined {
   const title = titleField(t);
   return t.fields.find((f) => f.unique && f !== title && f.type !== "UUID") ?? t.fields.find((f) => f.type === "EMAIL" && f !== title);
 }
 
-/* ---------- rows store (edits live across page switches) ---------- */
-
-const overrides = new Map<string, Row[]>();
-const listeners = new Set<() => void>();
-let version = 0;
-const emit = () => {
-  version++;
-  listeners.forEach((l) => l());
-};
-
-export function getRows(table: string): Row[] {
-  return overrides.get(table) ?? rowsOf(table);
-}
-export function setRows(table: string, rows: Row[]) {
-  overrides.set(table, rows);
-  emit();
-}
-export function useRows(table: string | null): Row[] {
-  const v = useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => version,
-  );
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => (table ? getRows(table) : []), [table, v]);
-}
-
-export function newRowId(): string {
-  const h = () => Math.floor(Math.random() * 16).toString(16);
-  const s = (n: number) => Array.from({ length: n }, h).join("");
-  return `${s(8)}-${s(4)}-4${s(3)}-a${s(3)}-${s(12)}`;
+/** Tables whose rows point at `stem` through a REFERENCE field (from the table list: no schemas are fetched). */
+export function inboundRefs(stem: string, tables: TableMeta[]): { table: TableMeta; field: string }[] {
+  const out: { table: TableMeta; field: string }[] = [];
+  for (const t of tables) for (const r of t.references) if (r.target === stem) out.push({ table: t, field: r.field });
+  return out;
 }
 
 /* ---------- query ---------- */
@@ -163,70 +89,37 @@ export function toApiFilters(conds: Condition[]): Record<string, unknown> | null
   return Object.keys(out).length ? out : null;
 }
 
-function cellText(f: SchemaField | undefined, v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (f?.type === "REFERENCE") return refLabel(f, v) ?? "";
-  return typeof v === "object" ? JSON.stringify(v) : String(v);
+
+/* ---------- query <-> list_rows ---------- */
+
+/** The part of a list_rows call a Query stands for. Search is one term, so "pune eng" looks for that text, not for two words. */
+export function requestOf(q: Query): { filters: Record<string, unknown> | null; search: string[]; order_by: string[] } {
+  const search = q.search.trim();
+  return {
+    filters: toApiFilters(q.conditions),
+    search: search ? [search] : [],
+    order_by: q.sort ? [`${q.sort.desc ? "-" : ""}${q.sort.field}`] : [],
+  };
 }
 
-function test(f: SchemaField | undefined, c: Condition, v: unknown): boolean {
-  const empty = v === null || v === undefined || v === "";
-  if (c.op === "is_null") return empty;
-  if (empty) return c.op === "ne" || c.op === "not_in";
-  const num = f && isNumeric(f.type);
-  const cmp = (a: unknown, b: unknown) => (num ? Number(a) - Number(b) : String(a).localeCompare(String(b)));
-  const s = String(v).toLowerCase();
-  const q = String(c.value ?? "").toLowerCase();
-  switch (c.op) {
-    case "eq": return f?.type === "BOOLEAN" ? v === c.value : f?.type === "DATETIME" ? String(v).slice(0, 10) === c.value : num ? Number(v) === Number(c.value) : s === q;
-    case "ne": return num ? Number(v) !== Number(c.value) : s !== q;
-    case "contains": return s.includes(q);
-    case "startswith": return s.startsWith(q);
-    case "endswith": return s.endsWith(q);
-    case "gt": return cmp(v, c.value) > 0;
-    case "gte": return cmp(v, c.value) >= 0;
-    case "lt": return cmp(v, c.value) < 0;
-    case "lte": return cmp(v, c.value) <= 0;
-    case "range": { const [a, b] = c.value as unknown[]; return cmp(v, a) >= 0 && cmp(v, b) <= 0; }
-    case "in": return (c.value as unknown[]).includes(v);
-    case "not_in": return !(c.value as unknown[]).includes(v);
-    default: return true;
+/** A saved view's query as the Query the toolbar edits. Operators are read back from the stored {op: operand} pairs. */
+export function queryOfView(v: ViewQuery): Query {
+  const conditions: Condition[] = [];
+  let id = 1;
+  for (const [field, spec] of Object.entries(v.filters ?? {})) {
+    if (spec && typeof spec === "object" && !Array.isArray(spec)) {
+      for (const [op, value] of Object.entries(spec as Record<string, unknown>)) conditions.push({ id: id++, field, op, value: op === "is_null" ? true : value });
+    } else conditions.push({ id: id++, field, op: "eq", value: spec });
   }
+  const first = v.order_by[0];
+  return {
+    search: v.search.join(" "),
+    conditions,
+    sort: first ? { field: first.replace(/^-/, ""), desc: first.startsWith("-") } : null,
+  };
 }
 
-export function runQuery(rows: Row[], fields: SchemaField[], q: Query): Row[] {
-  const byName = new Map([...fields, ...SYSTEM_COLUMNS].map((f) => [f.name, f]));
-  const conds = q.conditions.filter(isComplete);
-  const terms = q.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const searchable = fields.filter((f) => isTextual(f.type) || f.type === "SELECT" || f.type === "REFERENCE");
-  let out = rows.filter((r) => {
-    for (const c of conds) if (!test(byName.get(c.field), c, r[c.field])) return false;
-    for (const t of terms) if (!searchable.some((f) => cellText(f, r[f.name]).toLowerCase().includes(t))) return false;
-    return true;
-  });
-  if (q.sort) {
-    const f = byName.get(q.sort.field);
-    const dir = q.sort.desc ? -1 : 1;
-    const num = f && isNumeric(f.type);
-    out = out.slice().sort((a, b) => {
-      const av = f?.type === "REFERENCE" ? cellText(f, a[q.sort!.field]) : a[q.sort!.field];
-      const bv = f?.type === "REFERENCE" ? cellText(f, b[q.sort!.field]) : b[q.sort!.field];
-      const ae = av === null || av === undefined || av === "";
-      const be = bv === null || bv === undefined || bv === "";
-      if (ae || be) return ae && be ? 0 : ae ? 1 : -1; // empties last, either direction
-      if (num) return (Number(av) - Number(bv)) * dir;
-      if (typeof av === "boolean") return ((av ? 1 : 0) - (bv ? 1 : 0)) * dir;
-      return String(av).localeCompare(String(bv)) * dir;
-    });
-  }
-  return out;
+/** What `viewDirty` compares: the meaningful parts of a Query, in a stable form. */
+export function queryKey(q: Query): string {
+  return JSON.stringify(requestOf(q));
 }
-
-/** Rows elsewhere that point at this row through a REFERENCE field. */
-export function inboundRefs(stem: string, tables: TableInfo[]) {
-  const out: { table: TableInfo; field: SchemaField }[] = [];
-  for (const t of tables) for (const f of t.fields) if (f.type === "REFERENCE" && f.target === stem) out.push({ table: t, field: f });
-  return out;
-}
-
-export { schemaByStem };

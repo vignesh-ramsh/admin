@@ -1,7 +1,7 @@
 import type { SchemaField } from "@/api/types";
-import { refLabel } from "../data/db";
+import { refLabel } from "../data/refs";
 
-/* The prototype's "now" — fixed so sample data reads consistently. */
+/* Fixed "now" kept for the pages still on sample data; real pages use the clock (relativeTime). */
 export const NOW = new Date("2026-12-06T10:30:00Z");
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -22,7 +22,7 @@ export function formatDateTime(v: string): string {
 export function relativeTime(v: string): string {
   const d = new Date(v).getTime();
   if (Number.isNaN(d)) return v;
-  const s = Math.round((NOW.getTime() - d) / 1000);
+  const s = Math.round((Date.now() - d) / 1000);
   const abs = Math.abs(s);
   const fmt = (n: number, u: string) => `${n} ${u}${n === 1 ? "" : "s"} ${s >= 0 ? "ago" : "from now"}`;
   if (abs < 60) return "just now";

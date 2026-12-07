@@ -8,7 +8,7 @@ import type { SchemaFile } from "../../data/schemas";
 import { Button, IconButton } from "../../ui/Button";
 import { CONTROL, Field, Input, Select, Switch } from "../../ui/Inputs";
 import { Popover } from "../../ui/Popover";
-import { getRows } from "../data/model";
+import { getRows } from "../../data/mock";
 import { TypeTile } from "./FieldList";
 import type { Issue } from "./logic";
 

@@ -1,15 +1,16 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, ListFilter, Plus, Search, Trash2, X } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatDate } from "../../lib/format";
 import { isNumeric, typeMeta } from "../../lib/fieldTypes";
-import { refLabel, schemaByStem, tableOf } from "../../data/db";
+import { loadRefLabels, refLabel, useRefLabelVersion } from "../../data/refs";
+import { useRefOptions } from "../../data/refOptions";
 import { Button, Kbd } from "../../ui/Button";
 import { Checkbox, CONTROL, Input } from "../../ui/Inputs";
 import { Popover } from "../../ui/Popover";
 import { Segmented } from "../../ui/Tabs";
-import { getRows, isComplete, opsFor, type Condition } from "./model";
+import { isComplete, opsFor, type Condition } from "./model";
 import { TypeGlyph } from "./cells";
 
 let seq = 1000;
@@ -47,13 +48,7 @@ function ConditionEditor({ field: f, cond, onChange, onRemove, onDone }: { field
   const ops = opsFor(f);
   const op = ops.find((o) => o.op === cond.op) ?? ops[0];
   const [q, setQ] = useState("");
-  const target = f.type === "REFERENCE" ? schemaByStem(f.target ?? "") : undefined;
-  const refRows = useMemo(() => {
-    if (!target) return [];
-    const key = f.target_field || "id";
-    const t = q.trim().toLowerCase();
-    return getRows(tableOf(target)).filter((r) => !t || String(r[key]).toLowerCase().includes(t)).slice(0, 40).map((r) => ({ id: r.id, label: String(r[key]) }));
-  }, [target, q, f.target_field]);
+  const { options: refRows } = useRefOptions(f, q, f.type === "REFERENCE");
   const toggle = (v: unknown) => {
     const arr = Array.isArray(cond.value) ? (cond.value as unknown[]) : [];
     onChange({ ...cond, value: arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v] });
@@ -115,10 +110,10 @@ function ConditionEditor({ field: f, cond, onChange, onRemove, onDone }: { field
           </div>
           <div className="max-h-52 overflow-y-auto">
             {refRows.map((r) => {
-              const on = op.input === "ref" ? cond.value === r.id : (cond.value as unknown[]).includes(r.id);
+              const on = op.input === "ref" ? cond.value === r.value : (cond.value as unknown[]).includes(r.value);
               return (
-                <button key={r.id} type="button" onClick={() => (op.input === "ref" ? onChange({ ...cond, value: r.id }) : toggle(r.id))} className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[13px] hover:bg-hover", on && "bg-selected")}>
-                  {op.input === "refs" ? <Checkbox checked={on} onChange={() => toggle(r.id)} label={r.label} /> : <span className={cn("h-1.5 w-1.5 rounded-full", on ? "bg-accent-action" : "bg-transparent")} />}
+                <button key={r.id} type="button" onClick={() => (op.input === "ref" ? onChange({ ...cond, value: r.value }) : toggle(r.value))} className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[13px] hover:bg-hover", on && "bg-selected")}>
+                  {op.input === "refs" ? <Checkbox checked={on} onChange={() => toggle(r.value)} label={r.label} /> : <span className={cn("h-1.5 w-1.5 rounded-full", on ? "bg-accent-action" : "bg-transparent")} />}
                   <span className="truncate">{r.label}</span>
                 </button>
               );
@@ -141,6 +136,14 @@ export function FilterChip({ field, cond, onChange, onRemove, autoOpen }: { fiel
   const [open, setOpen] = useState(!!autoOpen);
   const ref = useRef<HTMLDivElement>(null);
   const complete = isComplete(cond);
+  useRefLabelVersion();
+  // A reference chosen earlier (a saved view, a link) shows its name, not its id.
+  const refIds = field?.type === "REFERENCE" ? (Array.isArray(cond.value) ? cond.value : [cond.value]).filter((v): v is string => typeof v === "string" && !!v) : [];
+  const refKey = refIds.join(",");
+  useEffect(() => {
+    if (field && refIds.length) void loadRefLabels([field], refIds.map((v) => ({ id: v, [field.name]: v })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [field?.name, refKey]);
   return (
     <>
       <div ref={ref} className={cn("flex h-8 shrink-0 items-center overflow-hidden rounded-md border text-[13px] max-sm:h-10", complete ? "border-accent-500/50 bg-selected" : "border-dashed border-border-strong bg-surface")}>

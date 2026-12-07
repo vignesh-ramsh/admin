@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, MoreVertical, Pencil, Rows3, Trash2, X } from "lucide-react";
-import type { SchemaField } from "@/api/types";
+import type { AuditEntry, Row, SchemaField, TableMeta } from "@/api/types";
+import { audit, rows as rowsApi } from "@/api/endpoints";
 import { cn } from "../../lib/cn";
 import { copyText, isEditableTarget, modalAbove } from "../../lib/hooks";
 import { formatDateTime, initials, plainValue, relativeTime, shortId } from "../../lib/format";
 import { typeMeta } from "../../lib/fieldTypes";
-import { auditTrail, refLabel, rowsOf, type Row } from "../../data/db";
+import type { DataRow } from "../../data/rows";
+import { fieldsOf, tableOfStem } from "../../data/refs";
+import type { TableInfo } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
@@ -14,10 +18,20 @@ import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
 import { CellView, coerce, FieldControl, TypeGlyph, validateValue } from "./cells";
 import { MaximizeButton, useDetailModal } from "../../ui/Dialog";
-import { inboundRefs, titleField, type TableInfo } from "./model";
+import { inboundRefs, titleField } from "./model";
 import { useRef } from "react";
 
 type Tab = "details" | "related" | "history" | "json";
+
+const SYSTEM_COLUMNS = new Set(["parent", "idx", "id", "created_at", "created_by", "updated_at", "updated_by"]);
+
+/** One audit entry as a created/changed line with its field-by-field diff. */
+function describeAudit(e: AuditEntry) {
+  const before = e.changes.before ?? {};
+  const after = e.changes.after ?? {};
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => !SYSTEM_COLUMNS.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  return { id: e.id, by: e.changed_by ?? "system", at: e.changed_at, created: e.changes.before === null, changes: keys.map((field) => ({ field, before: before[field], after: after[field] })) };
+}
 
 function cleanRow(r: Row) {
   return Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("__")));
@@ -28,24 +42,30 @@ export function RowPanel({
   tables,
   row,
   isNew,
+  seed,
   order,
   onClose,
   onDirty,
   onNavigate,
   onSave,
+  onDuplicate,
   onDelete,
   onOpenFiltered,
   onEditSchema,
 }: {
   table: TableInfo;
-  tables: TableInfo[];
-  row: Row | null;
+  tables: TableMeta[];
+  row: DataRow | null;
   isNew: boolean;
+  /** Values a new row starts with (a duplicate). */
+  seed?: Row | null;
   order: string[];
   onClose: () => void;
   onDirty: (n: number) => void;
   onNavigate: (id: string) => void;
-  onSave: (values: Row, opts: { another?: boolean }) => void;
+  /** Resolves false when the server refused, so the form stays open with the edits. */
+  onSave: (values: Row, opts: { another?: boolean }) => Promise<boolean>;
+  onDuplicate: (values: Row) => void;
   onDelete: (id: string) => void;
   onOpenFiltered: (table: string, field: string, id: string) => void;
   onEditSchema: () => void;
@@ -55,9 +75,9 @@ export function RowPanel({
   const childFields = table.fields.filter((f) => f.type === "TABLE");
   const initial = useMemo<Record<string, unknown>>(() => {
     if (row) return { ...row };
-    return Object.fromEntries(fields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)]));
+    return { ...Object.fromEntries(fields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)])), ...(seed ?? {}) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [row?.id, isNew, table.table]);
+  }, [row?.id, row?.updated_at, isNew, table.table, seed]);
   const [values, setValues] = useState<Record<string, unknown>>(initial);
   const [tried, setTried] = useState(false);
   const [tab, setTab] = useState<Tab>("details");
@@ -94,7 +114,7 @@ export function RowPanel({
   const prev = idx > 0 ? order[idx - 1] : null;
   const next = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null;
 
-  const save = (another = false) => {
+  const save = async (another = false) => {
     setTried(true);
     if (errorCount) {
       setShake((n) => n + 1);
@@ -102,9 +122,10 @@ export function RowPanel({
       requestAnimationFrame(() => document.getElementById(`rp-${Object.keys(errors)[0]}`)?.focus());
       return;
     }
-    const out: Row = { ...(row ?? { id: "" }), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) } as Row;
-    onSave(out, { another });
-    if (!isNew) setMode("view");
+    // Only the columns the form edits go back; the server keeps the rest.
+    const out: Row = { ...(row ? { id: row.id } : {}), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) };
+    const ok = await onSave(out, { another });
+    if (ok && !isNew) setMode("view");
   };
   const cancelEdit = () => {
     setValues(initial);
@@ -145,10 +166,42 @@ export function RowPanel({
     return [...m.entries()];
   }, [fields]);
 
-  const inbound = useMemo(() => (row ? inboundRefs(table.stem, tables).map((x) => ({ ...x, count: rowsOf(x.table.table).filter((r) => r[x.field.name] === row.id).length })) : []), [row, table.stem, tables]);
-  const children = row ? rowsOf("emergency_contact").filter((c) => c.__parent === row.id) : [];
-  const relatedCount = inbound.reduce((s, x) => s + x.count, 0) + (childFields.length ? children.length : 0);
-  const trail = useMemo(() => (row && table.audit ? auditTrail(table.table, row) : []), [row, table]);
+  const rowId = row?.id;
+  const inbound = useMemo(() => (rowId ? inboundRefs(table.stem, tables) : []), [rowId, table.stem, tables]);
+  // One count per referring table: a one-row page whose `total` is the answer.
+  const inboundCounts = useQueries({
+    queries: inbound.map((x) => ({
+      queryKey: ["row-inbound", x.table.table, x.field, rowId],
+      queryFn: () => rowsApi.list({ table: x.table.table, filters: { [x.field]: { eq: rowId } }, limit: 1 }),
+      enabled: tab === "related" || !isNew,
+      staleTime: 30_000,
+    })),
+  });
+  const children = useQueries({
+    queries: childFields.map((cf) => ({
+      queryKey: ["row-children", table.table, cf.name, rowId],
+      queryFn: async () => {
+        const childTable = tableOfStem(cf.target);
+        if (!childTable) return null;
+        const [childFieldList, page] = await Promise.all([
+          fieldsOf(childTable),
+          rowsApi.list({ table: childTable, filters: { parent: { eq: rowId } }, order_by: ["idx"], limit: 100, with_total: false }),
+        ]);
+        return { fields: childFieldList.filter((f) => f.type !== "TABLE" && !SYSTEM_COLUMNS.has(f.name)).slice(0, 6), rows: page.rows };
+      },
+      enabled: !!rowId,
+      staleTime: 30_000,
+    })),
+  });
+  const countOf = (i: number) => inboundCounts[i]?.data?.total ?? 0;
+  const capped = (i: number) => !!inboundCounts[i]?.data?.total_capped;
+  const relatedCount = inboundCounts.reduce((s, q) => s + (q.data?.total ?? 0), 0) + children.reduce((s, q) => s + (q.data?.rows.length ?? 0), 0);
+  const auditQuery = useQuery({
+    queryKey: ["row-audit", table.plugin, table.table, rowId],
+    queryFn: () => audit.entries(table.plugin, table.table, rowId!),
+    enabled: !!rowId && table.audit && tab === "history",
+  });
+  const trail = useMemo(() => (auditQuery.data?.rows ?? []).map(describeAudit), [auditQuery.data]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
@@ -184,7 +237,8 @@ export function RowPanel({
         </div>
         {!isNew && row && (
           <p className="mt-1 text-[12.5px] text-text-faint">
-            Updated {relativeTime(String(row.updated_at))} by {String(row.updated_by)} · created {relativeTime(String(row.created_at))}
+            {row.updated_at ? `Updated ${relativeTime(String(row.updated_at))}${row.updated_by ? ` by ${String(row.updated_by)}` : ""}` : "Not updated yet"}
+            {row.created_at ? ` · created ${relativeTime(String(row.created_at))}` : ""}
           </p>
         )}
         <Tabs
@@ -279,48 +333,49 @@ export function RowPanel({
 
         {tab === "related" && row && (
           <div className="flex flex-col gap-5 p-4">
-            {childFields.map((cf) => (
-              <section key={cf.name}>
-                <div className="mb-2 flex items-center gap-2">
-                  <Rows3 size={14} className="text-text-faint" />
-                  <h3 className="text-[13px] font-semibold"><span className="font-mono">{cf.name}</span></h3>
-                  <span className="text-[12.5px] text-text-faint">child table {cf.target} · {children.length} rows</span>
-                </div>
-                <div className="overflow-x-auto rounded-lg border border-border">
-                  <table className="w-full text-[12.5px]">
-                    <thead className="bg-sunken text-left text-text-muted">
-                      <tr>{["contact_name", "relation", "phone", "is_primary"].map((h) => <th key={h} className="whitespace-nowrap border-b border-border px-2.5 py-1.5 font-mono font-medium">{h}</th>)}</tr>
-                    </thead>
-                    <tbody>
-                      {children.map((c) => (
-                        <tr key={c.id} className="border-b border-border last:border-0">
-                          <td className="px-2.5 py-1.5">{String(c.contact_name)}</td>
-                          <td className="px-2.5 py-1.5 text-text-muted">{String(c.relation ?? "—")}</td>
-                          <td className="whitespace-nowrap px-2.5 py-1.5 tnum text-text-muted">{String(c.phone)}</td>
-                          <td className="px-2.5 py-1.5 text-text-muted">{c.is_primary ? "Yes" : "No"}</td>
-                        </tr>
-                      ))}
-                      {children.length === 0 && <tr><td colSpan={4} className="px-2.5 py-3 text-text-faint">No rows yet.</td></tr>}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            ))}
+            {childFields.map((cf, i) => {
+              const data = children[i]?.data;
+              const rows = data?.rows ?? [];
+              return (
+                <section key={cf.name}>
+                  <div className="mb-2 flex items-center gap-2">
+                    <Rows3 size={14} className="text-text-faint" />
+                    <h3 className="text-[13px] font-semibold"><span className="font-mono">{cf.name}</span></h3>
+                    <span className="text-[12.5px] text-text-faint">child table {cf.target} · {children[i]?.isPending ? "loading" : `${rows.length} rows`}</span>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="w-full text-[12.5px]">
+                      <thead className="bg-sunken text-left text-text-muted">
+                        <tr>{(data?.fields ?? []).map((f) => <th key={f.name} className="whitespace-nowrap border-b border-border px-2.5 py-1.5 font-mono font-medium">{f.name}</th>)}</tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((c) => (
+                          <tr key={String(c.id)} className="border-b border-border last:border-0">
+                            {(data?.fields ?? []).map((f) => <td key={f.name} className="whitespace-nowrap px-2.5 py-1.5 text-text-muted">{plainValue(f, c[f.name]) || "—"}</td>)}
+                          </tr>
+                        ))}
+                        {!children[i]?.isPending && rows.length === 0 && <tr><td colSpan={Math.max(1, data?.fields.length ?? 1)} className="px-2.5 py-3 text-text-faint">No rows yet.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              );
+            })}
             <section>
               <h3 className="mb-2 text-[13px] font-semibold">Rows that point here</h3>
               {inbound.length === 0 ? (
                 <p className="text-[13px] text-text-faint">No other table references {table.stem}.</p>
               ) : (
                 <ul className="divide-y divide-border rounded-lg border border-border">
-                  {inbound.map((x) => (
-                    <li key={`${x.table.table}.${x.field.name}`}>
-                      <button type="button" disabled={!x.count} onClick={() => onOpenFiltered(x.table.table, x.field.name, row.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
+                  {inbound.map((x, i) => (
+                    <li key={`${x.table.table}.${x.field}`}>
+                      <button type="button" disabled={!countOf(i)} onClick={() => onOpenFiltered(x.table.table, x.field, row.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
                         <span className="min-w-0 flex-1">
-                          <span className="block font-mono text-[13px]">{x.table.table}<span className="text-text-faint">.{x.field.name}</span></span>
+                          <span className="block font-mono text-[13px]">{x.table.table}<span className="text-text-faint">.{x.field}</span></span>
                           <span className="block text-[12px] text-text-faint">{x.table.plugin}</span>
                         </span>
-                        <span className="tnum text-[13px] text-text-muted">{x.count} rows</span>
-                        {x.count > 0 && <ArrowUpRight size={14} className="text-text-faint" />}
+                        <span className="tnum text-[13px] text-text-muted">{inboundCounts[i]?.isPending ? "…" : `${countOf(i)}${capped(i) ? "+" : ""} rows`}</span>
+                        {countOf(i) > 0 && <ArrowUpRight size={14} className="text-text-faint" />}
                       </button>
                     </li>
                   ))}
@@ -341,18 +396,20 @@ export function RowPanel({
               </div>
             ) : (
               <ol className="relative flex flex-col gap-4 before:absolute before:inset-y-2 before:left-[13px] before:w-px before:bg-border">
+                {auditQuery.isPending && <li className="text-[13px] text-text-faint">Loading history…</li>}
+                {!auditQuery.isPending && trail.length === 0 && <li className="text-[13px] text-text-faint">No recorded changes.</li>}
                 {trail.map((e) => (
                   <li key={e.id} className="relative flex gap-3">
                     <span className="z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-[11px] font-semibold text-text-muted">{initials(e.by)}</span>
                     <div className="min-w-0 flex-1 pt-0.5">
                       <p className="text-[13px]">
-                        <span className="font-medium">{e.by}</span> <span className="text-text-muted">{e.action === "created" ? "created this row" : `changed ${e.changes.length} field${e.changes.length === 1 ? "" : "s"}`}</span>
+                        <span className="font-medium">{e.by}</span> <span className="text-text-muted">{e.created ? "created this row" : `changed ${e.changes.length} field${e.changes.length === 1 ? "" : "s"}`}</span>
                         <span className="text-text-faint" title={formatDateTime(e.at)}> · {relativeTime(e.at)}</span>
                       </p>
                       {e.changes.length > 0 && (
                         <ul className="mt-1.5 flex flex-col gap-1 rounded-lg border border-border bg-sunken p-2">
                           {e.changes.map((c) => {
-                            const f = table.fields.find((x) => x.name === c.field)!;
+                            const f = table.fields.find((x) => x.name === c.field) ?? ({ name: c.field, type: "STRING" } as SchemaField);
                             return (
                               <li key={c.field} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12.5px]">
                                 <span className="font-mono text-text-muted">{c.field}</span>
@@ -421,7 +478,7 @@ export function RowPanel({
 
       {row && (
         <Popover anchor={moreBtn.current} open={menu} onClose={() => setMenu(false)} placement="bottom-end" width={230} title="Row actions" className="p-1">
-          <MenuItem icon={<CopyPlus size={14} />} onSelect={() => { setMenu(false); onSave({ ...(cleanRow(row) as Row), id: "", __duplicate: true } as Row, {}); }}>Duplicate row</MenuItem>
+          <MenuItem icon={<CopyPlus size={14} />} onSelect={() => { setMenu(false); onDuplicate(cleanRow(row)); }}>Duplicate row</MenuItem>
           <MenuItem icon={<Copy size={14} />} onSelect={() => { setMenu(false); copyText(JSON.stringify(cleanRow(row), null, 2)).then((ok) => ok && toast.info("Row copied as JSON")); }}>Copy as JSON</MenuItem>
           <MenuItem icon={<Copy size={14} />} onSelect={() => { setMenu(false); copyText(row.id).then((ok) => ok && toast.info("Row id copied", row.id)); }}>Copy row id</MenuItem>
           <MenuSep />
@@ -432,4 +489,3 @@ export function RowPanel({
   );
 }
 
-export { refLabel };
