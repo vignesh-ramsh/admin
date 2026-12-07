@@ -114,7 +114,7 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
 ---
 
 ## Decisions taken (2026-12-07)
-- **Cut from the first release:** G7, G8 (pre-checks and "Restore both"), G19, G21, G22, G24. The prototype's controls for them are removed, not stubbed.
+- **Cut from the first release:** G7, G8 (pre-checks and "Restore both"), G19, G21, G22, G24. Each page drops those controls (rather than stubbing them) when it is ported from the sample data; Trash, Jobs, Files and Settings are not ported yet, so the prototype still shows them.
 - **Built:** G1 (`trash_ids` on every delete), G8's `label`, G11 (`max_sessions` on `update_profile`), G12 (nothing needed: `set_status(Active)` already resets `failed_login_count` and `locked_until`), G13 (`count_keys_by_scope`), G15 (`state` on `list_sessions`, plus `user_agent` in the rows), G18 (`state` on `list_access_keys`), G20 (`queue`, `claimed_by`, `q` on `list_job_log`).
 - **G23 needed nothing:** `filerfile.status` already is the scan result (`pending`, `clean`, `infected`, `skipped`), and `list_filer_files` filters on it.
 - **Health:** the report format is fixed in [health-format.md](health-format.md). `admin_health_report` returns it for every capability, framework ones apart from plugins. pgdb, redix, relay, lineup, gateway and admin now report checks and metrics.
