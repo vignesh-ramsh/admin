@@ -1,0 +1,232 @@
+"""Saved views for the Data Browser: a named filter + search + sort per table.
+
+Three kinds, one list: `builtin` (shipped by the table's plugin as a file, never
+editable), `shared` (everyone sees it; only its owner changes it) and `personal`
+(only its owner sees it). Stored in `_table_views` (schemas/_table_views.json);
+the query format and the built-in files are described in admin/_views.py.
+
+The default view is resolved here so every client agrees: the caller's own
+default, else the table's shared default, else the plugin's built-in default,
+else none (the client shows its own "All rows").
+"""
+
+from __future__ import annotations
+
+from pgdb.validation import ValidationError
+
+import arc
+
+from admin._dataops import schema_or_throw
+from admin._security import by_of
+from admin._views import (
+    MAX_VIEWS_PER_OWNER_AND_TABLE,
+    ViewError,
+    builtin_views,
+    clean_name,
+    normalize_query,
+    stored_query,
+)
+
+_TABLE = "_table_views"
+_FIELDS = ["id", "table", "name", "scope", "owner", "query", "is_default", "position"]
+_SCOPES = ("personal", "shared")
+#: Upper bound on rows read per list: one owner's views plus the shared ones for one table.
+_READ_LIMIT = 500
+
+
+def _email(identity) -> str:
+    email = by_of(identity)
+    if not email:
+        arc.relay.throw("a signed-in user is required to manage views", status=401, code="unauthenticated")
+    return email
+
+
+def _present(row: dict, email: str) -> dict:
+    return {
+        "id": str(row["id"]),
+        "name": row["name"],
+        "scope": row["scope"],
+        "owner": row["owner"],
+        "query": stored_query(row["query"]),
+        "is_default": bool(row["is_default"]),
+        "position": row["position"],
+        "editable": row["owner"] == email,
+    }
+
+
+async def _visible_rows(table: str, email: str) -> list[dict]:
+    shared = await arc.relay.list(
+        _TABLE, filters={"table": table, "scope": "shared"}, fields=_FIELDS, limit=_READ_LIMIT
+    )
+    personal = await arc.relay.list(
+        _TABLE, filters={"table": table, "scope": "personal", "owner": email}, fields=_FIELDS, limit=_READ_LIMIT
+    )
+    return sorted([*shared, *personal], key=lambda r: (r["position"], r["name"].lower()))
+
+
+async def _owned_row(view_id: str, email: str) -> dict:
+    if view_id.startswith("builtin:"):
+        arc.relay.throw("built-in views cannot be changed", status=409, code="builtin_view")
+    row = await arc.relay.get(_TABLE, view_id, _FIELDS)
+    if row is None:
+        arc.relay.throw("no such view", status=404, code="not_found")
+    if row["owner"] != email:
+        arc.relay.throw("only a view's owner can change it", status=403, code="not_owner")
+    return row
+
+
+def _default_id(views: list[dict], email: str) -> str | None:
+    """Own default, else shared default, else the plugin's own."""
+    for wanted in (
+        lambda v: v["scope"] == "personal" and v["is_default"],
+        lambda v: v["scope"] == "shared" and v["is_default"],
+        lambda v: v["scope"] == "builtin" and v["is_default"],
+    ):
+        match = next((v for v in views if wanted(v)), None)
+        if match:
+            return match["id"]
+    return None
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def list_views(table: str, identity=None) -> dict:
+    """The views the caller sees on `table`: `{views: [...], default_id}`.
+
+    Built-ins first (file order), then the caller's own and the shared ones by
+    position. Each view is {id, name, scope, owner, query, is_default, position,
+    editable}; `query` is {filters, search, order_by} in list_rows' own formats.
+    """
+    email = _email(identity)
+    schema = schema_or_throw(table)
+    rows = await _visible_rows(table, email)
+    views = [*builtin_views(schema), *(_present(r, email) for r in rows)]
+    return {"views": views, "default_id": _default_id(views, email)}
+
+
+async def _clear_other_defaults(table: str, scope: str, email: str, keep_id: str | None, by: str) -> None:
+    filters: dict = {"table": table, "scope": scope, "is_default": True}
+    if scope == "personal":
+        filters["owner"] = email
+    others = await arc.relay.list(_TABLE, filters=filters, fields=["id"], limit=_READ_LIMIT)
+    patches = [{"id": r["id"], "is_default": False} for r in others if str(r["id"]) != keep_id]
+    if patches:
+        await arc.relay.save_many(_TABLE, patches, by=by)
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def save_view(
+    table: str,
+    name: str,
+    query: dict,
+    scope: str = "personal",
+    view_id: str | None = None,
+    is_default: bool = False,
+    identity=None,
+) -> dict:
+    """Creates a view (no `view_id`) or replaces one the caller owns (with `view_id`).
+
+    `query` is validated with the same code list_rows runs, so a saved view always
+    loads. `is_default` makes it the caller's default (personal) or the table's
+    shared default (shared), clearing the previous one. A name is unique per
+    table, scope and owner. Returns the saved view as list_views shows it.
+    """
+    email = _email(identity)
+    if scope not in _SCOPES:
+        arc.relay.throw(f"scope must be one of {list(_SCOPES)}", status=400, code="bad_scope")
+    schema = schema_or_throw(table)
+    try:
+        name = clean_name(name)
+        query = normalize_query(schema, query)
+    except ViewError as exc:
+        arc.relay.throw(str(exc), status=400, code="bad_view")
+
+    existing = None
+    if view_id:
+        existing = await _owned_row(view_id, email)
+        if existing["table"] != table:
+            arc.relay.throw("a view cannot move to another table", status=400, code="bad_view")
+        position = existing["position"]
+    else:
+        mine = await arc.relay.list(
+            _TABLE, filters={"table": table, "owner": email}, fields=["position"], limit=_READ_LIMIT
+        )
+        if len(mine) >= MAX_VIEWS_PER_OWNER_AND_TABLE:
+            arc.relay.throw(
+                f"at most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table", status=409, code="too_many_views"
+            )
+        position = max((r["position"] for r in mine), default=-1) + 1
+
+    by = email
+    data = {
+        "table": table,
+        "name": name,
+        "scope": scope,
+        "owner": email,
+        "query": query,
+        "is_default": bool(is_default),
+        "position": position,
+    }
+    if existing:
+        data["id"] = existing["id"]
+    try:
+        saved = await arc.relay.save(_TABLE, data, by=by)
+    except ValidationError as exc:
+        arc.relay.throw(str(exc), status=409, code="duplicate_view_name")
+    if is_default:
+        await _clear_other_defaults(table, scope, email, str(saved["id"]), by)
+    return _present({**data, "id": saved["id"]}, email)
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def set_default_view(table: str, view_id: str | None = None, identity=None) -> dict:
+    """Makes `view_id` the caller's default on `table`; `None` clears the caller's own default.
+
+    A shared view becomes the whole table's default only through save_view
+    (is_default=true), because that is a decision about everyone's page.
+    """
+    email = _email(identity)
+    schema_or_throw(table)
+    mine = await arc.relay.list(
+        _TABLE,
+        filters={"table": table, "scope": "personal", "owner": email, "is_default": True},
+        fields=["id"],
+        limit=_READ_LIMIT,
+    )
+    patches = [{"id": r["id"], "is_default": False} for r in mine if str(r["id"]) != view_id]
+    if view_id:
+        row = await _owned_row(view_id, email)
+        if row["table"] != table or row["scope"] != "personal":
+            arc.relay.throw("only one of your own personal views can be your default", status=400, code="bad_view")
+        patches.append({"id": row["id"], "is_default": True})
+    if patches:
+        await arc.relay.save_many(_TABLE, patches, by=email)
+    return {"ok": True, "default_id": view_id}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def reorder_views(table: str, view_ids: list[str], identity=None) -> dict:
+    """Puts the caller's own views of `table` in the given order (others keep theirs)."""
+    email = _email(identity)
+    schema_or_throw(table)
+    owned = {
+        str(r["id"]): r
+        for r in await arc.relay.list(
+            _TABLE, filters={"table": table, "owner": email}, fields=["id"], limit=_READ_LIMIT
+        )
+    }
+    unknown = [v for v in view_ids if v not in owned]
+    if unknown:
+        arc.relay.throw("some views are not yours or do not exist", status=404, code="not_found")
+    patches = [{"id": owned[v]["id"], "position": index} for index, v in enumerate(view_ids)]
+    if patches:
+        await arc.relay.save_many(_TABLE, patches, by=email)
+    return {"ok": True}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def delete_view(view_id: str, identity=None) -> dict:
+    """Deletes a view the caller owns. Built-in views cannot be deleted."""
+    email = _email(identity)
+    row = await _owned_row(view_id, email)
+    await arc.relay.delete(_TABLE, row["id"], by=email)
+    return {"ok": True}

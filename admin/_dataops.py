@@ -43,6 +43,8 @@ PROTECTED_WRITE_TABLES = frozenset(
         # import/export endpoints and background jobs write these (via arc.relay directly).
         "_data_import_export_job",
         "_data_import_row",
+        # Saved views are owned by the person who made them; views_api checks that on every write.
+        "_table_views",
     }
 )
 READ_ERRORS = (SchemaError, ValidationError, arc.relay.QueryError, PaginationError)

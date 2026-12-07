@@ -168,6 +168,7 @@ async def list_rows(
     order_by: list[str] | None = None,
     after: str | None = None,
     limit: int = 50,
+    with_total: bool = True,
 ) -> dict:
     """Cursor/keyset-paginated — {rows, next_cursor, total}, not a bare
     list (admin._pagination.cursor_page). `after` is the opaque cursor
@@ -178,7 +179,11 @@ async def list_rows(
     `search` is free text, OR'd across every list-view column (see
     _search_where) — a separate concern from `filters` (structured,
     AND'd, one condition per column), combined here as one more clause
-    ANDed alongside the caller's own filters."""
+    ANDed alongside the caller's own filters.
+
+    `with_total=false` skips the count (`total` comes back null): a count costs
+    time proportional to the matching rows, a page does not. A client that
+    already knows the total sends it on the first page only."""
     schema = _schema_or_throw(table)
     try:
         # Filter operands arrive as JSON (always strings from a form input)
@@ -207,6 +212,7 @@ async def list_rows(
             extra_params=search_params,
             # a broad search over a big table would otherwise scan it all, on every page
             count_cap=COUNT_CAP,
+            with_total=with_total,
         )
     except _READ_ERRORS as exc:
         _friendly(exc)

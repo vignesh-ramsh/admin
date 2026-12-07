@@ -1,0 +1,21 @@
+{
+  "system": true,
+  "fields": [
+    {"id": "AA00", "name": "id", "type": "UUID", "primary_key": true},
+    {"id": "AA01", "name": "table", "type": "STRING", "length": 255, "required": true},
+    {"id": "AA02", "name": "name", "type": "STRING", "length": 100, "required": true},
+    {"id": "AA03", "name": "scope", "type": "SELECT", "required": true, "default": "personal", "options": ["personal", "shared"]},
+    {"id": "AA04", "name": "owner", "type": "STRING", "length": 255, "required": true},
+    {"id": "AA05", "name": "query", "type": "JSON", "required": true},
+    {"id": "AA06", "name": "is_default", "type": "BOOLEAN", "required": true, "default": false},
+    {"id": "AA07", "name": "position", "type": "INT", "required": true, "default": 0},
+    {"id": "AA08", "name": "created_by", "type": "STRING", "length": 255},
+    {"id": "AA09", "name": "updated_by", "type": "STRING", "length": 255}
+  ],
+  "index": [
+    {"key": "idx_table_views_table_scope_owner", "fields": ["table", "scope", "owner"]}
+  ],
+  "unique_together": [
+    {"key": "uq_table_views_name", "fields": ["table", "scope", "owner", "name"]}
+  ]
+}

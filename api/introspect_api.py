@@ -4,6 +4,7 @@ Builder's "pick a plugin, pick a table" flow. Read-only, no writes."""
 import arc
 from pgdb.model import SchemaError
 
+from admin._dataops import PROTECTED_WRITE_TABLES
 from admin._exclusions import filter_plugins
 from admin._paths import require_known_plugin
 
@@ -72,6 +73,9 @@ async def list_table_meta(surface: str | None = None) -> list[dict]:
     """
     schemas = list(arc.pgdb.schemas())
     parent_by_stem = _parent_tables_by_stem()
+    # One query for "which tables have been migrated", not one per table: a
+    # table is in _field_registry only once its first migration has run.
+    migrated = {r["table"] for r in await arc.relay.sql('SELECT DISTINCT "table" FROM "_field_registry"')}
 
     return [
         {
@@ -82,6 +86,17 @@ async def list_table_meta(surface: str | None = None) -> list[dict]:
             "child": s.child,
             "audit": s.audit,
             "parent_table": parent_by_stem.get(s.source_path.stem) if s.child else None,
+            # False while the schema file exists only on disk (not yet applied).
+            "applied": s.table in migrated,
+            # Rows cannot be written through the generic Data Browser (see admin._dataops).
+            "read_only": s.table in PROTECTED_WRITE_TABLES or s.table.startswith("_audit_"),
+            # Outgoing REFERENCE fields — enough to work out, for any table, which
+            # other tables point at it, without fetching every schema.
+            "references": [
+                {"field": f.name, "target": f.target}
+                for f in s.fields
+                if f.type == "REFERENCE" and f.target
+            ],
         }
         for s in schemas
         if s.plugin not in _hidden(surface)
