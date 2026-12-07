@@ -221,6 +221,8 @@ export interface MigrationOp {
   description: string;
   destructive: boolean;
   source: string;
+  /** Idempotent upkeep that every plan carries; not something to review. */
+  maintenance?: boolean;
 }
 
 export interface MigrationPlan {

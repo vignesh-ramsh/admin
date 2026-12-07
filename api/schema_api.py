@@ -25,6 +25,7 @@ Two distinct steps, deliberately never blurred together:
 """
 
 import json
+import logging
 import tempfile
 from pathlib import Path
 
@@ -40,7 +41,11 @@ from pgdb.model import (
     slugify_table_name,
 )
 
+from admin._dataops import PROTECTED_WRITE_TABLES
 from admin._paths import PLUGINS_ROOT, patches_dir, require_plugin_dir, schema_file_path, schemas_dir
+
+
+_logger = logging.getLogger("admin.schema")
 
 
 def _read_json_files(directory) -> list[str]:
@@ -180,10 +185,12 @@ def _validate_no_name_clash(candidate, plugin: str, stem: str, *, is_patch: bool
             )
 
 
-def _atomic_write_validated(
-    path: Path, content: dict, *, loader, plugin: str, is_patch: bool = False
-) -> dict:
-    """Validates first, against a copy with the EXACT SAME FILENAME (not
+def _validated_candidate(
+    path: Path, content: dict, *, loader, plugin: str, is_patch: bool = False, temp_dir: Path | None = None
+):
+    """Loads and checks `content` as the file `path` would hold, without writing it. Throws a 4xx on any problem.
+
+    Validates first, against a copy with the EXACT SAME FILENAME (not
     just directory) as the real target, then only writes the real file if
     that validation passes — a malformed edit never leaves a broken schema
     file in place.
@@ -197,8 +204,7 @@ def _atomic_write_validated(
     ("..._json") that was caught before ever reaching a real migration,
     by testing preview_migration_plan against a real Postgres and noticing
     the previewed table name was wrong."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp_dir:
+    with tempfile.TemporaryDirectory(dir=temp_dir) as tmp_dir:
         tmp_path = Path(tmp_dir) / path.name
         tmp_path.write_text(json.dumps(content, indent=2))
         try:
@@ -216,6 +222,17 @@ def _atomic_write_validated(
                 arc.relay.throw(str(exc), status=400, code="own_table_patch")
         _validate_targets(schema, path.stem)
         _validate_no_name_clash(schema, plugin, path.stem, is_patch=is_patch)
+    return schema
+
+
+def _atomic_write_validated(
+    path: Path, content: dict, *, loader, plugin: str, is_patch: bool = False
+) -> dict:
+    """Validates `content` (see _validated_candidate), and only then writes the real file — a malformed
+    edit never leaves a broken schema file in place. The check runs in a temporary directory beside the
+    target so the file keeps its exact name."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    schema = _validated_candidate(path, content, loader=loader, plugin=plugin, is_patch=is_patch, temp_dir=path.parent)
     path.write_text(json.dumps(content, indent=2))
     return schema
 
@@ -390,6 +407,8 @@ def _serialize_op(op) -> dict:
         "description": op.description,
         "destructive": op.destructive,
         "source": op.source,
+        # Always-present idempotent upkeep (triggers, audit tables): applied every time, not a change to review.
+        "maintenance": op.maintenance,
     }
 
 
@@ -569,6 +588,77 @@ async def apply_patch_file(plugin: str, name: str, confirm: bool = False) -> dic
     """Apply Now for a patch file — identical shape to apply_schema_file."""
     path = schema_file_path(plugin, name, kind="patches")
     return await _apply_or_preview(path, plugin, load_patch_file, is_patch=True, confirm=confirm)
+
+
+_KINDS = ("schemas", "patches")
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def list_schema_workspace() -> dict:
+    """Every schema and patch file the Schema Builder may show, with its content, in one call.
+
+    {files: [{plugin, kind, name, content, applied, read_only}]}. The builder needs all of them at
+    once: a REFERENCE picker, the relations view and the cross-file checks read every file.
+    `applied` is whether the table has been migrated (for a patch: its base table); `read_only` marks
+    tables the admin console manages itself. A file that is not valid JSON is left out and logged.
+    Plugins the builder hides (admin._exclusions) are not listed."""
+    from admin._exclusions import SCHEMA_BUILDER, excluded_for
+
+    hidden = excluded_for(SCHEMA_BUILDER)
+    migrated = {r["table"] for r in await arc.relay.sql('SELECT DISTINCT "table" FROM "_field_registry"')}
+    files = []
+    for plugin in arc.admin.list_installed_plugins():
+        if plugin in hidden:
+            continue
+        for kind in _KINDS:
+            directory = schemas_dir(plugin) if kind == "schemas" else patches_dir(plugin)
+            for stem in _read_json_files(directory):
+                try:
+                    content = json.loads((directory / f"{stem}.json").read_text())
+                except (OSError, ValueError) as exc:
+                    _logger.warning("schema workspace: skipped %s/%s/%s.json: %s", plugin, kind, stem, exc)
+                    continue
+                table = slugify_table_name(stem)
+                files.append(
+                    {
+                        "plugin": plugin,
+                        "kind": kind,
+                        "name": stem,
+                        "content": content,
+                        "applied": table in migrated,
+                        "read_only": kind == "schemas" and (table in PROTECTED_WRITE_TABLES or table.startswith("_audit_")),
+                    }
+                )
+    return {"files": files}
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def preview_schema_plan(plugin: str, name: str, kind: str, content: dict) -> dict:
+    """What applying `content` as `<plugin>/<kind>/<name>.json` would do to the database. Nothing is written.
+
+    Same answer apply_schema_file/apply_patch_file give with confirm=false, but for a draft that has not
+    been saved: {ok, table, empty, ops, warnings}. A draft that is not valid is refused with the same 4xx
+    save_schema_file would give, so the builder can show the reason before anything reaches the disk."""
+    if kind not in _KINDS:
+        arc.relay.throw("kind must be 'schemas' or 'patches'", status=400, code="bad_kind")
+    is_patch = kind == "patches"
+    path = schema_file_path(plugin, name, kind=kind)
+    candidate = _validated_candidate(
+        path, content, loader=load_patch_file if is_patch else load_schema_file, plugin=plugin, is_patch=is_patch
+    )
+    own = lambda s: s.plugin == plugin and s.source_path.stem == name  # noqa: E731 - the draft replaces its own saved version
+    schemas = [s for s in _schemas_on_disk() if is_patch or not own(s)]
+    patches = [s for s in _patches_on_disk() if not (is_patch and own(s))]
+    (patches if is_patch else schemas).append(candidate)
+    async with arc.pgdb.acquire() as conn:
+        plan = await psqldb_migrate.build_plan(conn, schemas, patches, only_table=candidate.table)
+    return {
+        "ok": True,
+        "table": candidate.table,
+        "empty": plan.is_empty(),
+        "ops": [_serialize_op(op) for op in plan.ops],
+        "warnings": plan.warnings,
+    }
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
