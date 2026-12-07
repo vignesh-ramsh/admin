@@ -1,9 +1,6 @@
 import type { SchemaField } from "@/api/types";
 import { refLabel } from "../data/refs";
 
-/* Fixed "now" kept for the pages still on sample data; real pages use the clock (relativeTime). */
-export const NOW = new Date("2026-12-06T10:30:00Z");
-
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Date-only strings are calendar dates: never shift them through UTC. */

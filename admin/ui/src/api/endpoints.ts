@@ -1,6 +1,7 @@
 import { call } from "./client";
 import type {
   AccessKeyPage,
+  SettingEntry,
   FilerAntivirusStatus,
   FilerFileCounts,
   FilerFilePage,
@@ -258,4 +259,15 @@ export const filer = {
   deleteStorage: (title: string) => call<{ deleted: string }>("delete_filer_storage", { title }),
   testStorage: (title: string) => call<FilerStorageTestResult>("test_filer_storage", { title }),
   setDefaultStorage: (title: string) => call<{ default: string }>("set_default_filer_storage", { title }),
+};
+
+export const settings = {
+  list: () => call<SettingEntry[]>("list_settings", {}, { method: "GET" }),
+  set: (key: string, value: string) => call<{ key: string }>("set_setting", { key, value }),
+  /** Back to the default the code declares. The description stays. */
+  clear: (key: string) => call<{ key: string; cleared: boolean }>("clear_setting", { key }),
+  create: (p: { key: string; value: string; type: "str" | "int" | "float" | "bool"; description: string }) =>
+    call<{ key: string }>("set_setting", { key: p.key, value: p.value, value_type: p.type, description: p.description }),
+  setDescription: (key: string, description: string) => call<SettingEntry>("set_setting_description", { key, description }),
+  resetDescription: (key: string) => call<SettingEntry | { key: string; removed: true }>("reset_setting_description", { key }),
 };

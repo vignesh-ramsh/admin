@@ -1,15 +1,15 @@
-# ARC Admin — UI prototype
+# ARC Admin — console UI
 
 A working, responsive redesign of the whole admin console: Health, Data Browser, Schema Builder, Import/Export, Trash, Users, Roles, Sessions, Access Keys, File Manager, Jobs and Settings. It goes deepest on **Data Browser** and **Schema Builder**, and runs on the console's **real theme engine**: `admin/ui/src/theme/ThemeContext.tsx`, `color.ts` and `presets.ts` are imported as they are, not copied.
 
 ```bash
-cd prototype/admin-ui
-npm install
-npm run dev        # http://localhost:5173
-npm run build      # static build in dist/ (relative asset paths)
+cd plugins/admin/admin/ui
+yarn
+yarn dev           # http://localhost:5173, proxies the API to the running gateway (see vite.config.ts)
+yarn build         # static build in dist/, served by the gateway at /admin
 ```
 
-All data is sample data, held in memory. Pages share it: a user edited in Users is the same `_users` row Data Browser shows, and a deleted row is the one in Trash. Schema drafts, views, pins, density, tab choices and theme are kept in `localStorage`.
+Every page reads and writes the real API (`/api/v1/admin.*`, plus filer's `/files/upload`); nothing is sample data. Schema drafts, saved view choices, pins, density, tab choices and theme are kept in `localStorage`. The previous console is still served at `/admin-classic` from `admin/ui-classic`.
 
 ## What was holding the current UI back
 
@@ -141,7 +141,8 @@ src/
   pages/trash/   Trash
   pages/access/  Users, Roles, Sessions, AccessKeys, common (password, chips, role pills)
   pages/system/  Files, Jobs, Settings, cron (parser, next runs, plain-English schedules)
-  data/          schemas (on-disk JSON shapes), db (seeded sample rows), workspace (shared state + routing),
-                 admin (users, roles, sessions, keys, data jobs, trash, files, storages, job log, settings)
+  api/           client (cookie session, CSRF, ETag cache), endpoints, query keys, types, errors, upload
+  data/          per-page hooks and helpers (users, jobs, files, settings, dataJobs…), workspace (shared state + routing),
+                 admin (a tiny store and the page-to-page focus hand-off)
   lib/           fieldTypes, format, hooks
 ```

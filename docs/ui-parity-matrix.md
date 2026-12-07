@@ -24,7 +24,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Access keys | Done | G17–G18 |
 | Jobs | Done | G19 cut, G20 built |
 | Files | Done | G21–G22 cut, G23 built |
-| Settings | Partial | G24–G25 |
+| Settings | Done | G24 cut, G25 built |
 
 ---
 
@@ -97,8 +97,8 @@ Backed: `list_filer_files`, `count_filer_files`, `get_filer_file_url`, `get_file
 - **G22 · Edit a file (rename, move folder, flip private/public).** No endpoint. *PLUGIN (filer).* *Or CUT:* upload and delete only.
 - **G23 · Scan status filter.** `list_filer_files` filters by status/storage/private/q, not scan result. *API (small).*
 
-## Settings — Partial
-Backed: `list_settings` (value, type, default, description, who edited the description), `set_setting`, `set_setting_description`, `reset_setting_description`. Secrets are never listed.
+## Settings — Done
+Backed: `list_settings` (value, type, default, description, who edited the description), `set_setting`, `clear_setting`, `set_setting_description`, `reset_setting_description`. Secrets are never listed.
 
 - **G24 · "Why it's set" (who set the value, when).** `list_settings` reports who edited the *description*, not who set the *value*. *PLUGIN/kernel:* `arc.settings` would have to record value history. *Or CUT:* show the description editor only.
 - **G25 · Groups.** Not provided; derive from the key prefix (`authn_`, `filer_`). *UI only.*
@@ -114,7 +114,7 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
 ---
 
 ## Decisions taken (2026-12-07)
-- **Cut from the first release:** G7, G8 (pre-checks and "Restore both"), G19, G21, G22, G24. Each page drops those controls (rather than stubbing them) when it is ported from the sample data; Trash, Jobs, Files and Settings are not ported yet, so the prototype still shows them.
+- **Cut from the first release:** G7, G8 (pre-checks and "Restore both"), G19, G21, G22, G24. Each page drops those controls (rather than stubbing them) when it is ported from the sample data; Every page has since been ported.
 - **Built:** G1 (`trash_ids` on every delete), G8's `label`, G11 (`max_sessions` on `update_profile`), G12 (nothing needed: `set_status(Active)` already resets `failed_login_count` and `locked_until`), G13 (`count_keys_by_scope`), G15 (`state` on `list_sessions`, plus `user_agent` in the rows), G18 (`state` on `list_access_keys`), G20 (`queue`, `claimed_by`, `q` on `list_job_log`).
 - **G23 needed nothing:** `filerfile.status` already is the scan result (`pending`, `clean`, `infected`, `skipped`), and `list_filer_files` filters on it.
 - **Schema Builder ported:** it reads `list_schema_workspace`, previews the plan with `preview_schema_plan` and the row-level impact with `preview_schema_impact`, and applies with `apply_schema_file` / `apply_patch_file` (`confirm`). Things to know:
@@ -151,3 +151,7 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
   - Upload sends one file at a time to `/files/upload` (no progress bar: a plain fetch has none), checks type and size against the settings first, and takes an optional folder written the way the server wants it (`hr/contracts`, up to four levels, no leading slash). The allowed types are exact media types: `image/*` is not accepted by the server, and a list never set means the default list, which `list_filer_settings` now sends as `default`.
   - Storage: local is built in (no row, no edit, no uploads switch). Crate takes an endpoint and one API key only; S3 takes a bucket and either both keys or neither. Secrets are only ever picked by name from `secret_keys`.
   - Settings shows 8 of the `filer_*` keys, sends only the ones changed, and disables a key the server marks operator-only. The antivirus card also shows files waiting for a verdict and for how long.
+- **Settings ported.** The page reads `list_settings` (now also GET) and groups by key prefix (G25, in the page). A value is saved with `set_setting`; **Use default** and typing the default again call the new `clear_setting`, which removes the stored value and keeps the description (`arc.settings.delete`). A description is edited with `set_setting_description` and put back with `reset_setting_description`. Server-only keys show their value and the `arc settings set` command, never a field. **New setting** (key, type, value, what it is for) is kept from the classic console.
+  - Cut: "Set by … · when" (G24). `arc.settings` stores who set a value and when (`updated_by`, `updated_at`) but `list_all()` does not return them; adding the two fields to it is the only change needed if it is wanted later.
+  - Units and "= 3 days" hints are read from the end of the key name (`_days`, `_hours`, `_bytes`, `_ms`…); the server sends no unit.
+  - Sample data is gone from the whole console: the mock rows, schemas and stores are deleted, the account menu shows the signed-in person and **Sign out** works, and the README says so. Pages that are not yet real: none.

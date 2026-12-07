@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, KeyRound, Lock, Moon, Palette, Pencil, RotateCcw, SlidersHorizontal, Sun, Undo2 } from "lucide-react";
+import { CircleAlert, Check, Loader2, Lock, Moon, Palette, Pencil, Plus, RotateCcw, SlidersHorizontal, Sun, Undo2 } from "lucide-react";
+import { settings as settingsApi } from "@/api/endpoints";
+import { actionError, loadError } from "@/api/errors";
+import type { SettingEntry } from "@/api/types";
 import { useTheme } from "@/theme/ThemeContext";
 import { cn } from "../../lib/cn";
-import { formatBytes, formatNumber, plural } from "../../lib/format";
-import { NOW } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { isEditableTarget, usePhone } from "../../lib/hooks";
-import { CURRENT_USER } from "../../data/db";
-import { effectiveValue, settingGroup, settingsStore, setSetting, type SettingRec } from "../../data/admin";
+import { cliSet, defaultLabel, defaultText, effective, friendly, groupOf, isChanged, norm, problem, show, typeOf, unitOf, useInvalidateSettings, useSettings, type SettingType } from "../../data/settings";
 import { usePageCrumb } from "../../shell/crumbs";
 import { PresetSwatch } from "../../shell/ThemeMenu";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Field, Input, SearchInput, Select, Switch, Textarea } from "../../ui/Inputs";
-import { Sheet } from "../../ui/Dialog";
+import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
@@ -26,46 +27,22 @@ const GROUPS: Record<string, { label: string; hint: string }> = {
   lineup: { label: "Background workers", hint: "Worker processes, queues and the execution log." },
   pgdb: { label: "Database", hint: "Connection pool and query timeouts." },
   filer: { label: "Files", hint: "Upload limits, scanning and retention. Friendlier controls live in File Manager." },
-  hr: { label: "HR plugin", hint: "Settings the hr plugin declares." },
 };
 const groupLabel = (g: string) => GROUPS[g]?.label ?? g;
-
-/** "26214400 bytes" is honest but unreadable: say it the human way too. */
-function friendly(s: SettingRec, raw: string): string | null {
-  const n = Number(raw);
-  if (raw === "" || Number.isNaN(n)) return null;
-  if (s.unit === "bytes") return formatBytes(n);
-  if (s.unit === "ms" && n >= 1000) return `${formatNumber(n / 1000)} seconds`;
-  if (s.unit === "hours" && n >= 48) return `${formatNumber(Math.round((n / 24) * 10) / 10)} days`;
-  if (s.unit === "minutes" && n >= 120) return `${formatNumber(Math.round((n / 60) * 10) / 10)} hours`;
-  return null;
-}
-function show(s: SettingRec, raw: string) {
-  if (s.secret) return raw ? "•••••••• set" : "Not set";
-  if (s.type === "bool") return raw === "true" ? "On" : "Off";
-  if (raw === "") return "(empty)";
-  if (s.type === "int" || s.type === "float") return `${formatNumber(Number(raw))}${s.unit ? ` ${s.unit}` : ""}`;
-  return raw;
-}
-function validate(s: SettingRec, v: string): string | null {
-  if (s.type === "int") return /^-?\d+$/.test(v.trim()) ? (Number(v) < 0 ? "Can't be negative." : null) : "Whole number.";
-  if (s.type === "float") return v.trim() !== "" && !Number.isNaN(Number(v)) ? null : "A number.";
-  return null;
-}
-const changed = (s: SettingRec) => s.value !== null && s.value !== String(s.default ?? "");
-const cli = (s: SettingRec, v = "<value>") => `arc settings set ${s.key} ${/\s/.test(v) ? JSON.stringify(v) : v}${s.secret ? " --secret" : ""}`;
 
 type Filter = "all" | "changed" | "server";
 
 export function SettingsPage() {
   usePageCrumb(null, []);
-  const settings = settingsStore.use();
+  const query = useSettings();
+  const invalidate = useInvalidateSettings();
   const toast = useToast();
   const phone = usePhone();
   const [group, setGroup] = useState("all");
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -76,31 +53,39 @@ export function SettingsPage() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
-  const groups = [...new Set(settings.map((s) => settingGroup(s.key)))];
+  const settings = query.data ?? [];
+  const groups = [...new Set(settings.map((s) => groupOf(s.key)))];
   const t = q.trim().toLowerCase();
-  const rows = settings.filter((s) => (group === "all" || settingGroup(s.key) === group) && (filter === "all" || (filter === "changed" ? changed(s) : s.operator_only)) && (!t || `${s.key} ${s.doc} ${effectiveValue(s)}`.toLowerCase().includes(t)));
-  const byGroup = groups.map((g) => [g, rows.filter((s) => settingGroup(s.key) === g)] as const).filter(([, xs]) => xs.length);
-  const nChanged = settings.filter(changed).length;
-  const quickToggle = (s: SettingRec, v: boolean) => {
-    const before = s.value;
-    const next = String(v) === String(s.default) ? null : String(v);
-    setSetting(s.key, { value: next, updated_by: CURRENT_USER.name, updated_at: NOW.toISOString() });
-    toast.success(`${s.key} ${v ? "on" : "off"}`, undefined, { label: "Undo", run: () => setSetting(s.key, { value: before }) });
-  };
+  const rows = settings.filter((s) => (group === "all" || groupOf(s.key) === group) && (filter === "all" || (filter === "changed" ? isChanged(s) : s.operator_only)) && (!t || `${s.key} ${s.doc} ${effective(s)}`.toLowerCase().includes(t)));
+  const byGroup = groups.map((g) => [g, rows.filter((s) => groupOf(s.key) === g)] as const).filter(([, xs]) => xs.length);
   const current = settings.find((s) => s.key === open);
 
-  return (
-    <PageFrame title="Settings" description="Your appearance, and the runtime settings every module reads — each with its default and the reason it's set." width="max-w-6xl">
-      <Appearance />
+  const quickToggle = async (s: SettingEntry, v: boolean) => {
+    const before = s.value;
+    try {
+      await settingsApi.set(s.key, String(v));
+      await invalidate();
+      toast.success(`${s.key} ${v ? "on" : "off"}`, undefined, { label: "Undo", run: () => void (before === null ? settingsApi.clear(s.key) : settingsApi.set(s.key, before)).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) });
+    } catch (e) {
+      toast.error(`Could not change ${s.key}`, actionError(e));
+    }
+  };
+
+  let body: React.ReactNode;
+  if (query.isError) body = <EmptyState icon={<CircleAlert size={20} />} title="Could not load the settings" action={<Button onClick={() => void query.refetch()}>Try again</Button>}>{loadError(query.error)}</EmptyState>;
+  else if (query.isPending) body = <p className="flex items-center gap-2 text-[13px] text-text-faint"><Loader2 size={14} className="animate-spin" /> Loading the settings…</p>;
+  else if (settings.length === 0) body = <EmptyState icon={<SlidersHorizontal size={20} />} title="No settings yet">Settings that modules declare, or that you add, appear here.</EmptyState>;
+  else body = (
+    <>
       <Toolbar right={<span className="tnum">{plural(rows.length, "setting")}</span>}>
         <SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Key, description or value…" kbd="/" className="w-full sm:w-72" />
-        <FilterPills label="Show" value={filter} onChange={setFilter} items={[{ value: "all", label: "All", count: settings.length }, { value: "changed", label: "Changed", count: nChanged, tone: "accent" }, { value: "server", label: "Server-only", count: settings.filter((s) => s.operator_only).length }]} />
+        <FilterPills label="Show" value={filter} onChange={setFilter} items={[{ value: "all", label: "All", count: settings.length }, { value: "changed", label: "Changed", count: settings.filter(isChanged).length, tone: "accent" }, { value: "server", label: "Server-only", count: settings.filter((s) => s.operator_only).length }]} />
         {phone && <Select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group"><option value="all">All groups</option>{groups.map((g) => <option key={g} value={g}>{groupLabel(g)}</option>)}</Select>}
       </Toolbar>
       <div className="flex gap-6">
         {!phone && (
           <nav aria-label="Setting groups" className="sticky top-0 hidden w-48 shrink-0 self-start md:block">
-            {[["all", "All settings", settings.length] as const, ...groups.map((g) => [g, groupLabel(g), settings.filter((s) => settingGroup(s.key) === g).length] as const)].map(([g, label, n]) => (
+            {[["all", "All settings", settings.length] as const, ...groups.map((g) => [g, groupLabel(g), settings.filter((s) => groupOf(s.key) === g).length] as const)].map(([g, label, n]) => (
               <button key={g} type="button" onClick={() => setGroup(g)} aria-current={group === g} className={cn("flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px]", group === g ? "bg-selected font-medium text-accent-text" : "text-text-muted hover:bg-hover")}>
                 <span className="flex-1 truncate">{label}</span><span className="tnum text-[12px] text-text-faint">{n}</span>
               </button>
@@ -113,27 +98,28 @@ export function SettingsPage() {
             <Section key={g} title={<span className="flex items-baseline gap-2">{groupLabel(g)}<span className="font-mono text-[12px] font-normal text-text-faint">{g}_*</span></span>} description={GROUPS[g]?.hint}>
               <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface shadow-card">
                 {xs.map((s) => {
-                  const v = effectiveValue(s);
+                  const v = effective(s);
                   const f = friendly(s, v);
+                  const changed = isChanged(s);
+                  const isBool = typeOf(s) === "bool";
                   return (
                     <li key={s.key} className={cn("flex items-center gap-3 px-4 py-3 transition-colors hover:bg-hover", open === s.key && "bg-selected")}>
                       <button type="button" onClick={() => setOpen(s.key)} className="flex min-w-0 flex-1 flex-col gap-1 text-left outline-none focus-visible:underline sm:flex-row sm:items-center sm:gap-4">
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono text-[13px] font-medium">{s.key}</span>
-                            {changed(s) && <span className="h-1.5 w-1.5 rounded-full bg-accent-action" title="Changed from the default" />}
+                            {changed && <span className="h-1.5 w-1.5 rounded-full bg-accent-action" title="Changed from the default" />}
                             {s.operator_only && <Badge title="Can only be changed on the server"><Lock size={10} /> server</Badge>}
-                            {s.secret && <Badge><KeyRound size={10} /> secret</Badge>}
-                            {s.doc !== s.code_doc && <Badge tone="info" title={`Description edited by ${s.doc_by}`}>note</Badge>}
+                            {s.doc_edited && <Badge tone="info" title={s.doc_by ? `Description edited by ${s.doc_by}` : "Description edited"}>note</Badge>}
                           </span>
-                          <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-text-faint">{s.doc}</span>
+                          <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-text-faint">{s.doc || "No description."}</span>
                         </span>
                         <span className="flex flex-col sm:w-52 sm:shrink-0 sm:items-end sm:text-right">
-                          {s.type !== "bool" || s.operator_only ? <span className={cn("max-w-full truncate text-[13px]", s.type === "str" && !s.secret ? "font-mono" : "tnum", changed(s) ? "font-medium" : "text-text-muted")}>{show(s, v)}</span> : null}
-                          {(f || changed(s)) && <span className="text-[12px] text-text-faint">{f}{f && changed(s) ? " · " : ""}{changed(s) ? `default ${show(s, String(s.default ?? ""))}` : ""}</span>}
+                          {!isBool || s.operator_only ? <span className={cn("max-w-full truncate text-[13px]", typeOf(s) === "str" ? "font-mono" : "tnum", changed ? "font-medium" : "text-text-muted")}>{show(s, v)}</span> : null}
+                          {(f || changed) && <span className="text-[12px] text-text-faint">{f}{f && changed ? " · " : ""}{changed ? `default ${defaultLabel(s)}` : ""}</span>}
                         </span>
                       </button>
-                      {s.type === "bool" && !s.operator_only && <Switch checked={v === "true"} onChange={(x) => quickToggle(s, x)} label={s.key} />}
+                      {isBool && !s.operator_only && <Switch checked={norm(s, v) === "true"} onChange={(x) => void quickToggle(s, x)} label={s.key} />}
                     </li>
                   );
                 })}
@@ -142,7 +128,15 @@ export function SettingsPage() {
           ))}
         </div>
       </div>
+    </>
+  );
+
+  return (
+    <PageFrame title="Settings" description="Your appearance, and the runtime settings every module reads — each with its default and what it is for." width="max-w-6xl" actions={query.isSuccess && <Button icon={<Plus size={15} />} onClick={() => setAdding(true)}>New setting</Button>}>
+      <Appearance />
+      {body}
       {current && <Sheet label={current.key} onClose={() => setOpen(null)} width={540}><SettingSheet key={current.key} s={current} onClose={() => setOpen(null)} /></Sheet>}
+      {adding && <NewSettingDialog existing={settings.map((s) => s.key)} onClose={() => setAdding(false)} onCreated={(key) => { setAdding(false); setOpen(key); }} />}
     </PageFrame>
   );
 }
@@ -180,78 +174,150 @@ function Appearance() {
   );
 }
 
-function SettingSheet({ s, onClose }: { s: SettingRec; onClose: () => void }) {
+function SettingSheet({ s, onClose }: { s: SettingEntry; onClose: () => void }) {
   const toast = useToast();
-  const current = effectiveValue(s);
+  const invalidate = useInvalidateSettings();
+  const type = typeOf(s);
+  const current = effective(s);
+  const def = defaultText(s);
   const [v, setV] = useState(current);
   const [doc, setDoc] = useState(s.doc);
   const [editDoc, setEditDoc] = useState(false);
-  const err = s.operator_only ? null : validate(s, v);
-  const dirty = (!s.operator_only && v !== current) || doc !== s.doc;
-  const def = s.default === null ? "" : String(s.default);
-  const save = () => {
-    if (!dirty || err) return;
-    const before = { value: s.value, doc: s.doc, doc_by: s.doc_by, doc_at: s.doc_at, updated_by: s.updated_by, updated_at: s.updated_at };
-    const patch: Partial<SettingRec> = {};
-    if (!s.operator_only && v !== current) Object.assign(patch, { value: v === def ? null : v.trim(), updated_by: CURRENT_USER.name, updated_at: NOW.toISOString() });
-    if (doc !== s.doc) Object.assign(patch, doc.trim() === "" || doc === s.code_doc ? { doc: s.code_doc, doc_by: null, doc_at: null } : { doc: doc.trim(), doc_by: CURRENT_USER.name, doc_at: NOW.toISOString() });
-    setSetting(s.key, patch);
-    toast.success(`${s.key} saved`, "value" in patch ? `${show(s, current)} → ${show(s, v)}` : "Description updated.", { label: "Undo", run: () => setSetting(s.key, before) });
-    onClose();
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const valueChanged = !s.operator_only && norm(s, v) !== norm(s, current);
+  const docChanged = doc.trim() !== s.doc.trim();
+  const err = s.operator_only ? null : problem(s, v);
+  const docErr = !docChanged ? null : doc.trim() === "" && !s.code_doc ? "Say in a sentence what this is for." : doc.length > 2000 ? "At most 2000 characters." : null;
+  const dirty = valueChanged || docChanged;
+
+  /** Put a value and a description back as they were: for Undo. */
+  const restore = async (before: { value: string | null; doc: string; edited: boolean }) => {
+    if (before.value === null) await settingsApi.clear(s.key); else await settingsApi.set(s.key, before.value);
+    if (before.edited) await settingsApi.setDescription(s.key, before.doc); else await settingsApi.resetDescription(s.key);
+    await invalidate();
+  };
+  const save = async () => {
+    if (!dirty || err || docErr || saving) return;
+    const before = { value: s.value, doc: s.doc, edited: s.doc_edited };
+    setSaving(true);
+    setServerError(null);
+    try {
+      // a value that is the default again clears the override, rather than writing the default down
+      if (valueChanged) await (norm(s, v) === norm(s, def) ? settingsApi.clear(s.key) : settingsApi.set(s.key, v.trim()));
+      if (docChanged) await (doc.trim() === "" || doc.trim() === s.code_doc ? settingsApi.resetDescription(s.key) : settingsApi.setDescription(s.key, doc.trim()));
+      await invalidate();
+      toast.success(`${s.key} saved`, valueChanged ? `${show(s, current)} → ${show(s, v)}` : "Description updated.", { label: "Undo", run: () => void restore(before).catch((e) => toast.error("Could not undo", actionError(e))) });
+      onClose();
+    } catch (e) {
+      void invalidate(); // the first of two calls may have gone through
+      setServerError(actionError(e));
+    } finally {
+      setSaving(false);
+    }
   };
   const saveRef = useRef(save);
-  saveRef.current = save;
+  useEffect(() => { saveRef.current = save; });
   useEffect(() => {
-    const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveRef.current(); } };
+    const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void saveRef.current(); } };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
   const f = friendly(s, v);
+  const unit = unitOf(s.key);
 
   return (
-    <SheetFrame title={<span className="font-mono">{s.key}</span>} subtitle={<span className="flex flex-wrap items-center gap-1.5">{groupLabel(settingGroup(s.key))}<span className="text-text-faint">·</span><span className="font-mono text-[12px]">{s.type}</span>{s.operator_only && <Badge><Lock size={10} /> server only</Badge>}</span>} onClose={onClose}
-      footer={<>{dirty && <span className="mr-auto text-[12.5px] text-text-faint">Unsaved changes</span>}<Button variant="ghost" onClick={onClose}>{dirty ? "Cancel" : "Close"}</Button>{(dirty || !s.operator_only) && <Button variant="primary" kbd="⌘S" disabled={!dirty || !!err} onClick={save}>Save</Button>}</>}>
+    <SheetFrame title={<span className="font-mono">{s.key}</span>} subtitle={<span className="flex flex-wrap items-center gap-1.5">{groupLabel(groupOf(s.key))}<span className="text-text-faint">·</span><span className="font-mono text-[12px]">{type}</span>{s.operator_only && <Badge><Lock size={10} /> server only</Badge>}</span>} onClose={onClose}
+      footer={<>{dirty && <span className="mr-auto text-[12.5px] text-text-faint">Unsaved changes</span>}<Button variant="ghost" onClick={onClose}>{dirty ? "Cancel" : "Close"}</Button><Button variant="primary" kbd="⌘S" disabled={!dirty || !!err || !!docErr || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button></>}>
       <div className="flex flex-col gap-6 p-4 sm:p-5">
         {s.operator_only ? (
           <Section title="Value">
             <p className="text-[15px] font-medium">{show(s, current)}</p>
             <div className="flex flex-col gap-2 rounded-xl border border-border bg-sunken/50 p-3.5">
-              <p className="flex items-start gap-2 text-[13px] text-text-muted"><Lock size={14} className="mt-0.5 shrink-0" /> {s.secret ? "Secrets never pass through the console." : "This one can only be changed on the server, where whoever runs it can see the effect."} Run:</p>
-              <CodeBlock code={cli(s)} lang="text" />
+              <p className="flex items-start gap-2 text-[13px] text-text-muted"><Lock size={14} className="mt-0.5 shrink-0" /> This one can only be changed on the server, where whoever runs it can see the effect. Run:</p>
+              <CodeBlock code={cliSet(s.key)} lang="text" />
             </div>
           </Section>
         ) : (
-          <Section title="Value" aside={v !== def && <Button size="xs" variant="ghost" icon={<RotateCcw size={12} />} onClick={() => setV(def)}>Use default</Button>}>
-            {s.type === "bool" ? (
-              <Segmented label="Value" value={v === "true" ? "true" : "false"} onChange={setV} items={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
+          <Section title="Value" aside={norm(s, v) !== norm(s, def) && <Button size="xs" variant="ghost" icon={<RotateCcw size={12} />} onClick={() => setV(def)}>Use default</Button>}>
+            {type === "bool" ? (
+              <Segmented label="Value" value={norm(s, v)} onChange={setV} items={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
             ) : (
               <Field label={<span className="sr-only">Value</span>} htmlFor="set-v" error={err} hint={!err && (f ? `= ${f}` : undefined)}>
-                <Input id="set-v" autoFocus mono={s.type === "str"} inputMode={s.type === "int" ? "numeric" : s.type === "float" ? "decimal" : undefined} value={v} onChange={(e) => setV(e.target.value)} invalid={!!err} trailing={s.unit && <span className="pr-2.5 text-[12.5px] text-text-faint">{s.unit}</span>} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
+                <Input id="set-v" autoFocus mono={type === "str"} inputMode={type === "int" ? "numeric" : type === "float" ? "decimal" : undefined} value={v} onChange={(e) => { setServerError(null); setV(e.target.value); }} invalid={!!err} trailing={unit && <span className="pr-2.5 text-[12.5px] text-text-faint">{unit}</span>} onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />
               </Field>
             )}
-            <p className="text-[12.5px] text-text-faint">Default: <span className="font-medium text-text-muted">{show(s, def)}</span>{v === def && " — saving this clears the override."}</p>
-            {!s.operator_only && v !== current && !err && <p className="text-[12.5px] text-text-faint">Or from a shell: <Mono>{cli(s, v)}</Mono></p>}
+            <p className="text-[12.5px] text-text-faint">Default: <span className="font-medium text-text-muted">{defaultLabel(s)}</span>{norm(s, v) === norm(s, def) && s.value !== null && " — saving this clears the override."}</p>
+            {valueChanged && !err && <p className="text-[12.5px] text-text-faint">Or from a shell: <Mono>{cliSet(s.key, v)}</Mono></p>}
           </Section>
         )}
-        <Section title="Why it's set" aside={!editDoc && <Button size="xs" variant="ghost" icon={<Pencil size={12} />} onClick={() => setEditDoc(true)}>Edit</Button>}>
+        <Section title="What it is for" aside={!editDoc && <Button size="xs" variant="ghost" icon={<Pencil size={12} />} onClick={() => setEditDoc(true)}>Edit</Button>}>
           {editDoc ? (
-            <Textarea autoFocus rows={4} value={doc} onChange={(e) => setDoc(e.target.value)} placeholder={s.code_doc} />
-          ) : <p className="text-[13.5px] leading-relaxed">{doc}</p>}
-          {s.doc !== s.code_doc && (
+            <Field label={<span className="sr-only">Description</span>} htmlFor="set-doc" error={docErr}><Textarea id="set-doc" autoFocus rows={4} value={doc} onChange={(e) => { setServerError(null); setDoc(e.target.value); }} placeholder={s.code_doc} invalid={!!docErr} /></Field>
+          ) : <p className="text-[13.5px] leading-relaxed">{doc || "No description."}</p>}
+          {s.doc_edited && s.code_doc && (
             <div className="flex flex-col gap-1.5 rounded-lg bg-sunken/60 p-3 text-[12.5px]">
-              <span className="text-text-faint">Note added by {s.doc_by} {rel(s.doc_at)}. The code says:</span>
+              <span className="text-text-faint">Note added{s.doc_by ? ` by ${s.doc_by}` : ""}{s.doc_at ? ` ${rel(s.doc_at)}` : ""}. The code says:</span>
               <span className="text-text-muted">{s.code_doc}</span>
               <Button size="xs" variant="ghost" className="self-start" icon={<Undo2 size={12} />} onClick={() => { setDoc(s.code_doc); setEditDoc(false); }}>Use the code's description</Button>
             </div>
           )}
-          {editDoc && <p className="text-[12px] text-text-faint">A note for the next admin — why this value, and who asked for it. Empty restores the code's text.</p>}
+          {editDoc && <p className="text-[12px] text-text-faint">A note for the next admin: why this value, and who asked for it.{s.code_doc ? " Empty restores the code's text." : ""}</p>}
         </Section>
         <KV items={[
-          ["Source", s.value === null ? "Default from code" : <span>Set by {s.updated_by ?? "an operator"} · {rel(s.updated_at)}</span>],
-          ["Type", <Mono>{s.type}</Mono>],
+          ["Source", s.value === null ? "Default from code" : "Set on this server"],
+          ["Type", <Mono>{type}</Mono>],
           ["Key", <Mono>{s.key}</Mono>],
         ]} />
+        {serverError && <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-[12.5px] text-danger">{serverError}</p>}
       </div>
     </SheetFrame>
+  );
+}
+
+const KEY_RE = /^[a-z][a-z0-9_]*[a-z0-9]$/;
+const TYPES: { value: SettingType; label: string }[] = [{ value: "str", label: "Text" }, { value: "int", label: "Whole number" }, { value: "float", label: "Number" }, { value: "bool", label: "On / off" }];
+
+function NewSettingDialog({ existing, onClose, onCreated }: { existing: string[]; onClose: () => void; onCreated: (key: string) => void }) {
+  const toast = useToast();
+  const invalidate = useInvalidateSettings();
+  const [key, setKey] = useState("");
+  const [type, setType] = useState<SettingType>("str");
+  const [value, setValue] = useState("");
+  const [description, setDescription] = useState("");
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const k = key.trim();
+  const keyErr = !k ? null : !KEY_RE.test(k) ? "Lowercase letters, digits and underscores, like myplugin_batch_size." : existing.includes(k) ? "That setting already exists." : null;
+  const valueErr = type === "bool" ? null : problem({ type }, value);
+  const ok = !!k && !keyErr && !valueErr && !!description.trim() && (type === "bool" || value.trim() !== "");
+  const save = async () => {
+    if (!ok || saving) return;
+    setSaving(true);
+    try {
+      await settingsApi.create({ key: k, value: type === "bool" ? (value === "true" ? "true" : "false") : value.trim(), type, description: description.trim() });
+      await invalidate();
+      toast.success(`${k} added`);
+      onCreated(k);
+    } catch (e) {
+      setServerError(actionError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog title="New setting" icon={<Plus size={16} />} onClose={onClose} size="md" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok || saving} onClick={() => void save()}>{saving ? "Adding…" : "Add setting"}</Button></>}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Field label="Key" htmlFor="ns-key" error={keyErr} hint={keyErr ? undefined : "Starts with the module that reads it. It can't be renamed."}><Input id="ns-key" mono autoFocus value={key} onChange={(e) => { setServerError(null); setKey(e.target.value); }} invalid={!!keyErr} placeholder="myplugin_batch_size" /></Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Type" htmlFor="ns-type" hint="Fixed once created."><Select id="ns-type" value={type} onChange={(e) => { setType(e.target.value as SettingType); setValue(e.target.value === "bool" ? "false" : ""); }}>{TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</Select></Field>
+          <Field label="Value" htmlFor="ns-value" error={valueErr}>
+            {type === "bool" ? <Segmented label="Value" value={value === "true" ? "true" : "false"} onChange={setValue} items={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} /> : <Input id="ns-value" mono={type === "str"} value={value} onChange={(e) => { setServerError(null); setValue(e.target.value); }} invalid={!!valueErr} />}
+          </Field>
+        </div>
+        <Field label="What it is for" htmlFor="ns-doc" hint="One sentence for the next admin."><Textarea id="ns-doc" rows={3} value={description} onChange={(e) => { setServerError(null); setDescription(e.target.value); }} /></Field>
+        {serverError && <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-[12.5px] text-danger">{serverError}</p>}
+      </form>
+    </Dialog>
   );
 }

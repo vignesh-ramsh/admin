@@ -48,10 +48,11 @@ def _plain_settings() -> dict[str, dict]:
     return {key: info for key, info in arc.settings.list_all().items() if info["kind"] != "secret"}
 
 
-@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_settings() -> list[dict]:
     """Every setting (never a secret), one row per key, sorted by key. A row is the key plus what list_all()
-    knows of it: value, type, default, description and who last edited the description."""
+    knows of it: value, type, default, description and who last edited the description. Not paged: a deployment
+    has a few hundred keys, and the page filters them as you type."""
     rows = [{"key": key, **info} for key, info in _plain_settings().items()]
     rows.sort(key=lambda r: r["key"])
     return rows
@@ -139,3 +140,20 @@ async def reset_setting_description(key: str) -> dict:
         arc.relay.throw(str(exc), status=400, code="bad_description")
     entry = arc.settings.list_all().get(key)
     return {"key": key, **entry} if entry else {"key": key, "removed": True}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def clear_setting(key: str) -> dict:
+    """Take a setting back to the default its code declares: the value that was set is removed (the description,
+    and any note written on this page, stay). `cleared` says whether there was a value to remove. A secret is
+    refused with 403, and so is a key only the server may change (`operator_only`); 404 for a key that does not
+    exist."""
+    key = key.strip()
+    _refuse_secret(key)
+    if key not in arc.settings.list_all():
+        arc.relay.throw(f"there is no setting '{key}'", status=404, code="no_such_key")
+    try:
+        cleared = arc.settings.delete(key)
+    except arc.settings.OperatorOnlyError as exc:
+        arc.relay.throw(str(exc), status=403, code="operator_only")
+    return {"key": key, "cleared": bool(cleared)}

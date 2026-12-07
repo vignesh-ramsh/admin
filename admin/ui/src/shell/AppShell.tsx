@@ -4,7 +4,7 @@ import { useTheme } from "@/theme/ThemeContext";
 import { cn } from "../lib/cn";
 import { isEditableTarget, useBelowXl, useLocalState, usePhone, useMediaQuery } from "../lib/hooks";
 import { initials } from "../lib/format";
-import { CURRENT_USER } from "../data/db";
+import { useAuth } from "../auth/AuthContext";
 import { useWorkspace, type Page } from "../data/workspace";
 import { IconButton, Kbd } from "../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../ui/Popover";
@@ -171,6 +171,8 @@ function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mo
   const badges = useNavBadges();
   const rail = mode === "rail";
   const [menu, setMenu] = useState(false);
+  const auth = useAuth();
+  const me = { name: auth.fullName || auth.username || auth.email || "Signed in", email: auth.email ?? "" };
   const userBtn = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -246,24 +248,24 @@ function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mo
           aria-label="Account menu"
           className={cn("flex w-full items-center gap-2.5 rounded-lg text-left hover:bg-hover", rail ? "justify-center p-1" : "p-1.5")}
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-100 text-[12px] font-semibold text-accent-800 dark:bg-accent-900 dark:text-accent-200">{initials(CURRENT_USER.name)}</span>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-100 text-[12px] font-semibold text-accent-800 dark:bg-accent-900 dark:text-accent-200">{initials(me.name)}</span>
           {!rail && (
             <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-[13px] font-medium text-text">{CURRENT_USER.name}</span>
+              <span className="block truncate text-[13px] font-medium text-text">{me.name}</span>
               <span className="block truncate text-[12px] text-text-faint">Superuser</span>
             </span>
           )}
         </button>
         <Popover anchor={userBtn.current} open={menu} onClose={() => setMenu(false)} placement={rail ? "right-start" : "top-start"} width={232} title="Account" className="p-1">
           <div className="px-2 py-1.5">
-            <p className="truncate text-[13px] font-medium">{CURRENT_USER.name}</p>
-            <p className="truncate text-[12px] text-text-faint">{CURRENT_USER.email}</p>
+            <p className="truncate text-[13px] font-medium">{me.name}</p>
+            <p className="truncate text-[12px] text-text-faint">{me.email}</p>
           </div>
           <MenuSep />
           <MenuItem icon={<Palette size={14} />} kbd="T" onSelect={() => { setMenu(false); onTheme(); }}>Theme studio</MenuItem>
           <MenuItem icon={<HelpCircle size={14} />} kbd="?" onSelect={() => { setMenu(false); onHelp(); }}>Keyboard shortcuts</MenuItem>
           <MenuSep />
-          <MenuItem icon={<LogOut size={14} />} onSelect={() => setMenu(false)}>Sign out</MenuItem>
+          <MenuItem icon={<LogOut size={14} />} onSelect={() => { setMenu(false); void auth.logout(); }}>Sign out</MenuItem>
         </Popover>
       </div>
     </>
