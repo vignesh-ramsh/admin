@@ -4,7 +4,7 @@ import { Kbd } from "../ui/Button";
 
 const SECTIONS: { title: string; keys: [string[], string][] }[] = [
   { title: "Everywhere", keys: [[["⌘", "K"], "Command palette"], [["⌘", "B"], "Collapse sidebar"], [["T"], "Theme menu"], [["?"], "This sheet"], [["G", "D"], "Go to Data Browser"], [["G", "S"], "Go to Schema Builder"], [["G", "O"], "Go to Health"]] },
-  { title: "Data Browser", keys: [[["/"], "Search rows"], [["F"], "Add a filter"], [["["], "Show or hide tables"], [["↑", "↓", "←", "→"], "Move between cells"], [["↵"], "Open row"], [["F2"], "Edit cell in place"], [["Space"], "Select row"], [["N"], "New row"], [["⌘", "C"], "Copy cell"], [["J", "K"], "Next or previous row in panel"], [["⌘", "S"], "Save row"]] },
+  { title: "Data Browser", keys: [[["/"], "Search rows"], [["F"], "Add a filter"], [["["], "Show or hide tables"], [["↑", "↓"], "Move between rows"], [["↵"], "Open row (or click it)"], [["Space"], "Select row"], [["N"], "New row"], [["⌘", "C"], "Copy row id"], [["E"], "Edit the open row"], [["J", "K"], "Next or previous row in the pop-up"], [["M"], "Maximize the pop-up"], [["⌘", "S"], "Save row"]] },
   { title: "Schema Builder", keys: [[["N"], "Add field"], [["↑", "↓"], "Select field"], [["⌥", "↑ ↓"], "Move field"], [["⌘", "D"], "Duplicate field"], [["⌫"], "Remove field"], [["⌘", "S"], "Review and apply"], [["["], "Show or hide files"]] },
 ];
 

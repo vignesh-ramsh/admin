@@ -17,16 +17,16 @@ The current console works and is consistent. It reads as "average" for a few con
 
 - **Flat hierarchy.** Every surface has the same weight: a bordered box on a flat page. Nothing tells you where to look first.
 - **Hidden state.** Filters live in a popover, and an active filter shows only as a tinted button. Sort is a split pill. You can't see the query you're looking at.
-- **Modal-heavy editing.** Opening a row leaves the grid behind. Bulk actions appear only after you select rows. There's no inline cell editing and no keyboard path through the grid.
+- **Clumsy row handling.** Bulk actions appear only after you select rows, and there's no keyboard path through the grid.
 - **Schema edits are a leap of faith.** You edit fields as rows of inputs, save, then apply — without knowing what the migration will do to the rows already in the table.
-- **Little DX surface.** No copyable API call for the query on screen, no JSON view of a row, no migrate command, no undo.
+- **Little DX surface.** No JSON view of a row, no migrate command, no undo.
 
 ## What changed
 
 ### Shell
 - A sidebar that collapses to a 60px rail (⌘B), and becomes a drawer below 768px. An environment marker (production · acme-hq) is always visible.
 - **Command palette** (⌘K): fuzzy search over pages, every table, every schema file, actions and themes.
-- `?` shows every shortcut. `G` then a letter jumps between pages: `D` data, `S` schema, `O` health, `I` import/export, `U` users, `R` roles, `K` access keys, `F` files, `J` jobs.
+- `?` shows every shortcut. `G` then a letter jumps between pages: `D` data, `S` schema, `O` health, `I` import/export, `U` users, `R` roles, `K` access keys, `F` files, `J` jobs. In a row pop-up: `E` edit, `M` maximize, `J`/`K` previous/next, ⌘S save.
 - Sidebar badges are live: imports/exports in progress, failed job runs in the last 24 hours, infected uploads.
 - Breadcrumbs show the current table or schema file.
 
@@ -36,7 +36,7 @@ The current console works and is consistent. It reads as "average" for a few con
 - On a first visit from a dark-mode OS, the app starts on Obsidian. After that, your own choice always wins.
 
 ### Data Browser
-- **Table explorer:** search, filter by kind (all, parent, child, system), pin tables, groups per plugin with row counts, and a *draft* tag for tables that aren't migrated yet. `[` shows or hides it. Below 1024px it moves into a popover.
+- **Table explorer:** search, filter by kind (all, parent, child, system), pin tables, groups per plugin, and a *draft* tag for tables that aren't migrated yet. `[` shows or hides it. Below 1024px it moves into a popover. Row counts are not fetched per table (that costs the server a count on every table); the open table's count appears only in the footer ("Showing 50 of 248 rows").
 - **Saved views** per table, as tabs. Each table has built-in views, and you can save your own. A dot shows when the current query differs from the view, with Save and Reset.
 - **The query is always visible:** search (`/`), filter chips (`F`) with type-aware operators (the same ops as `list_rows`), a sort chip, and Clear all.
 - **Grid:**
@@ -44,16 +44,16 @@ The current console works and is consistent. It reads as "average" for a few con
   - Header menu: sort, filter by this column, hide.
   - Type-aware cells: pills, reference chips, money, relative times.
   - Compact or comfortable density; infinite scroll.
-- **Keyboard grid:** arrows, Home/End, PageUp/PageDown; Enter opens the row; Space selects; F2 or start typing to edit in place; ⌘C copies a cell; Backspace clears it. Inline validation shows the error at the cell and shakes it.
-- **Row panel:** docked beside the grid at ≥1280px, a sheet below that. J/K step through rows.
-  - *Details:* grouped form with dirty markers and validation.
+- **Toolbar:** **New row**, then a vertical ⋮ menu with Import CSV…, Export… and Schema (opens the table in Schema Builder).
+- **Row-based grid:** clicking anywhere on a row opens it. No in-place cell editing. The checkbox only selects. Keys: ↑/↓ (⌘ to jump to the ends), Home/End, PageUp/PageDown, Enter opens, Space selects, ⌘C copies the row id.
+- **Row pop-up:** a centred modal (full-screen on phones) with a **Maximize** button (`M`, remembered between visits). It opens read-only; **Edit** (`E`) turns it into the form, Save returns to the preview. New row opens straight into the form. J/K step through rows while previewing.
+  - *Details:* read-only field grid (2 columns, 3 when maximized); in edit mode, a grouped form with dirty markers and validation.
   - *Related:* child rows and inbound references, each opening a filtered table.
   - *History:* audit diffs.
-  - *JSON:* the row, plus the `get_row` call.
-  - ⌘S saves; Escape is guarded when you have unsaved changes.
+  - *JSON:* the row.
+  - ⌘S saves; Escape and the backdrop are guarded while there are unsaved changes.
 - **Bulk bar** floats over the grid. Every edit and delete has an **Undo** toast.
 - **Dialogs:**
-  - *API:* the current query as `call("list_rows", …)`, cURL and Python.
   - *Export:* CSV or XLSX, choosing scope and columns.
   - *Import:* map columns, then validate, then commit — insert, update or upsert.
   - *Delete:* typing the table name is required at 25 or more rows.
@@ -69,8 +69,8 @@ The current console works and is consistent. It reads as "average" for a few con
   - Badges show *new* and *edited* by stable field id.
   - Removed fields stay visible, struck through, with **Restore**.
   - Keys: ↑/↓, ⌥↑/↓ to move, ⌘D to duplicate, ⌫ to remove, Enter to open the inspector.
-- **Inspector:** docked at ≥1280px, a sheet below that.
-  - A categorised, searchable type picker, and length presets.
+- **Inspector (field properties):** 420px wide, docked at ≥1280px, a pop-up below that.
+  - A categorised, searchable type picker, and length presets (20, 60, 140, 255). New short-text fields default to a max length of **20**; Email (254) and Phone (32) keep their own.
   - An options editor that shows **how many rows use each option**, and accepts a pasted list.
   - Decimal precision and scale with a max-value preview.
   - Reference target and "shown as".
@@ -89,24 +89,24 @@ The current console works and is consistent. It reads as "average" for a few con
 
 ### The other pages
 
-Every page uses one list kit (`pages/kit.tsx`): a page frame, toolbar with search (`/`) and filter pills that carry counts, a sortable table that turns into cards on phones, a fixed bulk bar, detail sheets, and confirmations that ask you to type a name only when the action is risky. Fields and rules follow the real admin API.
+Every page uses one list kit (`pages/kit.tsx`): a page frame, toolbar with search (`/`) and filter pills that carry counts, a sortable table that turns into cards on phones, a fixed bulk bar, detail pop-ups (centred, with Maximize; there are no side drawers), and confirmations that ask you to type a name only when the action is risky. Fields and rules follow the real admin API.
 
-- **Health** lists what needs a look, all from live state: unmigrated schema files, drafts, running imports, scheduled tasks whose last run failed, infected uploads, access keys about to expire.
-- **Import / Export.** Running jobs advance live with progress bars. Filter by status or direction. A job's sheet shows the per-row errors (expand the raw row, copy them as CSV), the column mapping or export filters, and "Run again". Starting an import or export in Data Browser files a job here, and the toast links to it.
+- **Health** is a system view for administrators: overall status, version, environment, uptime and nodes; then each core service (database, API server, background workers, scheduler, file storage, antivirus) with its status, detail and response time; then one card per registered plugin. **Each plugin decides what its card shows**: it reports its own checks and metrics (the `{}` button shows the raw report), and a plugin that declares none says so. No table row counts are shown. The figures are sample reports.
+- **Import / Export.** Running jobs advance live with progress bars. Filter by status or direction. A job's pop-up shows the per-row errors (expand the raw row, copy them as CSV), the column mapping or export filters, and "Run again". Starting an import or export in Data Browser files a job here, and the toast links to it.
 - **Trash.** Rows from every table, grouped by day, each with its purge countdown. Before restoring, it checks what would break: a unique value since reused by a live row, or a reference to a row that's gone (offering "Restore both" when that row is also in Trash). Bulk restore runs in dependency order. Deleting in Data Browser lands here, and Undo there respects a restore made here.
-- **Users.** Search, status and role filters, bulk activate/deactivate/sign out. The user sheet has Profile (max sessions, allowed IP/CIDR chips, unlock, reset password), Roles (you can't drop your own Superuser), Sessions and Access keys. "Add user" validates the email, generates a password and ends on a copyable summary.
-- **Roles.** Cards with member avatars. A role's sheet edits its description and members (with undo) and lists the keys scoped to it. Deleting a role in use asks for its name and strips it from users and key scopes.
+- **Users.** Search, status and role filters, bulk activate/deactivate/sign out. The user pop-up has Profile (max sessions, allowed IP/CIDR chips, unlock, reset password), Roles (you can't drop your own Superuser), Sessions and Access keys. "Add user" validates the email, generates a password and ends on a copyable summary.
+- **Roles.** Cards with member avatars. A role's pop-up edits its description and members (with undo) and lists the keys scoped to it. Deleting a role in use asks for its name and strips it from users and key scopes.
 - **Sessions.** Active, expired and revoked, by browser or API client, with "online now", "this browser" and an optional group-by-user view with "sign out everywhere".
 - **Access keys.** Keys show prefix, owner, scopes, last use and expiry (keys that never expire are flagged). Create and rotate pick scopes from the owner's own roles (never Superuser), then reveal the key once, masked, with a copyable `ARC_API_KEY=` line and an "I've stored it" check. Revoking a key used in the last day asks for its label.
 - **File Manager.**
-  - *Files:* grid or list view, type, access and scan filters. Each file's sheet shows a preview, the rows that use it, its storage key and checksum, and signed links for private files.
+  - *Files:* grid or list view, type, access and scan filters. Each file's pop-up shows a preview, the rows that use it, its storage key and checksum, and signed links for private files.
   - *Uploads:* drag and drop, checked against the size and type limits, then scanned.
   - *Storage:* local, S3 and Crate backends, each with usage, a connection test, secrets referenced by setting name, and a default switch. A storage still holding files can't be deleted.
   - *Settings:* antivirus, upload limits, allowed types, retention. These are the same `filer_*` keys the Settings page lists, kept in sync both ways.
-- **Jobs.** Stat tiles cover the last 24 hours. Scheduled tasks show their cron in plain English, the next run in UTC and a strip of recent runs. A task's sheet lists the next five runs and a duration chart. The execution log filters by result, task, trigger and worker, and each run's sheet shows the traceback. "Run now", "Run a task" and a **cron helper** let you test an expression against its next runs.
+- **Jobs.** Stat tiles cover the last 24 hours. Scheduled tasks show their cron in plain English, the next run in UTC and a strip of recent runs. A task's pop-up lists the next five runs and a duration chart. The execution log filters by result, task, trigger and worker, and each run's pop-up shows the traceback. "Run now", "Run a task" and a **cron helper** let you test an expression against its next runs.
 - **Settings.** "Your appearance" picks a theme preset and opens the theme studio. Below it, every runtime setting by module, filterable to Changed or Server-only:
   - Each row shows the value in its unit, with a readable form ("72 hours = 3 days") and the default when changed. Booleans toggle in place, with undo.
-  - The edit sheet validates by type, offers "Use default", and records a note on *why* a setting has its value.
+  - The edit pop-up validates by type, offers "Use default", and records a note on *why* a setting has its value.
   - Server-only and secret settings show the exact `arc settings set` command instead of an input.
 
 ### Responsive
@@ -117,7 +117,7 @@ Built for 360px phones up to wide desktops:
 | Below 640px | Bottom sheets, a card list, a full-screen palette, 16px inputs (so iOS doesn't zoom) |
 | Below 768px | Sidebar becomes a drawer |
 | Below 1024px | Explorers move into popovers |
-| Below 1280px | Panels become sheets |
+| Below 1280px | Schema inspector becomes a pop-up |
 
 ## How the engine is reused
 

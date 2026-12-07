@@ -130,3 +130,6 @@ export function physicalName(stem: string): string {
     .replace(/^_+|_+$/g, "")
     .toLowerCase();
 }
+
+/** Max length a new text or select field starts with. */
+export const DEFAULT_LENGTH = 20;

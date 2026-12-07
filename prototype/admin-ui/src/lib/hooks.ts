@@ -86,3 +86,6 @@ export function copyText(text: string): Promise<boolean> {
     return Promise.resolve(false);
   }
 }
+
+/** True when a dialog is open on top of the detail pop-up a handler lives in. */
+export const modalAbove = () => document.querySelectorAll("[aria-modal='true']").length > 1;

@@ -3,12 +3,12 @@ import { ArrowDown, ArrowUp, ChevronDown, EyeOff, ListFilter, Maximize2 } from "
 import type { SchemaField } from "@engine/api/types";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
-import { plainValue, shortId } from "../../lib/format";
+import { shortId } from "../../lib/format";
 import type { Row } from "../../data/db";
 import { Checkbox } from "../../ui/Inputs";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/Toast";
-import { alignRight, CellEditor, CellView, INLINE_EDITABLE, TypeGlyph } from "./cells";
+import { alignRight, CellView, TypeGlyph } from "./cells";
 
 export type Density = "compact" | "comfortable";
 
@@ -31,7 +31,6 @@ interface Props {
   onToggleAll: () => void;
   openRowId: string | null;
   onOpen: (id: string) => void;
-  onEdit: (id: string, field: SchemaField, value: unknown) => void;
   readOnly: boolean;
   onOpenRef: (table: string, id: string) => void;
   onHide: (name: string) => void;
@@ -45,8 +44,8 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   const toast = useToast();
   const scroller = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLTableRowElement>(null);
-  const [active, setActive] = useState<{ r: number; c: number } | null>(null);
-  const [editing, setEditing] = useState<{ seed?: string } | null>(null);
+  // Keyboard cursor is a row, not a cell: a click anywhere on a row opens it.
+  const [active, setActive] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; f: SchemaField } | null>(null);
   const rowH = p.density === "compact" ? 34 : 44;
   const shown = p.rows.slice(0, p.loaded);
@@ -55,7 +54,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   useImperativeHandle(ref, () => ({
     focus: () => {
       scroller.current?.focus();
-      setActive((a) => a ?? { r: 0, c: 0 });
+      setActive((a) => a ?? 0);
     },
   }));
 
@@ -68,56 +67,47 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
     return () => io.disconnect();
   }, [p.onLoadMore, p.loaded, p.rows.length]);
 
-  // Keep the active cell in view (scroll-padding keeps it clear of the sticky parts).
   useEffect(() => {
-    if (!active) return;
-    scroller.current?.querySelector(`[data-cell="${active.r}:${active.c}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (active === null) return;
+    scroller.current?.querySelector(`[data-row="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
   // A new result set invalidates the cursor position.
   useEffect(() => {
-    setActive((a) => (a && a.r < p.rows.length ? a : null));
-    setEditing(null);
+    setActive((a) => (a !== null && a < p.rows.length ? a : null));
   }, [p.rows]);
 
-  const activeRow = active ? shown[active.r] : undefined;
-  const activeField = active && active.c >= 0 ? p.columns[active.c] : undefined;
-  const canEdit = (f?: SchemaField) => !!f && !p.readOnly && INLINE_EDITABLE.has(f.type);
+  // Follow the pop-up's J/K navigation so the cursor is where the user left off.
+  useEffect(() => {
+    if (!p.openRowId) return;
+    const i = shown.findIndex((r) => r.id === p.openRowId);
+    if (i >= 0) setActive(i);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.openRowId]);
 
-  const move = (dr: number, dc: number) =>
+  const activeRow = active !== null ? shown[active] : undefined;
+  const move = (d: number) =>
     setActive((a) => {
-      const base = a ?? { r: 0, c: 0 };
-      const r = Math.max(0, Math.min(shown.length - 1, base.r + dr));
-      const c = Math.max(-1, Math.min(p.columns.length - 1, base.c + dc));
+      const r = Math.max(0, Math.min(shown.length - 1, (a ?? 0) + d));
       if (r >= p.loaded - 5) p.onLoadMore();
-      return { r, c };
+      return r;
     });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (editing || !shown.length) return;
+    if (!shown.length) return;
     const mod = e.metaKey || e.ctrlKey;
     const k = e.key;
-    if (k === "ArrowDown") { e.preventDefault(); mod ? setActive((a) => ({ r: shown.length - 1, c: a?.c ?? 0 })) : move(1, 0); }
-    else if (k === "ArrowUp") { e.preventDefault(); mod ? setActive((a) => ({ r: 0, c: a?.c ?? 0 })) : move(-1, 0); }
-    else if (k === "ArrowRight") { e.preventDefault(); move(0, 1); }
-    else if (k === "ArrowLeft") { e.preventDefault(); move(0, -1); }
-    else if (k === "Home") { e.preventDefault(); setActive((a) => ({ r: a?.r ?? 0, c: -1 })); }
-    else if (k === "End") { e.preventDefault(); setActive((a) => ({ r: a?.r ?? 0, c: p.columns.length - 1 })); }
-    else if (k === "PageDown") { e.preventDefault(); move(12, 0); }
-    else if (k === "PageUp") { e.preventDefault(); move(-12, 0); }
+    if (k === "ArrowDown") { e.preventDefault(); mod ? setActive(shown.length - 1) : move(1); }
+    else if (k === "ArrowUp") { e.preventDefault(); mod ? setActive(0) : move(-1); }
+    else if (k === "Home") { e.preventDefault(); setActive(0); }
+    else if (k === "End") { e.preventDefault(); setActive(shown.length - 1); }
+    else if (k === "PageDown") { e.preventDefault(); move(12); }
+    else if (k === "PageUp") { e.preventDefault(); move(-12); }
     else if (k === "Enter" && activeRow) { e.preventDefault(); p.onOpen(activeRow.id); }
-    else if (k === " " && activeRow) { e.preventDefault(); p.onToggle(activeRow.id); }
-    else if (k === "F2" && canEdit(activeField)) { e.preventDefault(); setEditing({}); }
+    else if (k === " " && activeRow && !p.readOnly) { e.preventDefault(); p.onToggle(activeRow.id); }
     else if (mod && k.toLowerCase() === "c" && activeRow) {
       e.preventDefault();
-      const text = activeField ? plainValue(activeField, activeRow[activeField.name]) : activeRow.id;
-      copyText(text).then((ok) => ok && toast.info("Copied", text.length > 60 ? text.slice(0, 60) + "…" : text));
-    } else if ((k === "Backspace" || k === "Delete") && activeRow && canEdit(activeField) && !activeField!.required) {
-      e.preventDefault();
-      p.onEdit(activeRow.id, activeField!, null);
-    } else if (k.length === 1 && !mod && !e.altKey && canEdit(activeField) && activeField!.type !== "SELECT" && activeField!.type !== "BOOLEAN" && activeField!.type !== "DATE") {
-      e.preventDefault();
-      setEditing({ seed: k });
+      copyText(activeRow.id).then((ok) => ok && toast.info("Row id copied", activeRow.id));
     }
   };
 
@@ -146,11 +136,12 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
       role="grid"
       aria-rowcount={p.rows.length}
       aria-colcount={p.columns.length + 1}
+      aria-label="Rows. Click a row or press Enter to open it."
       tabIndex={0}
       onKeyDown={onKeyDown}
-      onFocus={() => !active && shown.length && setActive({ r: 0, c: 0 })}
+      onFocus={() => active === null && shown.length && setActive(0)}
       className="grid-scroll scrollbar-thin relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-none"
-      style={{ scrollPaddingTop: 40, scrollPaddingLeft: SEL_W + ID_W }}
+      style={{ scrollPaddingTop: 40 }}
     >
       <table className="border-separate border-spacing-0 text-[13px]" style={{ width: totalW, tableLayout: "fixed" }}>
         <colgroup>
@@ -187,68 +178,40 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
           {shown.map((row, r) => {
             const sel = p.selected.has(row.id);
             const isOpen = p.openRowId === row.id;
+            const isActive = active === r;
             const bg = isOpen ? "bg-[color-mix(in_oklab,var(--accent-action)_10%,var(--surface))]" : sel ? "bg-[color-mix(in_oklab,var(--accent-action)_7%,var(--surface))]" : "bg-surface group-hover/row:bg-[color-mix(in_oklab,var(--text)_3%,var(--surface))]";
             const td = cn("border-b border-r border-border p-0 last:border-r-0", bg);
             return (
-              <tr key={row.id} aria-rowindex={r + 2} aria-selected={sel} className={cn("group/row", row.__flash === true && "animate-flash")} style={{ height: rowH }}>
-                <td className={cn(td, "sticky left-0 z-10")}>
-                  {isOpen && <span className="absolute inset-y-0 left-0 w-[3px] bg-accent-action" aria-hidden="true" />}
+              <tr
+                key={row.id}
+                data-row={r}
+                aria-rowindex={r + 2}
+                aria-selected={sel}
+                onClick={() => { setActive(r); p.onOpen(row.id); }}
+                className={cn("group/row cursor-pointer", row.__flash === true && "animate-flash")}
+                style={{ height: rowH }}
+              >
+                <td className={cn(td, "sticky left-0 z-10 cursor-default")} onClick={(e) => e.stopPropagation()}>
+                  {(isOpen || isActive) && <span className={cn("absolute inset-y-0 left-0 w-[3px]", isOpen ? "bg-accent-action" : "bg-border-strong")} aria-hidden="true" />}
                   {!p.readOnly && (
                     <div className="flex justify-center">
                       <Checkbox checked={sel} onChange={() => p.onToggle(row.id)} label={`Select row ${shortId(row.id)}`} />
                     </div>
                   )}
                 </td>
-                <td
-                  data-cell={`${r}:-1`}
-                  className={cn(td, "sticky z-10 shadow-[1px_0_0_var(--border)]", active?.r === r && active.c === -1 && "shadow-[inset_0_0_0_2px_var(--accent-action)]")}
-                  style={{ left: SEL_W }}
-                  onClick={() => setActive({ r, c: -1 })}
-                >
-                  <button type="button" onClick={() => p.onOpen(row.id)} className="group/id flex h-full w-full items-center justify-between gap-1 px-3 text-left font-mono text-[12px] text-text-muted hover:text-accent-700 dark:hover:text-accent-300" title="Open row (↵)">
+                <td className={cn(td, "sticky z-10 shadow-[1px_0_0_var(--border)]")} style={{ left: SEL_W }}>
+                  <span className="flex h-full w-full items-center justify-between gap-1 px-3 font-mono text-[12px] text-text-muted group-hover/row:text-accent-700 dark:group-hover/row:text-accent-300" title="Open row (↵)">
                     {shortId(row.id)}
-                    <Maximize2 size={12} className="opacity-0 group-hover/row:opacity-60 group-hover/id:opacity-100" />
-                  </button>
+                    <Maximize2 size={12} className="opacity-0 group-hover/row:opacity-70" />
+                  </span>
                 </td>
-                {p.columns.map((c, ci) => {
-                  const isActive = active?.r === r && active.c === ci;
-                  return (
-                    <td
-                      key={c.name}
-                      data-cell={`${r}:${ci}`}
-                      role="gridcell"
-                      aria-selected={isActive}
-                      onClick={() => setActive({ r, c: ci })}
-                      onDoubleClick={() => {
-                        setActive({ r, c: ci });
-                        if (c.type === "BOOLEAN" && canEdit(c)) p.onEdit(row.id, c, !row[c.name]);
-                        else if (canEdit(c)) setEditing({});
-                        else p.onOpen(row.id);
-                      }}
-                      className={cn(td, "relative", isActive && "shadow-[inset_0_0_0_2px_var(--accent-action)]")}
-                    >
-                      {isActive && editing ? (
-                        <CellEditor
-                          field={c}
-                          initial={editing.seed ?? row[c.name]}
-                          onCancel={() => { setEditing(null); scroller.current?.focus(); }}
-                          onCommit={(v, mv) => {
-                            setEditing(null);
-                            if (JSON.stringify(v) !== JSON.stringify(row[c.name] ?? null)) p.onEdit(row.id, c, v);
-                            scroller.current?.focus();
-                            if (mv === "down") move(1, 0);
-                            if (mv === "right") move(0, 1);
-                            if (mv === "left") move(0, -1);
-                          }}
-                        />
-                      ) : (
-                        <div className={cn("flex h-full items-center overflow-hidden whitespace-nowrap px-3 [&>*]:truncate", alignRight(c) && "justify-end")}>
-                          <CellView field={c} row={row} onOpenRef={p.onOpenRef} />
-                        </div>
-                      )}
-                    </td>
-                  );
-                })}
+                {p.columns.map((c) => (
+                  <td key={c.name} role="gridcell" className={cn(td, "relative")}>
+                    <div className={cn("flex h-full items-center overflow-hidden whitespace-nowrap px-3 [&>*]:truncate", alignRight(c) && "justify-end")}>
+                      <CellView field={c} row={row} onOpenRef={p.onOpenRef} />
+                    </div>
+                  </td>
+                ))}
               </tr>
             );
           })}

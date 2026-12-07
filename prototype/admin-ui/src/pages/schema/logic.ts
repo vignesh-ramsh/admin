@@ -1,7 +1,7 @@
 import type { SchemaField, SchemaFileContent } from "@engine/api/types";
 import type { SchemaFile } from "../../data/schemas";
 import { tableOf } from "../../data/db";
-import { isNumeric, nextFieldId, physicalName, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, typeMeta, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
+import { DEFAULT_LENGTH, isNumeric, nextFieldId, physicalName, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, typeMeta, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
 import { getRows } from "../data/model";
 
 /* ================= validation ================= */
@@ -301,7 +301,7 @@ export function parseQuickAdd(input: string, existing: SchemaField[], stems: str
     const mods = (m[5] ?? "").toLowerCase();
     const f: SchemaField = { id: nextFieldId(pool), name, type, required: !!m[4] || /required|!/.test(mods), unique: /unique/.test(mods), list: !/hidden/.test(mods) };
     const args = m[3]?.trim();
-    if (usesLength(type)) f.length = type === "EMAIL" ? 254 : type === "PHONE" ? 32 : 140;
+    if (usesLength(type)) f.length = type === "EMAIL" ? 254 : type === "PHONE" ? 32 : DEFAULT_LENGTH;
     if (type === "STRING" && args && /^\d+$/.test(args)) f.length = Number(args);
     if (type === "DECIMAL") {
       const [p, s] = (args ?? "12,2").split(",").map((x) => Number(x.trim()));

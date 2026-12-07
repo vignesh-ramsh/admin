@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyRound, Lock, MoreHorizontal, Pencil, Plus, Shield, ShieldCheck, Trash2, UserMinus, UserPlus, X } from "lucide-react";
+import { KeyRound, Lock, MoreVertical, Pencil, Plus, Shield, ShieldCheck, Trash2, UserMinus, UserPlus, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import { displayName, focusStore, keysStore, keyState, rolesStore, updateUser, usersStore, uid, type RoleRec } from "../../data/admin";
@@ -56,7 +56,7 @@ export function RolesPage() {
                     <span className="flex items-center gap-1.5 text-[14.5px] font-semibold">{r.name}{r.builtIn && <Badge tone="accent"><Lock size={10} /> built in</Badge>}</span>
                     <span className={cn("mt-0.5 line-clamp-2 text-[13px]", r.description ? "text-text-muted" : "italic text-text-faint")}>{r.description ?? "No description yet"}</span>
                   </button>
-                  <IconButton size="xs" label={`Actions for ${r.name}`} icon={<MoreHorizontal size={15} />} className="relative z-10" onClick={(e) => setMenuFor({ role: r, el: e.currentTarget })} />
+                  <IconButton size="xs" label={`Actions for ${r.name}`} icon={<MoreVertical size={15} />} className="relative z-10" onClick={(e) => setMenuFor({ role: r, el: e.currentTarget })} />
                 </div>
                 <div className="mt-auto flex items-center gap-3">
                   <span className="flex -space-x-1.5">

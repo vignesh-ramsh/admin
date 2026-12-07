@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, MoreHorizontal, Rows3, Trash2, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, MoreVertical, Pencil, Rows3, Trash2, X } from "lucide-react";
 import type { SchemaField } from "@engine/api/types";
 import { cn } from "../../lib/cn";
-import { copyText, isEditableTarget } from "../../lib/hooks";
+import { copyText, isEditableTarget, modalAbove } from "../../lib/hooks";
 import { formatDateTime, initials, plainValue, relativeTime, shortId } from "../../lib/format";
 import { typeMeta } from "../../lib/fieldTypes";
 import { auditTrail, refLabel, rowsOf, type Row } from "../../data/db";
@@ -12,7 +12,8 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { coerce, FieldControl, TypeGlyph, validateValue } from "./cells";
+import { CellView, coerce, FieldControl, TypeGlyph, validateValue } from "./cells";
+import { MaximizeButton, useDetailModal } from "../../ui/Dialog";
 import { inboundRefs, titleField, type TableInfo } from "./model";
 import { useRef } from "react";
 
@@ -29,6 +30,7 @@ export function RowPanel({
   isNew,
   order,
   onClose,
+  onDirty,
   onNavigate,
   onSave,
   onDelete,
@@ -41,6 +43,7 @@ export function RowPanel({
   isNew: boolean;
   order: string[];
   onClose: () => void;
+  onDirty: (n: number) => void;
   onNavigate: (id: string) => void;
   onSave: (values: Row, opts: { another?: boolean }) => void;
   onDelete: (id: string) => void;
@@ -62,11 +65,17 @@ export function RowPanel({
   const [menu, setMenu] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
   const [shake, setShake] = useState(0);
+  // Existing rows open as a read-only preview; Edit turns the same pop-up into the form.
+  const [mode, setMode] = useState<"view" | "edit">(isNew ? "edit" : "view");
+  const editing = mode === "edit";
+  const maximized = !!useDetailModal()?.maximized;
+  const canEdit = !table.readOnly;
 
   useEffect(() => {
     setValues(initial);
     setTried(false);
     if (isNew) setTab("details");
+    setMode(isNew ? "edit" : "view");
   }, [initial, isNew]);
 
   const norm = (v: unknown) => JSON.stringify(v === "" || v === undefined ? null : v);
@@ -95,26 +104,30 @@ export function RowPanel({
     }
     const out: Row = { ...(row ?? { id: "" }), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) } as Row;
     onSave(out, { another });
+    if (!isNew) setMode("view");
   };
+  const cancelEdit = () => {
+    setValues(initial);
+    setTried(false);
+    setMode("view");
+  };
+  useEffect(() => {
+    onDirty(editing ? dirty.length : 0);
+  });
+  useEffect(() => () => onDirty(0), [onDirty]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (modalAbove()) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        save();
-        return;
-      }
-      if (document.querySelector("[aria-modal='true']")) return;
-      if (e.key === "Escape" && !isEditableTarget(e.target)) {
-        if (dirty.length) {
-          setShake((n) => n + 1);
-          toast.info("You have unsaved changes", "Save with ⌘S, or discard them first.");
-        } else onClose();
+        if (editing) save();
         return;
       }
       if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "j" && next && !dirty.length) onNavigate(next);
-      if (e.key === "k" && prev && !dirty.length) onNavigate(prev);
+      if (e.key === "e" && !editing && canEdit && !isNew) { e.preventDefault(); setTab("details"); setMode("edit"); }
+      if (e.key === "j" && next && !editing) onNavigate(next);
+      if (e.key === "k" && prev && !editing) onNavigate(prev);
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
@@ -155,14 +168,19 @@ export function RowPanel({
             </p>
             <h2 className="mt-0.5 truncate text-[17px] font-semibold leading-snug text-text">{title}</h2>
           </div>
-          {!isNew && (
-            <div className="flex items-center">
-              <IconButton label="Previous row (K)" icon={<ChevronUp size={16} />} disabled={!prev || dirty.length > 0} onClick={() => prev && onNavigate(prev)} />
-              <IconButton label="Next row (J)" icon={<ChevronDown size={16} />} disabled={!next || dirty.length > 0} onClick={() => next && onNavigate(next)} />
-              <IconButton ref={moreBtn} label="More actions" icon={<MoreHorizontal size={16} />} onClick={() => setMenu((v) => !v)} />
-            </div>
-          )}
-          <IconButton label="Close (Esc)" icon={<X size={16} />} onClick={onClose} />
+          <div className="-mr-1.5 flex items-center">
+            {!isNew && !editing && (
+              <>
+                {canEdit && <Button size="sm" icon={<Pencil size={13} />} onClick={() => { setTab("details"); setMode("edit"); }} className="mr-1" kbd="E">Edit</Button>}
+                <IconButton label="Previous row (K)" icon={<ChevronUp size={16} />} disabled={!prev} onClick={() => prev && onNavigate(prev)} />
+                <IconButton label="Next row (J)" icon={<ChevronDown size={16} />} disabled={!next} onClick={() => next && onNavigate(next)} />
+                <IconButton ref={moreBtn} label="Row actions" icon={<MoreVertical size={16} />} onClick={() => setMenu((v) => !v)} />
+              </>
+            )}
+            {editing && !isNew && <Badge tone="warning" className="mr-1">Editing</Badge>}
+            <MaximizeButton />
+            <IconButton label="Close (Esc)" icon={<X size={16} />} onClick={onClose} />
+          </div>
         </div>
         {!isNew && row && (
           <p className="mt-1 text-[12.5px] text-text-faint">
@@ -175,7 +193,7 @@ export function RowPanel({
           onChange={setTab}
           items={[
             { value: "details" as Tab, label: "Details", count: errorCount && tried ? `${errorCount} !` : undefined },
-            ...(!isNew ? [{ value: "related" as Tab, label: "Related", count: relatedCount }, { value: "history" as Tab, label: "History", count: table.audit ? trail.length : undefined }, { value: "json" as Tab, label: "JSON" }] : []),
+            ...(!isNew && !editing ? [{ value: "related" as Tab, label: "Related", count: relatedCount }, { value: "history" as Tab, label: "History", count: table.audit ? trail.length : undefined }, { value: "json" as Tab, label: "JSON" }] : []),
           ]}
         />
       </header>
@@ -199,14 +217,33 @@ export function RowPanel({
                     <span className="font-normal text-text-faint">{fs.length}</span>
                     {groupDirty > 0 && <Badge tone="warning" className="ml-auto">{groupDirty} edited</Badge>}
                   </button>
-                  {!isCol && (
-                    <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 px-4 pb-4 @[500px]:grid-cols-2">
+                  {!isCol && !editing && row && (
+                    <dl className={cn("grid grid-cols-1 gap-x-6 gap-y-3 px-4 pb-4 @[500px]:grid-cols-2", maximized && "@[900px]:grid-cols-3")}>
+                      {fs.map((f) => {
+                        const wide = f.type === "TEXT" || f.type === "JSON";
+                        const empty = f.type !== "BOOLEAN" && (row[f.name] === null || row[f.name] === undefined || row[f.name] === "");
+                        return (
+                          <div key={f.name} className={cn("flex min-w-0 flex-col gap-1", wide && "@[500px]:col-span-2", wide && maximized && "@[900px]:col-span-3")}>
+                            <dt className="flex items-center gap-1.5 text-[12px] text-text-faint">
+                              <TypeGlyph type={f.type} size={11} />
+                              <span className="font-mono">{f.name}</span>
+                            </dt>
+                            <dd className={cn("min-w-0 text-[13.5px]", wide ? "whitespace-pre-wrap break-words" : "truncate", empty && "text-text-faint")}>
+                              {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} />}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  )}
+                  {!isCol && editing && (
+                    <div className={cn("grid grid-cols-1 gap-x-4 gap-y-3.5 px-4 pb-4 @[500px]:grid-cols-2", maximized && "@[900px]:grid-cols-3")}>
                       {fs.map((f) => {
                         const err = tried || dirty.includes(f) ? errors[f.name] : undefined;
                         const wide = f.type === "TEXT" || f.type === "JSON";
                         const changed = dirty.includes(f);
                         return (
-                          <div key={f.name} className={cn("flex flex-col gap-1.5", wide && "sm:col-span-2")}>
+                          <div key={f.name} className={cn("flex flex-col gap-1.5", wide && "@[500px]:col-span-2", wide && maximized && "@[900px]:col-span-3")}>
                             <label htmlFor={`rp-${f.name}`} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
                               <TypeGlyph type={f.type} size={12} />
                               <span className="font-mono text-text">{f.name}</span>
@@ -224,7 +261,7 @@ export function RowPanel({
                 </section>
               );
             })}
-            {!isNew && row && (
+            {!isNew && row && !editing && (
               <section className="px-4 py-3">
                 <p className="mb-2 text-[12px] font-medium text-text-faint">System fields, set by the server</p>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
@@ -337,19 +374,20 @@ export function RowPanel({
 
         {tab === "json" && row && (
           <div className="flex flex-col gap-3 p-4">
-            <CodeBlock code={JSON.stringify(cleanRow(row), null, 2)} maxH="50vh" />
-            <CodeBlock lang="text" code={`await call("get_row", { table: "${table.table}", id: "${row.id}" }, { method: "GET" })`} />
+            <CodeBlock code={JSON.stringify(cleanRow(row), null, 2)} maxH={maximized ? "none" : "60vh"} />
           </div>
         )}
       </div>
 
-      {(isNew || dirty.length > 0) && tab === "details" && (
+      {editing && (
         <footer key={shake} className={cn("flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-sunken px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))]", shake > 0 && "animate-shake")}>
           <span className="mr-auto flex items-center gap-2 text-[12.5px] text-text-muted">
             {tried && errorCount > 0 ? (
               <span className="text-danger">{errorCount} field{errorCount === 1 ? " needs" : "s need"} attention</span>
             ) : isNew ? (
               "Not saved yet"
+            ) : !dirty.length ? (
+              "No changes yet"
             ) : (
               <>
                 <span className="h-2 w-2 rounded-full bg-warning" />
@@ -365,15 +403,17 @@ export function RowPanel({
             </>
           ) : (
             <>
-              <Button variant="ghost" onClick={() => setValues(initial)}>Discard</Button>
-              <Button variant="primary" onClick={() => save()} kbd="⌘S">Save</Button>
+              <Button variant="ghost" onClick={cancelEdit}>{dirty.length ? "Discard" : "Cancel"}</Button>
+              <Button variant="primary" disabled={!dirty.length} onClick={() => save()} kbd="⌘S">Save</Button>
             </>
           )}
         </footer>
       )}
-      {!isNew && !dirty.length && tab === "details" && (
+      {!isNew && !editing && (
         <footer className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2 text-[12px] text-text-faint max-sm:hidden">
           <span className="flex items-center gap-1"><Kbd>J</Kbd><Kbd>K</Kbd> next / previous</span>
+          {canEdit && <span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span>}
+          <span className="flex items-center gap-1"><Kbd>M</Kbd> maximize</span>
           <span className="flex items-center gap-1"><Kbd>Esc</Kbd> close</span>
           {row && idx >= 0 && <span className="ml-auto tnum">{idx + 1} of {order.length}</span>}
         </footer>

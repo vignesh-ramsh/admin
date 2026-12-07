@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, Copy, Info, Search, Trash2, X } from "lucide-react";
 import type { SchemaField } from "@engine/api/types";
 import { cn } from "../../lib/cn";
-import { CATEGORY_LABEL, physicalName, sanitizeFieldName, typeMeta, TYPES, usesDecimal, usesLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
+import { CATEGORY_LABEL, DEFAULT_LENGTH, physicalName, sanitizeFieldName, typeMeta, TYPES, usesDecimal, usesLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
 import { formatNumber } from "../../lib/format";
 import type { SchemaFile } from "../../data/schemas";
 import { Button, IconButton } from "../../ui/Button";
@@ -165,7 +165,7 @@ export function Inspector({
             onPick={(t) => {
               setTypeOpen(false);
               if (t === f.type) return;
-              onChange({ type: t, target: undefined, target_field: undefined, options: t === "SELECT" ? f.options ?? [] : undefined, length: usesLength(t) ? f.length ?? (t === "EMAIL" ? 254 : t === "PHONE" ? 32 : 140) : undefined, precision: t === "DECIMAL" ? 12 : undefined, scale: t === "DECIMAL" ? 2 : undefined, default: undefined });
+              onChange({ type: t, target: undefined, target_field: undefined, options: t === "SELECT" ? f.options ?? [] : undefined, length: usesLength(t) ? f.length ?? (t === "EMAIL" ? 254 : t === "PHONE" ? 32 : DEFAULT_LENGTH) : undefined, precision: t === "DECIMAL" ? 12 : undefined, scale: t === "DECIMAL" ? 2 : undefined, default: undefined });
             }}
           />
           {typeChanged && (

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, Code2, Download, FileSpreadsheet, Pencil, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, Pencil, Trash2, Upload } from "lucide-react";
 import type { SchemaField } from "@engine/api/types";
 import { cn } from "../../lib/cn";
 import { formatNumber, plural } from "../../lib/format";
@@ -7,33 +7,9 @@ import { typeMeta } from "../../lib/fieldTypes";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Field, Input, Select } from "../../ui/Inputs";
-import { Segmented, Tabs } from "../../ui/Tabs";
-import { CodeBlock } from "../../ui/Code";
+import { Segmented } from "../../ui/Tabs";
 import { coerce, FieldControl, validateValue } from "./cells";
 import type { TableInfo } from "./model";
-
-/* ---------- API snippet: the current view as code ---------- */
-
-function toPy(v: unknown, indent = 4): string {
-  return JSON.stringify(v, null, indent).replace(/\btrue\b/g, "True").replace(/\bfalse\b/g, "False").replace(/\bnull\b/g, "None");
-}
-
-export function ApiDialog({ table, filters, search, orderBy, onClose }: { table: string; filters: Record<string, unknown> | null; search: string[]; orderBy: string[]; onClose: () => void }) {
-  const [lang, setLang] = useState<"js" | "curl" | "py">("js");
-  const body = { table, filters, search: search.length ? search : null, order_by: orderBy, after: null, limit: 50 };
-  const js = `import { call } from "./api/client";\n\nconst page = await call<RowPage>("list_rows", ${JSON.stringify(body, null, 2)}, { method: "QUERY" });\n// page.rows, page.next_cursor → pass as \`after\` for the next 50`;
-  const curl = `curl -X POST "$ARC_URL/api/v1/admin.list_rows" \\\n  -H "Content-Type: application/json" \\\n  -H "X-CSRF-Token: $CSRF" \\\n  -b "arc_session=$ARC_SESSION; csrf_token=$CSRF" \\\n  -d '${JSON.stringify(body)}'`;
-  const py = `rows = await arc.relay.list(\n    "${table}",\n    filters=${filters ? toPy(filters).replace(/\n/g, "\n    ") : "None"},\n    order_by=${JSON.stringify(orderBy)},\n    limit=50,\n)${search.length ? `\n# search=${JSON.stringify(search)} is admin.list_rows only — express it as a\n# {"contains": …} filter when calling arc.relay directly.` : ""}`;
-  return (
-    <Dialog title="Use this view in code" description="The exact request behind what you're looking at. Filters, search and sort included." icon={<Code2 size={16} />} onClose={onClose} size="lg">
-      <Tabs className="-mx-1 mb-3" value={lang} onChange={setLang} items={[{ value: "js", label: "TypeScript" }, { value: "curl", label: "cURL" }, { value: "py", label: "Python · arc.relay" }]} />
-      <CodeBlock lang="text" code={lang === "js" ? js : lang === "curl" ? curl : py} />
-      <p className="mt-3 text-[12.5px] text-text-faint">Endpoint <code className="text-text-muted">/api/v1/admin.list_rows</code> · roles: Superuser · cursor-paginated, 50 rows per page.</p>
-    </Dialog>
-  );
-}
-
-/* ---------- export: a background data job ---------- */
 
 export function ExportDialog({ table, matching, selected, visibleCols, allCols, onClose, onStart }: { table: string; matching: number; selected: number; visibleCols: number; allCols: number; onClose: () => void; onStart: (summary: string, info: { format: "csv" | "xlsx"; count: number | null; allColumns: boolean }) => void }) {
   const [format, setFormat] = useState<"csv" | "xlsx">("csv");

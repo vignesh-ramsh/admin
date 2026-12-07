@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Ban, Check, CheckCircle2, Copy, KeyRound, LockOpen, LogOut, Mail, MoreHorizontal, Plus, Shield, ShieldAlert, UserPlus, Users as UsersIcon } from "lucide-react";
+import { Ban, Check, CheckCircle2, Copy, KeyRound, LockOpen, LogOut, Mail, MoreVertical, Plus, Shield, ShieldAlert, UserPlus, Users as UsersIcon } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatNumber, plural } from "../../lib/format";
-import { copyText, isEditableTarget } from "../../lib/hooks";
+import { copyText, isEditableTarget, modalAbove } from "../../lib/hooks";
 import { addUser, displayName, focusStore, keysStore, keyState, revokeSessions, rolesStore, sessionsStore, sessionState, settingsStore, updateUser, usersStore, uid, type UserRec, type UserStatus } from "../../data/admin";
 import { CURRENT_USER } from "../../data/db";
 import { NOW } from "../../lib/format";
@@ -168,7 +168,7 @@ function UserSheet({ user: u, onClose }: { user: UserRec; onClose: () => void })
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !document.querySelector("[aria-modal='true']")) { e.preventDefault(); save(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !modalAbove()) { e.preventDefault(); save(); }
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
@@ -193,7 +193,7 @@ function UserSheet({ user: u, onClose }: { user: UserRec; onClose: () => void })
       title={displayName(u)}
       leading={<Avatar name={displayName(u)} size={42} />}
       subtitle={<span className="flex flex-wrap items-center gap-x-2 gap-y-1"><button type="button" onClick={() => copyText(u.email).then(() => toast.success("Email copied"))} className="hover:text-text">{u.email}</button><Status tone={STATUS_TONE[u.status]}>{u.status}</Status>{me && <Badge tone="accent">you</Badge>}</span>}
-      actions={<IconButton ref={menuBtn} label="User actions" icon={<MoreHorizontal size={16} />} onClick={() => setMenu((v) => !v)} />}
+      actions={<IconButton ref={menuBtn} label="User actions" icon={<MoreVertical size={16} />} onClick={() => setMenu((v) => !v)} />}
       onClose={onClose}
       tabs={<Tabs value={tab} onChange={setTab} items={[{ value: "profile", label: "Profile" }, { value: "roles", label: "Roles", count: u.has_roles.length }, { value: "sessions", label: "Sessions", count: activeSessions.length }, { value: "keys", label: "Access keys", count: keys.filter((k) => keyState(k) !== "revoked" && keyState(k) !== "expired").length }]} />}
       footer={tab === "profile" && (dirty || usernameErr || maxErr) ? <><span className="mr-auto text-[12.5px] text-text-faint">Unsaved changes</span><Button variant="ghost" onClick={() => setForm({ full_name: u.full_name ?? "", username: u.username ?? "", max_sessions: u.max_sessions?.toString() ?? "", allowed_ips: u.allowed_ips })}>Discard</Button><Button variant="primary" kbd="⌘S" disabled={!!usernameErr || !!maxErr} onClick={save}>Save</Button></> : undefined}

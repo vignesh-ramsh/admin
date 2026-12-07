@@ -5,7 +5,7 @@ import { initials, relativeTime } from "../lib/format";
 import { usePhone } from "../lib/hooks";
 import { Button, IconButton } from "../ui/Button";
 import { Checkbox, Input } from "../ui/Inputs";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, MaximizeButton } from "../ui/Dialog";
 import type { Tone } from "../ui/Badge";
 
 /* The building blocks every list screen shares, so Users, Sessions,
@@ -254,6 +254,7 @@ export function SheetFrame({ title, subtitle, leading, actions, onClose, childre
           </div>
           <div className="-mr-1.5 flex shrink-0 items-center gap-1">
             {actions}
+            <MaximizeButton />
             <IconButton label="Close (Esc)" icon={<X size={16} />} onClick={onClose} />
           </div>
         </div>

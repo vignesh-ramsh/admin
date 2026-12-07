@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, AlertTriangle, ArrowRight, Check, ChevronDown, Copy, CornerDownLeft, Database, FileCode2, Lock, MoreHorizontal,
+  AlertCircle, AlertTriangle, ArrowRight, Check, ChevronDown, Copy, CornerDownLeft, Database, FileCode2, Lock, MoreVertical,
   PanelLeftOpen, Pencil, Plus, Puzzle, Redo2, RotateCcw, Rows3, SlidersHorizontal, Sparkles, Trash2, Undo2,
 } from "lucide-react";
 import type { SchemaField } from "@engine/api/types";
 import { cn } from "../../lib/cn";
-import { nextFieldId, physicalName, typeSummary } from "../../lib/fieldTypes";
+import { DEFAULT_LENGTH, nextFieldId, physicalName, typeSummary } from "../../lib/fieldTypes";
 import { formatNumber, plural } from "../../lib/format";
 import { copyText, isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone } from "../../lib/hooks";
 import { tableOf } from "../../data/db";
@@ -345,7 +345,7 @@ function SchemaEditor({
     setRows(rows);
   };
   const addBlank = () => {
-    const f: SchemaField = { id: nextFieldId(allIds()), name: "", type: "STRING", length: 140 };
+    const f: SchemaField = { id: nextFieldId(allIds()), name: "", type: "STRING", length: DEFAULT_LENGTH };
     insertAfter([f], selected);
     setSelected(f.id);
     setTab("fields");
@@ -484,7 +484,7 @@ function SchemaEditor({
             </Button>
           )}
           {!phone && <Button variant="ghost" icon={<Database size={14} />} disabled={!saved?.applied} onClick={onBrowse} title={saved?.applied ? undefined : "Apply it first"}>Data</Button>}
-          <IconButton ref={moreBtn} label="More" icon={<MoreHorizontal size={16} />} onClick={() => setMoreOpen((v) => !v)} />
+          <IconButton ref={moreBtn} label="More" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
         </div>
       </div>
 
@@ -549,7 +549,7 @@ function SchemaEditor({
               </div>
             </div>
             {!belowXl && (
-              <aside className="w-[380px] shrink-0 border-l border-border bg-surface">
+              <aside className="w-[420px] shrink-0 border-l border-border bg-surface">
                 {inspector || <TableSummary file={file} rowCount={rowCount} isNew={isNew} applied={!!saved?.applied} readOnly={readOnly} />}
               </aside>
             )}

@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Lock, PanelLeftClose, Pin, PinOff, Rows3, Table2 } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { formatNumber } from "../../lib/format";
 import { IconButton } from "../../ui/Button";
 import { SearchInput } from "../../ui/Inputs";
 import type { TableInfo } from "./model";
@@ -39,11 +38,11 @@ export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, o
           type="button"
           onClick={() => onSelect(t.table)}
           aria-current={on ? "true" : undefined}
-          className={cn("flex h-8 w-full items-center gap-2 rounded-md pl-2 pr-1.5 text-left text-[13px] max-lg:h-10", on ? "bg-selected text-text" : "text-text-muted hover:bg-hover hover:text-text")}
+          className={cn("flex h-8 w-full items-center gap-2 rounded-md pl-2 pr-1.5 text-left group-hover:pr-8 text-[13px] max-lg:h-10", on ? "bg-selected text-text" : "text-text-muted hover:bg-hover hover:text-text")}
         >
           {t.child ? <Rows3 size={14} className="shrink-0 text-text-faint" /> : t.system ? <Lock size={13} className="shrink-0 text-text-faint" /> : <Table2 size={14} className={cn("shrink-0", on ? "text-accent-700 dark:text-accent-300" : "text-text-faint")} />}
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{t.table}</span>
-          {!t.applied ? <span className="shrink-0 rounded bg-warning-bg px-1 text-[11px] font-medium text-warning">draft</span> : <span className="shrink-0 text-[12px] text-text-faint tnum group-hover:opacity-0">{formatNumber(t.count)}</span>}
+          {!t.applied ? <span className="shrink-0 rounded bg-warning-bg px-1 text-[11px] font-medium text-warning">draft</span> : null}
         </button>
         <button type="button" aria-label={pinned.includes(t.table) ? `Unpin ${t.table}` : `Pin ${t.table}`} onClick={() => onTogglePin(t.table)} className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-text-faint hover:bg-active hover:text-text group-hover:flex">
           {pinned.includes(t.table) ? <PinOff size={12} /> : <Pin size={12} />}

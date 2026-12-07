@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Code2, Download, FileCode2, Lock, MoreHorizontal, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Table2, Trash2, Upload, X } from "lucide-react";
+import { ChevronDown, Download, FileCode2, Lock, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Table2, Trash2, Upload, X } from "lucide-react";
 import type { SchemaField } from "@engine/api/types";
 import { cn } from "../../lib/cn";
 import { formatNumber, plainValue, plural } from "../../lib/format";
@@ -19,7 +19,7 @@ import { CellView, defaultWidth } from "./cells";
 import { ColumnsMenu, type ColumnState } from "./Columns";
 import { DataGrid, type Density, type GridHandle } from "./DataGrid";
 import { AddFilter, FilterChip, newCondition } from "./Filters";
-import { ApiDialog, BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog } from "./DataDialogs";
+import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog } from "./DataDialogs";
 import { EMPTY_QUERY, getRows, newRowId, runQuery, setRows, subtitleField, SYSTEM_COLUMNS, titleField, toApiFilters, useRows, useTables, type Condition, type Query, type TableInfo } from "./model";
 import { RowPanel } from "./RowPanel";
 import { addJob, focusStore, trashRows, trashStore, untrash, TRASH_DAYS } from "../../data/admin";
@@ -72,7 +72,7 @@ export function DataBrowser() {
   const [loaded, setLoaded] = useState(PAGE);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openRow, setOpenRow] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<null | "api" | "export" | "import" | "bulk" | "delete">(null);
+  const [dialog, setDialog] = useState<null | "export" | "import" | "bulk" | "delete">(null);
   const [deleteIds, setDeleteIds] = useState<string[]>([]);
   const [filterOpen, setFilterOpen] = useState(false);
   const [tablesPop, setTablesPop] = useState(false);
@@ -80,6 +80,7 @@ export function DataBrowser() {
   const [viewName, setViewName] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const panelDirty = useRef(false);
   const filterBtn = useRef<HTMLButtonElement>(null);
   const tablesBtn = useRef<HTMLButtonElement>(null);
   const saveViewBtn = useRef<HTMLButtonElement>(null);
@@ -150,14 +151,6 @@ export function DataBrowser() {
   const loadMore = useCallback(() => setLoaded((n) => (n < result.length ? n + PAGE : n)), [result.length]);
 
   const stamp = { updated_at: NOW.toISOString(), updated_by: CURRENT_USER.name };
-  const editCell = (id: string, f: SchemaField, value: unknown) => {
-    const before = getRows(table.table);
-    const prev = before.find((r) => r.id === id);
-    setRows(table.table, before.map((r) => (r.id === id ? { ...r, [f.name]: value, ...stamp } : r)));
-    const tf = titleField(table);
-    toast.success(`Updated ${f.name}`, `${prev && tf ? plainValue(tf, prev[tf.name]) : id.slice(0, 8)}: ${plainValue(f, prev?.[f.name]) || "empty"} → ${plainValue(f, value) || "empty"}`, { label: "Undo", run: () => setRows(table.table, before) });
-  };
-
   const saveRow = (values: Row, opts: { another?: boolean }) => {
     const before = getRows(table.table);
     if (openRow === "new" || (values as Record<string, unknown>).__duplicate) {
@@ -204,7 +197,14 @@ export function DataBrowser() {
   const readOnly = table.readOnly;
   const panelRow = openRow && openRow !== "new" ? rows.find((r) => r.id === openRow) ?? null : null;
   const panelOpen = openRow === "new" || !!panelRow;
-  const docked = panelOpen && !belowXl;
+  const closePanel = () => {
+    if (panelDirty.current) {
+      toast.info("You have unsaved changes", "Save with ⌘S, or discard them first.");
+      return;
+    }
+    setOpenRow(null);
+    requestAnimationFrame(() => grid.current?.focus());
+  };
 
   const panel = panelOpen && (
     <RowPanel
@@ -214,7 +214,8 @@ export function DataBrowser() {
       row={panelRow}
       isNew={openRow === "new"}
       order={order}
-      onClose={() => { setOpenRow(null); requestAnimationFrame(() => grid.current?.focus()); }}
+      onClose={closePanel}
+      onDirty={(n) => { panelDirty.current = n > 0; }}
       onNavigate={setOpenRow}
       onSave={saveRow}
       onDelete={(id) => { setDeleteIds([id]); setDialog("delete"); }}
@@ -262,14 +263,12 @@ export function DataBrowser() {
             {!table.applied && <Badge tone="warning" dot>not migrated</Badge>}
           </div>
           <div className="ml-auto flex items-center gap-1.5">
-            {!phone && <Button variant="ghost" icon={<FileCode2 size={14} />} onClick={() => openSchema(fileKey(table.file))}>Schema</Button>}
-            {!phone && <Button variant="ghost" icon={<Code2 size={14} />} onClick={() => setDialog("api")}>API</Button>}
-            <IconButton ref={moreBtn} label="More" icon={<MoreHorizontal size={16} />} onClick={() => setMoreOpen((v) => !v)} />
             {!readOnly && table.applied && (
               <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={() => setOpenRow("new")}>
                 <span className="max-sm:hidden">New row</span>
               </Button>
             )}
+            <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
           </div>
         </div>
 
@@ -380,7 +379,6 @@ export function DataBrowser() {
                     onToggleAll={() => setSelected((s) => { const ids = result.slice(0, loaded).map((r) => r.id); return ids.every((i) => s.has(i)) ? new Set() : new Set(ids); })}
                     openRowId={openRow}
                     onOpen={setOpenRow}
-                    onEdit={editCell}
                     readOnly={readOnly}
                     onOpenRef={(t, id) => openTable(t, id)}
                     onHide={(n) => setColState({ ...colState, hidden: [...colState.hidden, n] })}
@@ -391,19 +389,16 @@ export function DataBrowser() {
                 {!phone && (
                   <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[12px] text-text-faint">
                     <span className="tnum">
-                      <span className="text-text-muted">{formatNumber(Math.min(loaded, result.length))}</span> of {formatNumber(result.length)} rows{result.length !== rows.length && ` · ${formatNumber(rows.length)} in table`}
+                      Showing <span className="text-text-muted">{formatNumber(Math.min(loaded, result.length))}</span> of <span className="text-text-muted">{formatNumber(result.length)}</span> rows{result.length !== rows.length && ` · ${formatNumber(rows.length)} in table`}
                     </span>
                     <span className="ml-auto hidden items-center gap-3 lg:flex">
-                      <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd><Kbd>←</Kbd><Kbd>→</Kbd> move</span>
-                      <span className="flex items-center gap-1"><Kbd>F2</Kbd> or type to edit</span>
-                      <span className="flex items-center gap-1"><Kbd>↵</Kbd> open</span>
+                      <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
+                      <span className="flex items-center gap-1"><Kbd>↵</Kbd> or click to open</span>
                       <span className="flex items-center gap-1"><Kbd>Space</Kbd> select</span>
                     </span>
                   </div>
                 )}
               </div>
-
-              {docked && <aside className="w-[min(480px,42%)] shrink-0 border-l border-border">{panel}</aside>}
 
               {/* Bulk bar */}
               {selected.size > 0 && !readOnly && (
@@ -424,8 +419,8 @@ export function DataBrowser() {
         )}
       </section>
 
-      {panelOpen && !docked && (
-        <Sheet label="Row" onClose={() => setOpenRow(null)} width={540}>
+      {panelOpen && (
+        <Sheet label={openRow === "new" ? `New ${table.stem}` : `${table.stem} row`} onClose={closePanel} width={620}>
           {panel}
         </Sheet>
       )}
@@ -440,8 +435,7 @@ export function DataBrowser() {
         {!readOnly && <MenuItem icon={<Upload size={14} />} onSelect={() => { setMoreOpen(false); setDialog("import"); }}>Import CSV…</MenuItem>}
         <MenuItem icon={<Download size={14} />} onSelect={() => { setMoreOpen(false); setDialog("export"); }}>Export…</MenuItem>
         <MenuSep />
-        <MenuItem icon={<Code2 size={14} />} onSelect={() => { setMoreOpen(false); setDialog("api"); }}>Copy view as API call</MenuItem>
-        <MenuItem icon={<FileCode2 size={14} />} onSelect={() => { setMoreOpen(false); openSchema(fileKey(table.file)); }}>Edit schema</MenuItem>
+        <MenuItem icon={<FileCode2 size={14} />} onSelect={() => { setMoreOpen(false); openSchema(fileKey(table.file)); }}>Schema</MenuItem>
       </Popover>
 
       <Popover anchor={saveViewBtn.current} open={saveViewOpen} onClose={() => setSaveViewOpen(false)} width={280} title="Save view">
@@ -466,7 +460,6 @@ export function DataBrowser() {
         </form>
       </Popover>
 
-      {dialog === "api" && <ApiDialog table={table.table} filters={toApiFilters(query.conditions)} search={query.search.trim().split(/\s+/).filter(Boolean)} orderBy={[query.sort ? `${query.sort.desc ? "-" : ""}${query.sort.field}` : "-id"]} onClose={() => setDialog(null)} />}
       {dialog === "export" && <ExportDialog table={table.table} matching={result.length} selected={selected.size} visibleCols={columns.length} allCols={allCols.length} onClose={() => setDialog(null)} onStart={(s, info) => { setDialog(null); const job = addJob({ table: table.table, direction: "Export", format: info.format, fields: (info.allColumns ? allCols : columns).map((f) => f.name), filters: toApiFilters(query.conditions), total: info.count }); toast.info("Export queued", s, { label: "View job", run: () => { focusStore.set({ kind: "job", id: job.id }); go("data-jobs"); } }); }} />}
       {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onDone={(s, info) => { setDialog(null); const job = addJob({ table: table.table, direction: "Import", status: info.failed ? "CompletedWithErrors" : "Completed", file: info.file, import_type: info.mode, on_error: "skip", mapping: info.mapping, total: info.total, processed: info.total, failed: info.failed, errors: info.errors.map((e) => ({ row_number: e.row, error: e.message, raw: e.raw })), started_at: NOW.toISOString(), finished_at: NOW.toISOString() }); toast.success("Import committed", s, { label: info.failed ? "See errors" : "View job", run: () => { focusStore.set({ kind: "job", id: job.id }); go("data-jobs"); } }); }} />}
       {dialog === "bulk" && (
