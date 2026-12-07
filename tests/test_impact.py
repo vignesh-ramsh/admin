@@ -122,3 +122,16 @@ def test_generated_sql_runs_and_counts_correctly():
             await conn.close()
 
     asyncio.run(run())
+
+
+def test_a_patch_is_judged_only_on_its_own_fields():
+    draft = [{"id": "F1", "name": "email", "type": "STRING", "required": True, "length": 100}]
+    whole = _impact.build_plan(REGISTRY, draft)
+    # judged as the whole table, every other live field looks dropped
+    assert ("F5", "filled") in set(whole.aggregate.keys)
+    scoped = _impact.build_plan(REGISTRY, draft, scope_ids={"F1"})
+    assert set(scoped.aggregate.keys) == {("F1", "blank")}
+    assert list(scoped.names) == ["F1"]
+    # a field the patch drops is named explicitly
+    dropped = _impact.build_plan(REGISTRY, draft, scope_ids={"F1", "F5"})
+    assert ("F5", "filled") in set(dropped.aggregate.keys)

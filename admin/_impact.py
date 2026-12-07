@@ -109,15 +109,23 @@ class Plan:
     groups: dict[str, list[str]]
 
 
-def build_plan(registry: list[dict], draft_fields: list[dict], draft_groups: list[dict] | None = None) -> Plan:
-    live = {r["id"]: r for r in registry}
+def build_plan(
+    registry: list[dict],
+    draft_fields: list[dict],
+    draft_groups: list[dict] | None = None,
+    scope_ids: set[str] | None = None,
+) -> Plan:
+    """`scope_ids` limits the facts to those live fields (a patch declares only some of a table's columns; the
+    rest are not its to drop). None means the draft describes the whole table."""
+    considered = registry if scope_ids is None else [r for r in registry if r["id"] in scope_ids]
+    live = {r["id"]: r for r in considered}
     live_by_name = {r["name"]: r for r in registry}
     agg = Aggregate()
     duplicates: list[str] = []
     options: list[str] = []
     names: dict[str, str] = {}
 
-    for r in registry:
+    for r in considered:
         names[r["id"]] = r["name"]
         if r["type"] == "SELECT":
             options.append(r["id"])

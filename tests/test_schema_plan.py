@@ -28,9 +28,6 @@ class _QueryError(Exception):
     pass
 
 
-arc.relay = SimpleNamespace(throw=_throw, QueryError=_QueryError, whitelist=lambda **kw: (lambda f: f))
-arc.tz = importlib.import_module("arc.tz")
-
 DSN = os.environ.get("ARC_TEST_PG_DSN")
 API = Path(__file__).resolve().parent.parent / "api"
 
@@ -73,9 +70,10 @@ def test_preview_plans_an_unsaved_draft_and_lists_the_workspace(tmp_path, monkey
         async def sql(query, *args):
             return [dict(r) for r in await conn.fetch(query, *args)]
 
-        arc.admin = SimpleNamespace(list_installed_plugins=lambda: ["demo"])
-        arc.pgdb = SimpleNamespace(acquire=acquire)
-        arc.relay.sql = sql
+        monkeypatch.setattr(arc, "admin", SimpleNamespace(list_installed_plugins=lambda: ["demo"]), raising=False)
+        monkeypatch.setattr(arc, "pgdb", SimpleNamespace(acquire=acquire), raising=False)
+        monkeypatch.setattr(arc, "relay", SimpleNamespace(throw=_throw, QueryError=_QueryError, whitelist=lambda **kw: (lambda f: f), sql=sql), raising=False)
+        monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
         api = _load_schema_api()
         try:
             for name in ("_trash", "_field_registry", "_patch_history", "_unique_together", "widget", "extra"):
@@ -118,11 +116,12 @@ def test_preview_plans_an_unsaved_draft_and_lists_the_workspace(tmp_path, monkey
             assert any(o["kind"] == "drop_column" and o["destructive"] for o in dropped["ops"])
 
             # 5. an invalid draft is refused the way save would refuse it
-            with pytest.raises(Thrown):
-                await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [{"id": "AA01", "name": "Bad Name", "type": "STRING"}]})
-            with pytest.raises(Thrown):
-                await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [{"id": "AA01", "name": "ref", "type": "REFERENCE", "target": "Nope"}]})
-            with pytest.raises(Thrown):
+            unique = {"id": "AA00", "name": "code", "type": "STRING", "length": 5, "unique": True}
+            with pytest.raises(Exception, match="Bad Name"):
+                await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [unique, {"id": "AA01", "name": "Bad Name", "type": "STRING"}]})
+            with pytest.raises(Exception, match="Nope"):
+                await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [unique, {"id": "AA01", "name": "ref", "type": "REFERENCE", "target": "Nope"}]})
+            with pytest.raises(Exception, match="kind"):
                 await api.preview_schema_plan("demo", "Widget", "nonsense", WIDGET)
         finally:
             for name in ("widget", "extra", "_unique_together", "_patch_history", "_field_registry", "_trash"):

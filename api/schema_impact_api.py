@@ -27,7 +27,7 @@ _MAX_DRAFT_GROUPS = 20
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
-async def preview_schema_impact(table: str, content: dict) -> dict:
+async def preview_schema_impact(table: str, content: dict, patch_removed: list[str] | None = None) -> dict:
     """Row-level facts about applying `content` (the draft schema file) to `table`.
 
     Fields are matched to the migrated columns by their stable `id`. Returns:
@@ -43,6 +43,9 @@ async def preview_schema_impact(table: str, content: dict) -> dict:
     except `option_usage` ({value: rows}), listed for every SELECT column so the
     options editor can show it. A table not yet migrated has no rows to harm:
     `applied` is false and `fields` is empty. Read-only; nothing is changed.
+
+    For a patch draft, pass `patch_removed` (ids of the patch's fields the draft drops; may be empty): only the
+    patch's own fields are then judged, not the whole table.
     """
     schema = schema_or_throw(table)
     draft_fields = content.get("fields") if isinstance(content, dict) else None
@@ -61,7 +64,10 @@ async def preview_schema_impact(table: str, content: dict) -> dict:
         return {"table": schema.table, "applied": False, "row_count": 0, "fields": {}, "unique_together": {}}
 
     live = [{**r} for r in registry]
-    plan = build_plan(live, draft_fields, groups)
+    scope = None
+    if patch_removed is not None:
+        scope = {str(f.get("id")) for f in draft_fields if isinstance(f, dict)} | {str(i) for i in patch_removed}
+    plan = build_plan(live, draft_fields, groups, scope)
     table_name = schema.table
 
     totals = await arc.relay.sql(plan.aggregate.sql(table_name), *plan.aggregate.params)
