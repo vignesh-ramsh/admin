@@ -10,6 +10,9 @@ import type {
   RowPage,
   SavedView,
   SchemaFileContent,
+  SchemaPlanPreview,
+  SchemaWorkspaceResponse,
+  RenameResult,
   SchemaFileList,
   SchemaImpact,
   TableMeta,
@@ -85,12 +88,17 @@ export const schemaFiles = {
   deleteSchema: (plugin: string, name: string) => call<{ ok: true }>("delete_schema_file", { plugin, name }),
   deletePatch: (plugin: string, name: string) => call<{ ok: true }>("delete_patch_file", { plugin, name }),
   rename: (plugin: string, name: string, newName: string, confirm = false) =>
-    call<Record<string, unknown>>("rename_schema_file", { plugin, name, new_name: newName, confirm }),
+    call<RenameResult>("rename_schema_file", { plugin, name, new_name: newName, confirm }),
+  workspace: () => call<SchemaWorkspaceResponse>("list_schema_workspace", {}, { method: "GET" }),
+  previewPlan: (plugin: string, name: string, kind: "schemas" | "patches", content: SchemaFileContent) =>
+    call<SchemaPlanPreview>("preview_schema_plan", { plugin, name, kind, content }, { method: "QUERY" }),
   plan: (plugin?: string, table?: string) => call<MigrationPlan>("preview_migration_plan", { plugin: plugin ?? null, table: table ?? null }, { method: "GET" }),
   applySchema: (plugin: string, name: string, confirm: boolean) => call<ApplySchemaResult>("apply_schema_file", { plugin, name, confirm }),
   applyPatch: (plugin: string, name: string, confirm: boolean) => call<ApplySchemaResult>("apply_patch_file", { plugin, name, confirm }),
   migrateCommand: (plugin?: string, table?: string) => call<{ command: string }>("get_migrate_command", { plugin: plugin ?? null, table: table ?? null }, { method: "GET" }),
-  impact: (table: string, content: SchemaFileContent) => call<SchemaImpact>("preview_schema_impact", { table, content }, { method: "QUERY" }),
+  /** `patchRemoved` (a patch draft only): the ids of the patch's fields the draft drops. It limits the facts to the patch's own fields. */
+  impact: (table: string, content: SchemaFileContent, patchRemoved?: string[]) =>
+    call<SchemaImpact>("preview_schema_impact", { table, content, patch_removed: patchRemoved ?? null }, { method: "QUERY" }),
 };
 
 export const dataJobs = {

@@ -1,8 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { SchemaField } from "@/api/types";
 import { fieldsFor, rowCount, rowsOf, schemaByStem, tableOf, type Row } from "./db";
-import type { SchemaFile } from "./schemas";
-import { useWorkspace } from "./workspace";
+import { SCHEMA_FILES, type SchemaFile } from "./schemas";
 
 /* The in-memory sample tables and rows. Only the pages that have not moved to
    the API (Trash, Import/Export, the Schema Builder, ...) still read them; the
@@ -32,7 +31,7 @@ export const SYSTEM_COLUMNS: SchemaField[] = [
 ];
 
 export function useMockTables(): MockTableInfo[] {
-  const { files } = useWorkspace();
+  const files = SCHEMA_FILES;
   return useMemo(
     () =>
       files

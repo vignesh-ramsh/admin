@@ -3,15 +3,14 @@ import { ChevronDown, FileCode2, FilePlus2, Lock, PanelLeftClose, Plus, Puzzle, 
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { physicalName } from "../../lib/fieldTypes";
-import type { SchemaFile } from "../../data/schemas";
-import { PLUGINS } from "../../data/schemas";
+import type { SchemaFile } from "../../data/schemaFiles";
 import { Button, IconButton } from "../../ui/Button";
 import { Field, Input, SearchInput, Select, Switch } from "../../ui/Inputs";
 import { Dialog } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { TypeTile } from "./FieldList";
 
-export type FileStatus = "sync" | "draft" | "unmigrated" | "new";
+export type FileStatus = "sync" | "draft" | "unmigrated" | "pending" | "new";
 export interface FileEntry {
   key: string;
   file: SchemaFile;
@@ -23,6 +22,7 @@ export const STATUS_META: Record<FileStatus, { label: string; dot: string }> = {
   sync: { label: "In sync with the database", dot: "bg-transparent" },
   draft: { label: "Unsaved changes", dot: "bg-warning" },
   unmigrated: { label: "On disk, not migrated", dot: "bg-info" },
+  pending: { label: "Saved, but the database is behind it", dot: "bg-info" },
   new: { label: "New — not on disk yet", dot: "bg-success" },
 };
 
@@ -40,7 +40,7 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
       if (!m.has(e.file.plugin)) m.set(e.file.plugin, []);
       m.get(e.file.plugin)!.push(e);
     }
-    return [...m.entries()].sort((a, b) => PLUGINS.indexOf(a[0]) - PLUGINS.indexOf(b[0]));
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [entries, kind, q]);
   const pending = entries.filter((e) => e.status !== "sync").length;
   const count = (k: string) => entries.filter((e) => e.file.kind === k).length;
@@ -80,7 +80,8 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
                     <span className="min-w-0 flex-1 truncate">{e.file.name}</span>
                     {e.status === "draft" && <span className="text-[11.5px] text-warning tnum">{e.changes}</span>}
                     {e.status === "new" && <span className="rounded bg-success-bg px-1 text-[11px] font-medium text-success">new</span>}
-                    {e.status === "unmigrated" && <span className="rounded bg-info-bg px-1 text-[11px] font-medium text-info">draft</span>}
+                    {e.status === "unmigrated" && <span className="rounded bg-info-bg px-1 text-[11px] font-medium text-info">not migrated</span>}
+                    {e.status === "pending" && <span className="rounded bg-info-bg px-1 text-[11px] font-medium text-info">pending</span>}
                     {e.status === "draft" && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", STATUS_META[e.status].dot)} />}
                   </button>
                 );
@@ -108,12 +109,10 @@ const TEMPLATES: { id: string; label: string; hint: string; fields: SchemaField[
   { id: "txn", label: "Transaction", hint: "Reference, date, amount, status, notes.", fields: [fld(1, "reference", "STRING", { length: 40, required: true, unique: true }), fld(2, "posted_on", "DATE", { required: true }), fld(3, "amount", "DECIMAL", { precision: 12, scale: 2, required: true }), fld(4, "status", "SELECT", { length: 20, options: ["Draft", "Posted", "Void"], default: "Draft" }), fld(5, "notes", "TEXT", { list: false })] },
 ];
 
-const EDITABLE_PLUGINS = PLUGINS.filter((p) => p !== "authn" && p !== "filer");
-
-export function NewFileDialog({ files, defaultPlugin, onClose, onCreate }: { files: SchemaFile[]; defaultPlugin: string; onClose: () => void; onCreate: (f: SchemaFile) => void }) {
+export function NewFileDialog({ files, plugins, defaultPlugin, onClose, onCreate }: { files: SchemaFile[]; /** Plugins a file can be created for. */ plugins: string[]; defaultPlugin: string; onClose: () => void; onCreate: (f: SchemaFile) => void }) {
   const [kind, setKind] = useState<"schemas" | "patches">("schemas");
   const [name, setName] = useState("");
-  const [plugin, setPlugin] = useState(EDITABLE_PLUGINS.includes(defaultPlugin) ? defaultPlugin : "hr");
+  const [plugin, setPlugin] = useState(plugins.includes(defaultPlugin) ? defaultPlugin : plugins[0] ?? "");
   const [tpl, setTpl] = useState("blank");
   const [child, setChild] = useState(false);
   const [audit, setAudit] = useState(false);
@@ -150,7 +149,7 @@ export function NewFileDialog({ files, defaultPlugin, onClose, onCreate }: { fil
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Plugin" htmlFor="nf-plugin" hint={kind === "patches" ? "The plugin that owns the new columns." : undefined}>
             <Select id="nf-plugin" value={plugin} onChange={(e) => setPlugin(e.target.value)}>
-              {EDITABLE_PLUGINS.map((p) => <option key={p}>{p}</option>)}
+              {plugins.map((p) => <option key={p}>{p}</option>)}
             </Select>
           </Field>
           {kind === "schemas" ? (

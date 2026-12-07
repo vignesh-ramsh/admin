@@ -1,14 +1,13 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, Copy, Info, Search, Trash2, X } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { CATEGORY_LABEL, DEFAULT_LENGTH, physicalName, sanitizeFieldName, typeMeta, TYPES, usesDecimal, usesLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
 import { formatNumber } from "../../lib/format";
-import type { SchemaFile } from "../../data/schemas";
+import type { SchemaFile } from "../../data/schemaFiles";
 import { Button, IconButton } from "../../ui/Button";
 import { CONTROL, Field, Input, Select, Switch } from "../../ui/Inputs";
 import { Popover } from "../../ui/Popover";
-import { getRows } from "../../data/mock";
 import { TypeTile } from "./FieldList";
 import type { Issue } from "./logic";
 
@@ -44,14 +43,9 @@ export function TypePicker({ value, system, onPick, anchor, open, onClose }: { v
   );
 }
 
-function OptionsEditor({ field: f, onChange, table }: { field: SchemaField; onChange: (p: Partial<SchemaField>) => void; table: string }) {
+function OptionsEditor({ field: f, onChange, usage }: { field: SchemaField; onChange: (p: Partial<SchemaField>) => void; usage: Map<string, number> }) {
   const [v, setV] = useState("");
   const opts = f.options ?? [];
-  const usage = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of getRows(table)) if (r[f.name] != null) m.set(String(r[f.name]), (m.get(String(r[f.name])) ?? 0) + 1);
-    return m;
-  }, [table, f.name]);
   const add = (raw: string) => {
     const items = raw.split(/[\n,|]+/).map((x) => x.trim()).filter((x) => x && !opts.includes(x));
     if (items.length) onChange({ options: [...opts, ...items] });
@@ -90,7 +84,7 @@ export function Inspector({
   files,
   issues,
   groups,
-  rowsTable,
+  optionUsage,
   onChange,
   onRemove,
   onDuplicate,
@@ -103,7 +97,8 @@ export function Inspector({
   files: SchemaFile[];
   issues: Issue[];
   groups: string[];
-  rowsTable: string;
+  /** Rows per stored value of this field, from the live table (empty until it is migrated). */
+  optionUsage: Map<string, number>;
   onChange: (patch: Partial<SchemaField>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -188,7 +183,7 @@ export function Inspector({
 
           {usesOptions(f.type) && (
             <Field label={`Options · ${(f.options ?? []).length}`}>
-              <OptionsEditor field={f} onChange={onChange} table={rowsTable} />
+              <OptionsEditor field={f} onChange={onChange} usage={optionUsage} />
             </Field>
           )}
 

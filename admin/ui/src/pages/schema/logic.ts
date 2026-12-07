@@ -1,8 +1,6 @@
 import type { SchemaField, SchemaFileContent } from "@/api/types";
-import type { SchemaFile } from "../../data/schemas";
-import { tableOf } from "../../data/db";
-import { DEFAULT_LENGTH, isNumeric, nextFieldId, physicalName, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, typeMeta, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
-import { getRows } from "../../data/mock";
+import { tableName, type SchemaFile } from "../../data/schemaFiles";
+import { DEFAULT_LENGTH, isNumeric, nextFieldId, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
 
 /* ================= validation ================= */
 
@@ -43,6 +41,7 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
       if (f.type === "REFERENCE" && f.target && f.target_field) {
         const t = all.find((x) => x.kind === "schemas" && x.name === f.target);
         if (t && !t.content.fields.some((x) => x.name === f.target_field)) out.push({ level: "error", message: `${label}: ${f.target} has no field “${f.target_field}”.`, fieldId: f.id });
+        else if (t && f.target_field !== "id" && !t.content.fields.some((x) => x.name === f.target_field && x.unique)) out.push({ level: "error", message: `${label}: “${f.target_field}” isn't unique on ${f.target}, so it can't be pointed at.`, fieldId: f.id });
       }
     }
     if (usesDecimal(f.type)) {
@@ -74,39 +73,24 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
   return out;
 }
 
-/* ================= migration plan ================= */
+/* ================= change list ================= */
 
+/** What the draft changes compared with the file on disk, in the builder's own words. It is the quick count in
+    the changes bar and the "edited" marks on fields. The migration that would really run, and what it does to
+    the rows already in the table, come from the server when the review opens (preview_schema_plan and
+    preview_schema_impact). */
 export interface PlanOp {
   kind: "create_table" | "add_column" | "drop_column" | "rename_column" | "alter_type" | "set_not_null" | "drop_not_null" | "add_unique" | "drop_unique" | "options" | "foreign_key" | "create_index" | "drop_index" | "audit" | "metadata";
   description: string;
   destructive: boolean;
-  /** What the change does to the data that's actually there. */
-  impact?: string;
-  risk?: "fails" | "loses";
 }
 
-const empty = (v: unknown) => v === null || v === undefined || v === "";
-
-function parses(type: string, v: unknown): boolean {
-  if (empty(v)) return true;
-  const s = String(v);
-  if (type === "INT" || type === "BIGINT") return /^-?\d+$/.test(s);
-  if (type === "FLOAT" || type === "DECIMAL") return !Number.isNaN(Number(s));
-  if (type === "DATE") return /^\d{4}-\d{2}-\d{2}$/.test(s);
-  if (type === "DATETIME") return !Number.isNaN(new Date(s).getTime());
-  if (type === "BOOLEAN") return typeof v === "boolean" || /^(true|false|0|1)$/i.test(s);
-  if (type === "EMAIL") return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
-  if (type === "JSON") return true;
-  return true;
-}
 const WIDENING: Record<string, string[]> = { INT: ["BIGINT", "FLOAT", "DECIMAL"], BIGINT: ["DECIMAL"], STRING: ["TEXT"], EMAIL: ["STRING", "TEXT"], PHONE: ["STRING", "TEXT"], SELECT: ["STRING", "TEXT"], DATE: ["DATETIME"] };
 
 export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFile[]): PlanOp[] {
   const ops: PlanOp[] = [];
   const isPatch = draft.kind === "patches";
-  const table = isPatch ? physicalName(draft.name) : tableOf(draft);
-  const rows = getRows(table);
-  const n = rows.length;
+  const table = tableName(draft);
   const c = draft.content;
 
   if (!saved || !saved.applied) {
@@ -134,63 +118,34 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
         ops.push({ kind: "foreign_key", description: `Link child table ${f.target} through ${f.name}`, destructive: false });
         continue;
       }
-      const needsBackfill = f.required && f.default == null && n > 0;
-      ops.push({
-        kind: "add_column",
-        description: `Add column ${col(f)} ${sqlType(f)}${f.required ? " NOT NULL" : ""}${f.default != null ? ` DEFAULT ${JSON.stringify(f.default)}` : ""}`,
-        destructive: false,
-        impact: needsBackfill ? `${n} existing rows have no value and no default — set a default or leave it optional.` : f.unique && n > 1 && f.default != null ? `A default on a Unique field gives ${n} rows the same value.` : undefined,
-        risk: needsBackfill || (f.unique && n > 1 && f.default != null) ? "fails" : undefined,
-      });
+      ops.push({ kind: "add_column", description: `Add column ${col(f)} ${sqlType(f)}${f.required ? " NOT NULL" : ""}${f.default != null ? ` DEFAULT ${JSON.stringify(f.default)}` : ""}`, destructive: false });
       if (f.unique) ops.push({ kind: "add_unique", description: `Add unique index on ${col(f)}`, destructive: false });
       continue;
     }
-    if (o.name !== f.name) ops.push({ kind: "rename_column", description: `Rename column ${table}.${o.name} → ${f.name}`, destructive: false, impact: "Data is kept — the field id stays the same, so this is a rename, not drop + add." });
+    if (o.name !== f.name) ops.push({ kind: "rename_column", description: `Rename column ${table}.${o.name} → ${f.name}`, destructive: false });
     if (o.type !== f.type) {
-      const widening = WIDENING[o.type]?.includes(f.type);
-      const bad = rows.filter((r) => !parses(f.type, r[o.name])).length;
-      ops.push({
-        kind: "alter_type",
-        description: `Change ${col(f)} from ${sqlType(o)} to ${sqlType(f)}`,
-        destructive: !widening,
-        impact: widening ? "Widening change — every existing value fits." : bad ? `${bad} of ${n} rows hold values that won't convert to ${typeMeta(f.type).label}.` : `All ${n} current values convert cleanly, but the column is rewritten.`,
-        risk: !widening && bad ? "fails" : undefined,
-      });
+      ops.push({ kind: "alter_type", description: `Change ${col(f)} from ${sqlType(o)} to ${sqlType(f)}`, destructive: !WIDENING[o.type]?.includes(f.type) });
     } else {
-      if (usesLength(f.type) && (f.length ?? 140) !== (o.length ?? 140)) {
-        const shrink = (f.length ?? 140) < (o.length ?? 140);
-        const long = shrink ? rows.filter((r) => typeof r[f.name] === "string" && String(r[f.name]).length > (f.length ?? 140)).length : 0;
-        ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: shrink, impact: shrink ? (long ? `${long} values are longer than ${f.length} characters.` : "Shorter limit — current values all fit.") : undefined, risk: long ? "fails" : undefined });
-      }
-      if (usesDecimal(f.type) && (f.precision !== o.precision || f.scale !== o.scale)) ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: (f.scale ?? 2) < (o.scale ?? 2) || (f.precision ?? 12) < (o.precision ?? 12), impact: (f.scale ?? 2) < (o.scale ?? 2) ? "Fewer decimal places — values are rounded." : undefined, risk: (f.scale ?? 2) < (o.scale ?? 2) ? "loses" : undefined });
+      if (usesLength(f.type) && (f.length ?? 140) !== (o.length ?? 140)) ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: (f.length ?? 140) < (o.length ?? 140) });
+      if (usesDecimal(f.type) && (f.precision !== o.precision || f.scale !== o.scale)) ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: (f.scale ?? 2) < (o.scale ?? 2) || (f.precision ?? 12) < (o.precision ?? 12) });
       if (usesOptions(f.type) && JSON.stringify(f.options) !== JSON.stringify(o.options)) {
         const removed = (o.options ?? []).filter((x) => !(f.options ?? []).includes(x));
-        const using = removed.length ? rows.filter((r) => removed.includes(String(r[f.name]))).length : 0;
-        ops.push({ kind: "options", description: `Update ${f.name} options${removed.length ? ` — removes ${removed.map((x) => `“${x}”`).join(", ")}` : ""}`, destructive: false, impact: using ? `${using} rows use a removed option; they keep the old value until edited.` : undefined });
+        ops.push({ kind: "options", description: `Update ${f.name} options${removed.length ? ` — removes ${removed.map((x) => `“${x}”`).join(", ")}` : ""}`, destructive: false });
       }
-      if (usesReference(f.type) && (f.target !== o.target)) ops.push({ kind: "foreign_key", description: `Point ${col(f)} at ${f.target} instead of ${o.target}`, destructive: true, impact: "Existing ids pointed at the old table and won't resolve.", risk: "loses" });
+      if (usesReference(f.type) && f.target !== o.target) ops.push({ kind: "foreign_key", description: `Point ${col(f)} at ${f.target} instead of ${o.target}`, destructive: true });
     }
-    if (!o.required && f.required) {
-      const blanks = rows.filter((r) => empty(r[o.name])).length;
-      ops.push({ kind: "set_not_null", description: `Make ${col(f)} required (NOT NULL)`, destructive: false, impact: blanks ? `${blanks} of ${n} rows are empty — the migration will fail until they're filled.` : `All ${n} rows already have a value.`, risk: blanks ? "fails" : undefined });
-    }
+    if (!o.required && f.required) ops.push({ kind: "set_not_null", description: `Make ${col(f)} required (NOT NULL)`, destructive: false });
     if (o.required && !f.required) ops.push({ kind: "drop_not_null", description: `Make ${col(f)} optional`, destructive: false });
-    if (!o.unique && f.unique) {
-      const seen = new Map<string, number>();
-      for (const r of rows) if (!empty(r[o.name])) seen.set(String(r[o.name]), (seen.get(String(r[o.name])) ?? 0) + 1);
-      const dup = [...seen.values()].filter((v) => v > 1).reduce((a, b) => a + b, 0);
-      ops.push({ kind: "add_unique", description: `Add unique index on ${col(f)}`, destructive: false, impact: dup ? `${dup} rows share a value with another row — the index can't be built yet.` : "Every current value is distinct.", risk: dup ? "fails" : undefined });
-    }
+    if (!o.unique && f.unique) ops.push({ kind: "add_unique", description: `Add unique index on ${col(f)}`, destructive: false });
     if (o.unique && !f.unique) ops.push({ kind: "drop_unique", description: `Drop unique index on ${col(f)}`, destructive: false });
   }
   for (const o of s.fields) {
     if (after.has(o.id)) continue;
-    const filled = rows.filter((r) => !empty(r[o.name])).length;
-    ops.push({ kind: "drop_column", description: o.type === "TABLE" ? `Unlink child table ${o.target}` : `Drop column ${table}.${o.name}`, destructive: true, impact: o.type === "TABLE" ? undefined : filled ? `${filled} rows have a value here; it will be gone.` : "The column is empty.", risk: filled ? "loses" : undefined });
+    ops.push({ kind: "drop_column", description: o.type === "TABLE" ? `Unlink child table ${o.target}` : `Drop column ${table}.${o.name}`, destructive: true });
   }
 
   if (!s.audit && c.audit) ops.push({ kind: "audit", description: `Create audit table _audit_${table}; start recording changes`, destructive: false });
-  if (s.audit && !c.audit) ops.push({ kind: "audit", description: `Stop auditing ${table}`, destructive: false, impact: `_audit_${table} and its history are kept.` });
+  if (s.audit && !c.audit) ops.push({ kind: "audit", description: `Stop auditing ${table}`, destructive: false });
 
   const diffGroups = (a: { key: string; fields: string[] }[] = [], b: { key: string; fields: string[] }[] = [], add: PlanOp["kind"], drop: PlanOp["kind"], what: string) => {
     const A = new Map(a.map((x) => [x.key, x.fields.join(",")]));
@@ -205,7 +160,7 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
     JSON.stringify(s.fields.map((f) => [f.id, f.group ?? null, f.list ?? true])) !== JSON.stringify(c.fields.filter((f) => before.has(f.id)).map((f) => [f.id, f.group ?? null, f.list ?? true])) ||
     s.fields.filter((f) => after.has(f.id)).map((f) => f.id).join() !== c.fields.filter((f) => before.has(f.id)).map((f) => f.id).join() ||
     !!s.child !== !!c.child;
-  if (uiOnly) ops.push({ kind: "metadata", description: "Field order, groups or list visibility", destructive: false, impact: "Written to the schema file only — no database change." });
+  if (uiOnly) ops.push({ kind: "metadata", description: "Field order, groups or list visibility", destructive: false });
   void all;
   return ops;
 }

@@ -2,10 +2,15 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, CircleAlert, CircleDot, Database, FileCode2, KeyRound, Link2, Loader2, Minus, Pencil, Plus, Rows3, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type { SchemaField, SchemaIndex } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { physicalName, typeSummary } from "../../lib/fieldTypes";
+import { typeSummary } from "../../lib/fieldTypes";
 import { formatNumber, plural } from "../../lib/format";
-import { tableOf } from "../../data/db";
-import type { SchemaFile } from "../../data/schemas";
+import { tableName, type SchemaFile } from "../../data/schemaFiles";
+import { ApiError } from "@/api/client";
+import { keys } from "@/api/query";
+import { schemaFiles as schemaApi } from "@/api/endpoints";
+import type { MigrationOp, SchemaImpact } from "@/api/types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { describeImpact } from "./impact";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
 import { Checkbox, Input } from "../../ui/Inputs";
@@ -14,7 +19,7 @@ import { Dialog } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { TypeTile } from "./FieldList";
-import { lineDiff, toDisk, type Issue, type PlanOp } from "./logic";
+import { lineDiff, toDisk, type Issue } from "./logic";
 
 /* ================= Indexes & constraints ================= */
 
@@ -86,7 +91,7 @@ function GroupList({ title, hint, prefix, table, items, fields, onChange, issues
 }
 
 export function IndexesPanel({ file, fields, onChange, issues }: { file: SchemaFile; fields: SchemaField[]; onChange: (patch: Partial<SchemaFile["content"]>) => void; issues: Issue[] }) {
-  const table = file.kind === "patches" ? physicalName(file.name) : tableOf(file);
+  const table = tableName(file);
   const uniques = fields.filter((f) => f.unique);
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 sm:p-6">
@@ -174,7 +179,7 @@ export function RelationsPanel({ file, fields, files, onOpen }: { file: SchemaFi
           <div className="flex items-center gap-2 border-b border-border bg-selected px-3 py-2.5">
             <FileCode2 size={15} className="text-accent-700 dark:text-accent-300" />
             <span className="text-[14px] font-semibold">{file.name}</span>
-            <span className="ml-auto font-mono text-[12px] text-text-faint">{file.kind === "patches" ? physicalName(file.name) : tableOf(file)}</span>
+            <span className="ml-auto font-mono text-[12px] text-text-faint">{tableName(file)}</span>
           </div>
           <ul className="py-1">
             {fields.map((f) => {
@@ -256,43 +261,90 @@ export function DiffView({ lines }: { lines: ReturnType<typeof lineDiff> }) {
 
 /* ================= Review & apply ================= */
 
-const OP_ICON: Record<PlanOp["kind"], typeof Plus> = {
-  create_table: Database, add_column: Plus, drop_column: Minus, rename_column: Pencil, alter_type: Pencil,
-  set_not_null: CircleAlert, drop_not_null: CircleDot, add_unique: KeyRound, drop_unique: KeyRound, options: CircleDot,
-  foreign_key: Link2, create_index: Plus, drop_index: Minus, audit: FileCode2, metadata: FileCode2,
+const OP_ICON: Record<string, typeof Plus> = {
+  create_table: Database, add_column: Plus, drop_column: Minus, drop_table: Minus, rename_column: Pencil, rename_table: Pencil, alter_type: Pencil,
+  set_not_null: CircleAlert, drop_not_null: CircleDot, add_unique: KeyRound, drop_unique: KeyRound, add_unique_together: KeyRound, drop_unique_together: KeyRound,
+  set_default: CircleDot, drop_default: CircleDot, add_foreign_key: Link2, drop_foreign_key: Link2, create_index: Plus, drop_index: Minus,
 };
 
 type Phase = "review" | "running" | "done";
-const STEPS = ["Write schema file", "Plan migration against the live database", "Apply in one transaction", "Reload schema cache"];
+const STEPS = ["Write the schema file", "Migrate the database", "Reload the schema"];
+const errorText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong.");
 
-export function ReviewDialog({ file, saved, ops, issues, rowCount, onClose, onApplied, onBrowse }: { file: SchemaFile; saved: SchemaFile | null; ops: PlanOp[]; issues: Issue[]; rowCount: number; onClose: () => void; onApplied: () => void; onBrowse: () => void }) {
-  const table = file.kind === "patches" ? physicalName(file.name) : tableOf(file);
+export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse }: {
+  file: SchemaFile;
+  saved: SchemaFile | null;
+  issues: Issue[];
+  onClose: () => void;
+  onApplied: (changedDatabase: boolean) => void;
+  onBrowse: () => void;
+}) {
+  const table = tableName(file);
+  const qc = useQueryClient();
+  const content = useMemo(() => toDisk(file), [file]);
   const [tab, setTab] = useState<"ops" | "diff" | "cli">("ops");
   const [phase, setPhase] = useState<Phase>("review");
   const [step, setStep] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
   const [backup, setBackup] = useState(false);
   const [typed, setTyped] = useState("");
+  const [result, setResult] = useState<{ ops: number; applied: boolean } | null>(null);
+
+  // What the migration would do, asked of the server about this draft (nothing is written yet).
+  const planQuery = useQuery({
+    queryKey: ["schema-plan-preview", file.plugin, file.kind, file.name, JSON.stringify(content)],
+    queryFn: () => schemaApi.previewPlan(file.plugin, file.name, file.kind, content),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  // What the rows already in the table say about this exact draft.
+  const patchRemoved = file.kind === "patches" ? (saved?.content.fields ?? []).filter((f) => !file.content.fields.some((x) => x.id === f.id)).map((f) => f.id) : undefined;
+  const impactQuery = useQuery({
+    queryKey: [...keys.impact(table, JSON.stringify(content)), "review"],
+    queryFn: () => schemaApi.impact(table, content, patchRemoved),
+    enabled: !!saved?.applied,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const impact: SchemaImpact | undefined = impactQuery.data;
+  const impactLoading = impactQuery.isPending && impactQuery.fetchStatus !== "idle";
+  const ops: MigrationOp[] = (planQuery.data?.ops ?? []).filter((o) => !o.maintenance);
   const destructive = ops.filter((o) => o.destructive);
-  const failing = ops.filter((o) => o.risk === "fails");
+  const lines = useMemo(() => describeImpact(impact, file.content.fields, saved?.content.fields ?? []), [impact, file.content.fields, saved]);
+  const failing = lines.filter((l) => l.risk === "fails");
   const errors = issues.filter((x) => x.level === "error");
-  const ddl = ops.filter((o) => o.kind !== "metadata");
-  const blocked = errors.length > 0 || failing.length > 0 || (destructive.length > 0 && (!backup || typed !== table));
-  const diff = useMemo(() => lineDiff(saved ? JSON.stringify(toDisk(saved), null, 2) : "", JSON.stringify(toDisk(file), null, 2)), [file, saved]);
+  const refused = planQuery.isError ? errorText(planQuery.error) : impactQuery.isError ? errorText(impactQuery.error) : null;
+  const waiting = planQuery.isPending || impactLoading;
+  const blocked = errors.length > 0 || !!refused || waiting || failing.length > 0 || (destructive.length > 0 && (!backup || typed !== table));
+  const diff = useMemo(() => lineDiff(saved ? JSON.stringify(toDisk(saved), null, 2) : "", JSON.stringify(content, null, 2)), [content, saved]);
   const cmd = `arc pgdb migrate -p ${file.plugin} -t ${table}`;
 
-  const [appliedCount] = useState(() => ops.filter((o) => o.kind !== "metadata").length);
-  const run = () => {
+  const run = async () => {
     setPhase("running");
-    STEPS.forEach((_, i) => window.setTimeout(() => setStep(i + 1), 450 * (i + 1)));
-    window.setTimeout(() => {
+    setFailure(null);
+    setStep(0);
+    try {
+      await (file.kind === "patches" ? schemaApi.savePatch : schemaApi.saveSchema)(file.plugin, file.name, content);
+      setStep(1);
+      const applied = await (file.kind === "patches" ? schemaApi.applyPatch : schemaApi.applySchema)(file.plugin, file.name, true);
+      setStep(3);
+      setResult({ ops: applied.ops.filter((o) => !o.maintenance).length, applied: applied.applied });
+      void qc.invalidateQueries({ queryKey: ["table-meta"] });
+      void qc.invalidateQueries({ queryKey: ["table-schema", table] });
       setPhase("done");
-      onApplied();
-    }, 450 * STEPS.length + 250);
+      onApplied(applied.applied);
+    } catch (e) {
+      setFailure(errorText(e));
+      setPhase("review");
+      void qc.invalidateQueries({ queryKey: ["schema-workspace"] });
+    }
   };
 
   if (phase !== "review") {
     return (
-      <Dialog title={phase === "done" ? `${file.name} is live` : `Applying to ${table}…`} onClose={phase === "done" ? onClose : () => {}} size="sm" icon={phase === "done" ? <Check size={16} className="text-success" /> : <Loader2 size={16} className="animate-spin" />}
+      <Dialog title={phase === "done" ? `${file.name} is saved` : `Applying to ${table}…`} onClose={phase === "done" ? onClose : () => {}} size="sm" icon={phase === "done" ? <Check size={16} className="text-success" /> : <Loader2 size={16} className="animate-spin" />}
         footer={phase === "done" ? <><Button variant="ghost" onClick={onClose}>Keep editing</Button><Button variant="primary" icon={<Database size={14} />} onClick={onBrowse}>Browse {table}</Button></> : undefined}>
         <ol className="flex flex-col gap-2.5">
           {STEPS.map((s, i) => (
@@ -302,7 +354,7 @@ export function ReviewDialog({ file, saved, ops, issues, rowCount, onClose, onAp
             </li>
           ))}
         </ol>
-        {phase === "done" && <p className="mt-4 text-[13px] text-text-muted">{plural(appliedCount, "operation")} applied. Data Browser already shows the new shape.</p>}
+        {phase === "done" && result && <p className="mt-4 text-[13px] text-text-muted">{result.applied ? `${plural(result.ops, "operation")} applied. The Data Browser already shows the new shape.` : "The file is written. The database already matched it, so nothing needed migrating."}</p>}
       </Dialog>
     );
   }
@@ -310,55 +362,85 @@ export function ReviewDialog({ file, saved, ops, issues, rowCount, onClose, onAp
   return (
     <Dialog
       title={`Review changes to ${table}`}
-      description={`${file.plugin} · ${file.kind === "patches" ? "patch" : "schema"} · ${formatNumber(rowCount)} rows in the table`}
+      description={`${file.plugin} · ${file.kind === "patches" ? "patch" : "schema"}${impact?.applied ? ` · ${formatNumber(impact.row_count)} rows in the table` : ""}`}
       icon={<FileCode2 size={16} />}
       onClose={onClose}
       size="lg"
       footer={
         <>
-          <span className="mr-auto text-[12.5px] text-text-faint">{errors.length ? <span className="text-danger">Fix {plural(errors.length, "problem")} first</span> : failing.length ? <span className="text-warning">{failing.length === 1 ? "1 operation" : `${failing.length} operations`} would fail — fix {failing.length === 1 ? "it" : "them"} first</span> : ddl.length ? `${plural(ddl.length, "database operation")}` : "File-only change"}</span>
+          <span className="mr-auto text-[12.5px] text-text-faint">
+            {errors.length ? <span className="text-danger">Fix {plural(errors.length, "problem")} first</span>
+              : refused ? <span className="text-danger">The server refused this draft</span>
+              : waiting ? "Checking against the database…"
+              : failing.length ? <span className="text-warning">{failing.length === 1 ? "1 change" : `${failing.length} changes`} would fail on the current rows — fix {failing.length === 1 ? "it" : "them"} first</span>
+              : ops.length ? plural(ops.length, "database operation") : "File-only change"}
+          </span>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant={destructive.length ? "danger" : "primary"} disabled={blocked} onClick={run} icon={<ArrowRight size={14} />}>{destructive.length ? "Apply destructive changes" : "Save and apply"}</Button>
+          <Button variant={destructive.length ? "danger" : "primary"} disabled={blocked} onClick={() => void run()} icon={<ArrowRight size={14} />}>{destructive.length ? "Apply destructive changes" : "Save and apply"}</Button>
         </>
       }
     >
+      {failure && <p role="alert" className="mb-3 flex items-start gap-2 rounded-lg bg-danger-bg px-3 py-2 text-[12.5px] text-danger"><CircleAlert size={14} className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{failure}</span></p>}
       <div className="mb-3 grid grid-cols-3 gap-2">
         {[
-          ["Operations", ddl.length, "text-text"],
-          ["Destructive", destructive.length, destructive.length ? "text-danger" : "text-text-faint"],
-          ["Will fail on current data", failing.length, failing.length ? "text-warning" : "text-text-faint"],
+          ["Operations", planQuery.isPending ? "…" : ops.length, "text-text"],
+          ["Destructive", planQuery.isPending ? "…" : destructive.length, destructive.length ? "text-danger" : "text-text-faint"],
+          ["Will fail on current data", waiting ? "…" : failing.length, failing.length ? "text-warning" : "text-text-faint"],
         ].map(([l, n, c]) => (
           <div key={l as string} className="rounded-lg border border-border px-3 py-2">
             <p className="text-[12px] text-text-faint">{l}</p>
-            <p className={cn("text-[20px] font-semibold tnum", c as string)}>{n as number}</p>
+            <p className={cn("text-[20px] font-semibold tnum", c as string)}>{n}</p>
           </div>
         ))}
       </div>
       <Tabs className="-mx-1 mb-3" value={tab} onChange={setTab} items={[{ value: "ops", label: "Operations" }, { value: "diff", label: "File diff" }, { value: "cli", label: "CLI" }]} />
       {tab === "ops" && (
         <div className="flex flex-col gap-3">
-          {errors.length > 0 && (
+          {(errors.length > 0 || refused) && (
             <ul className="flex flex-col gap-1 rounded-lg bg-danger-bg px-3 py-2">
               {errors.map((e, i) => <li key={i} className="flex items-start gap-1.5 text-[12.5px] text-danger"><CircleAlert size={13} className="mt-0.5 shrink-0" />{e.message}</li>)}
+              {refused && <li className="flex items-start gap-1.5 text-[12.5px] text-danger"><CircleAlert size={13} className="mt-0.5 shrink-0" /><span className="[overflow-wrap:anywhere]">{refused}</span></li>}
             </ul>
           )}
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {ops.map((o, i) => {
-              const I = OP_ICON[o.kind];
-              return (
-                <li key={i} className="flex items-start gap-3 px-3 py-2.5">
-                  <span className={cn("mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md", o.destructive ? "bg-danger-bg text-danger" : o.kind === "metadata" ? "bg-active text-text-faint" : "bg-success-bg text-success")}><I size={13} /></span>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-mono text-[12.5px] text-text [overflow-wrap:anywhere]">{o.description}</p>
-                    {o.impact && <p className={cn("mt-0.5 text-[12.5px]", o.risk === "fails" ? "text-warning" : o.risk === "loses" ? "text-danger" : "text-text-faint")}>{o.impact}</p>}
-                  </div>
-                  {o.destructive && <Badge tone="danger">destructive</Badge>}
-                  {o.risk === "fails" && !o.destructive && <Badge tone="warning">will fail</Badge>}
-                </li>
-              );
-            })}
-            {ops.length === 0 && <li className="px-3 py-4 text-[13px] text-text-faint">Nothing to apply. The draft matches the database.</li>}
-          </ul>
+          {planQuery.isPending ? (
+            <p className="flex items-center gap-2 px-1 py-3 text-[13px] text-text-faint"><Loader2 size={14} className="animate-spin" /> Planning against the live database…</p>
+          ) : (
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {ops.map((o, i) => {
+                const I = OP_ICON[o.kind] ?? CircleDot;
+                return (
+                  <li key={i} className="flex items-start gap-3 px-3 py-2.5">
+                    <span className={cn("mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md", o.destructive ? "bg-danger-bg text-danger" : "bg-success-bg text-success")}><I size={13} /></span>
+                    <p className="min-w-0 flex-1 font-mono text-[12.5px] text-text [overflow-wrap:anywhere]">{o.description}</p>
+                    {o.destructive && <Badge tone="danger">destructive</Badge>}
+                  </li>
+                );
+              })}
+              {ops.length === 0 && !refused && <li className="px-3 py-4 text-[13px] text-text-faint">{planQuery.data?.empty || ops.length === 0 ? "No database change. Order, groups and list visibility are written to the file only." : ""}</li>}
+            </ul>
+          )}
+          {(planQuery.data?.warnings.length ?? 0) > 0 && (
+            <ul className="flex flex-col gap-1 rounded-lg bg-warning-bg px-3 py-2 text-[12.5px] text-warning">
+              {planQuery.data!.warnings.map((w, i) => <li key={i} className="[overflow-wrap:anywhere]">{w}</li>)}
+            </ul>
+          )}
+          {lines.length > 0 && (
+            <div className="rounded-lg border border-border">
+              <p className="border-b border-border px-3 py-2 text-[13px] font-medium">What this does to the {formatNumber(impact?.row_count ?? 0)} rows already there</p>
+              <ul className="divide-y divide-border">
+                {lines.map((l, i) => (
+                  <li key={i} className="flex items-start gap-2.5 px-3 py-2">
+                    <CircleAlert size={14} className={cn("mt-0.5 shrink-0", l.risk === "fails" ? "text-warning" : l.risk === "loses" ? "text-danger" : "text-text-faint")} />
+                    <p className="min-w-0 flex-1 text-[12.5px]">
+                      <span className="font-mono font-medium">{l.field}</span> <span className={l.risk === "fails" ? "text-warning" : l.risk === "loses" ? "text-danger" : "text-text-muted"}>{l.text}</span>
+                      {l.examples && l.examples.length > 0 && <span className="block text-text-faint">e.g. {l.examples.map((x) => `“${x}”`).join(", ")}</span>}
+                    </p>
+                    {l.risk === "fails" && <Badge tone="warning">will fail</Badge>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {destructive.length > 0 && !errors.length && (
             <div className="flex flex-col gap-2.5 rounded-lg border border-danger/40 p-3">
               <p className="text-[13px] font-medium text-danger">{plural(destructive.length, "change")} can lose data.</p>

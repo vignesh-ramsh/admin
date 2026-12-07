@@ -1,7 +1,9 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { createContext, useContext, useState } from "react";
-import { SCHEMA_FILES, type SchemaFile } from "./schemas";
+import { createContext, useContext } from "react";
+import { fileKey } from "./schemaFiles";
+
+export { fileKey };
 
 /* Where the console is, and how pages send you somewhere else.
 
@@ -10,8 +12,7 @@ import { SCHEMA_FILES, type SchemaFile } from "./schemas";
    Links, bookmarks and the back button all work, and a pop-up that is open on
    a row is just a longer URL.
 
-   `files` below is still the in-memory sample set: it goes when the Schema
-   Builder reads the real schema files (see data/schemaFiles.ts). */
+   The schema files themselves are read by data/schemaFiles.ts. */
 
 export type Page =
   | "overview" | "data" | "data-jobs" | "schema" | "trash"
@@ -38,8 +39,6 @@ export function pageFromPath(pathname: string): Page {
   return (Object.keys(PAGE_PATHS) as Page[]).find((p) => PAGE_PATHS[p] === first) ?? "overview";
 }
 
-export const fileKey = (f: Pick<SchemaFile, "plugin" | "kind" | "name">) => `${f.plugin}/${f.kind}/${f.name}`;
-
 export interface TableFilterSeed {
   field: string;
   value: string;
@@ -51,9 +50,6 @@ export type TableDialog = "import" | "export";
 interface WorkspaceValue {
   page: Page;
   go: (p: Page) => void;
-  files: SchemaFile[];
-  saveFile: (file: SchemaFile, previousKey?: string) => void;
-  deleteFile: (key: string) => void;
   /** The table in the address bar (`/data/<table>`), if any. */
   dataTable: string | null;
   /** The row in the address bar: an id, or "new". */
@@ -72,7 +68,6 @@ const decode = (s: string | undefined) => (s ? decodeURIComponent(s) : null);
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const [files, setFiles] = useState<SchemaFile[]>(SCHEMA_FILES);
 
   const page = pageFromPath(location.pathname);
   const parts = location.pathname.split("/").filter(Boolean);
@@ -81,18 +76,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const schemaKey = page === "schema" && parts.length >= 4 ? parts.slice(1, 4).map(decodeURIComponent).join("/") : null;
 
   const go = useCallback((p: Page) => navigate(PAGE_PATHS[p]), [navigate]);
-
-  const saveFile = useCallback((file: SchemaFile, previousKey?: string) => {
-    setFiles((xs) => {
-      const k = previousKey ?? fileKey(file);
-      const i = xs.findIndex((x) => fileKey(x) === k);
-      if (i === -1) return [...xs, file];
-      const next = xs.slice();
-      next[i] = file;
-      return next;
-    });
-  }, []);
-  const deleteFile = useCallback((key: string) => setFiles((xs) => xs.filter((x) => fileKey(x) !== key)), []);
 
   const openTable = useCallback(
     (table: string, rowId: string | null = null, dialog: TableDialog | null = null, filter: TableFilterSeed | null = null) => {
@@ -108,8 +91,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ page, go, files, saveFile, deleteFile, dataTable, dataRow, openTable, schemaKey, openSchema }),
-    [page, go, files, saveFile, deleteFile, dataTable, dataRow, openTable, schemaKey, openSchema],
+    () => ({ page, go, dataTable, dataRow, openTable, schemaKey, openSchema }),
+    [page, go, dataTable, dataRow, openTable, schemaKey, openSchema],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -30,6 +30,7 @@ export const keys = {
   schemaFile: (plugin: string, kind: string, name: string) => ["schema-file", plugin, kind, name] as const,
   impact: (table: string, draft: string) => ["schema-impact", table, draft] as const,
   plan: ["migration-plan"] as const,
+  schemaWorkspace: ["schema-workspace"] as const,
   refLabels: ["ref-labels"] as const,
   trash: ["trash"] as const,
   health: ["health"] as const,

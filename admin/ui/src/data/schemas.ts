@@ -3,17 +3,8 @@ import type { SchemaField, SchemaFileContent } from "@/api/types";
 /* Sample schema files, in the exact on-disk JSON shape admin's
    get_schema_file returns (SchemaFileContent from the real api/types.ts). */
 
-export interface SchemaFile {
-  plugin: string;
-  kind: "schemas" | "patches";
-  /** File stem: "Employee". For a patch, the stem of the table it patches. */
-  name: string;
-  content: SchemaFileContent;
-  /** false = written to disk but never migrated. */
-  applied: boolean;
-  /** Managed by its own screen in the real console (PROTECTED_TABLES). */
-  readOnly?: boolean;
-}
+import type { SchemaFile } from "./schemaFiles";
+export type { SchemaFile };
 
 let n = 0;
 const f = (name: string, type: string, extra: Partial<SchemaField> = {}): SchemaField => ({

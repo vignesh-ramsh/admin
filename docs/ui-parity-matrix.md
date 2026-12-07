@@ -14,7 +14,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Page | Status | Gaps |
 |---|---|---|
 | Data Browser | Done | G1 |
-| Schema Builder | Partial | G2–G4 |
+| Schema Builder | Done | G2–G4 |
 | Import / Export | Partial | G5–G6 |
 | Trash | Partial | G7–G8 |
 | Health | Backend done | G9–G10 |
@@ -117,4 +117,10 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
 - **Cut from the first release:** G7, G8 (pre-checks and "Restore both"), G19, G21, G22, G24. Each page drops those controls (rather than stubbing them) when it is ported from the sample data; Trash, Jobs, Files and Settings are not ported yet, so the prototype still shows them.
 - **Built:** G1 (`trash_ids` on every delete), G8's `label`, G11 (`max_sessions` on `update_profile`), G12 (nothing needed: `set_status(Active)` already resets `failed_login_count` and `locked_until`), G13 (`count_keys_by_scope`), G15 (`state` on `list_sessions`, plus `user_agent` in the rows), G18 (`state` on `list_access_keys`), G20 (`queue`, `claimed_by`, `q` on `list_job_log`).
 - **G23 needed nothing:** `filerfile.status` already is the scan result (`pending`, `clean`, `infected`, `skipped`), and `list_filer_files` filters on it.
+- **Schema Builder ported:** it reads `list_schema_workspace`, previews the plan with `preview_schema_plan` and the row-level impact with `preview_schema_impact`, and applies with `apply_schema_file` / `apply_patch_file` (`confirm`). Things to know:
+  - Save writes the file only; the database changes on apply.
+  - Deleting a schema file leaves the table in the database until `arc pgdb migrate --allow-drops` (the rows are copied to Trash first).
+  - Rename is blocked while the draft is unsaved, the table is not migrated, anything references it, or a patch is filed under it.
+  - A patch's impact is judged only on the fields that patch touches (`patch_removed` on `preview_schema_impact`).
+  - The backup checkbox (G4) stays as a confirmation step in the dialog; destructive operations also need the table name typed.
 - **Health:** the report format is fixed in [health-format.md](health-format.md). `admin_health_report` returns it for every capability, framework ones apart from plugins. pgdb, redix, relay, lineup, gateway and admin now report checks and metrics.

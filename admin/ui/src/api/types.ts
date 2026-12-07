@@ -177,6 +177,30 @@ export interface SchemaFileContent {
   unique_together?: SchemaIndex[];
 }
 
+/** admin.list_schema_workspace(): every schema and patch file the builder shows, with its content. */
+export interface SchemaWorkspaceResponse {
+  files: { plugin: string; kind: "schemas" | "patches"; name: string; content: SchemaFileContent; applied: boolean; read_only: boolean }[];
+}
+
+/** admin.preview_schema_plan(): what applying an unsaved draft would do. Nothing is written. */
+export interface SchemaPlanPreview {
+  ok: boolean;
+  table: string;
+  empty: boolean;
+  ops: MigrationOp[];
+  warnings: string[];
+}
+
+/** admin.rename_schema_file(): confirm=false only describes what would happen. */
+export interface RenameResult {
+  ok: boolean;
+  renamed: boolean;
+  old_table: string;
+  new_table: string;
+  message: string;
+  warnings: string[];
+}
+
 export interface SchemaFileList {
   schemas: string[];
   patches: string[];

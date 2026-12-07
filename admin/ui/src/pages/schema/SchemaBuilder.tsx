@@ -5,13 +5,16 @@ import {
 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { DEFAULT_LENGTH, nextFieldId, physicalName, typeSummary } from "../../lib/fieldTypes";
+import { DEFAULT_LENGTH, nextFieldId, typeSummary } from "../../lib/fieldTypes";
 import { formatNumber, plural } from "../../lib/format";
-import { copyText, isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone } from "../../lib/hooks";
-import { tableOf } from "../../data/db";
-import type { SchemaFile } from "../../data/schemas";
-import { fileKey, useWorkspace } from "../../data/workspace";
-import { getRows, setRows as setTableRows } from "../../data/mock";
+import { copyText, isEditableTarget, useBelowLg, useBelowXl, useDebounced, useLocalState, usePhone } from "../../lib/hooks";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { schemaFiles as schemaApi, tables as tablesApi } from "@/api/endpoints";
+import { keys } from "@/api/query";
+import type { SchemaWorkspaceResponse } from "@/api/types";
+import { fileKey, tableName, useSchemaWorkspace, type SchemaFile } from "../../data/schemaFiles";
+import { useWorkspace } from "../../data/workspace";
+import { optionUsage as usageOf } from "./impact";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";
@@ -28,14 +31,15 @@ import { parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
 import { deriveRows, extractFields, type Row } from "./rows";
 
 /* Drafts live in localStorage per file, so a half-finished schema
-   survives a reload, a page switch, or a closed laptop. Nothing reaches
-   "disk" (the workspace) until Review & apply. */
+   survives a reload, a page switch, or a closed laptop. Nothing is written to
+   the plugin's schema file until Review & apply. */
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 
 type Draft = { file: SchemaFile; isNew?: boolean };
 type Doc = { file: SchemaFile; rows: Row[] };
 
 const sameFile = (a: SchemaFile, b: SchemaFile) => a.name === b.name && JSON.stringify(toDisk(a)) === JSON.stringify(toDisk(b));
-const tableName = (f: SchemaFile) => (f.kind === "patches" ? physicalName(f.name) : tableOf(f));
 const withFields = (file: SchemaFile, fields: SchemaField[]): SchemaFile => ({ ...file, content: { ...file.content, fields } });
 
 /* ---------- undo / redo ---------- */
@@ -67,21 +71,41 @@ function useDoc(init: () => Doc) {
 /* ================= page ================= */
 
 export function SchemaBuilder() {
-  const { files, schemaKey, openSchema, saveFile, deleteFile, openTable } = useWorkspace();
+  const ws = useSchemaWorkspace();
+  const plugins = useQuery({ queryKey: ["schema-plugins"], queryFn: () => tablesApi.plugins("schema_builder"), staleTime: 60_000 });
+  usePageCrumb(null, []);
+  if (ws.loading) return <p className="flex flex-1 items-start gap-2 p-6 text-[13px] text-text-faint">Reading the schema files…</p>;
+  if (ws.error)
+    return (
+      <div className="m-6 flex max-w-xl flex-1 items-start gap-3 self-start rounded-xl border border-danger/40 bg-danger-bg p-4 text-[13px] text-danger">
+        <AlertCircle size={18} className="mt-0.5 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">The schema files could not be read.</p>
+          <p className="mt-0.5 break-words text-[12.5px]">{ws.error.message}</p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={ws.reload}>Try again</Button>
+      </div>
+    );
+  return <SchemaWorkspace files={ws.files} pending={ws.pending} plugins={plugins.data ?? [...new Set(ws.files.map((f) => f.plugin))].sort()} />;
+}
+
+function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFile[]; pending: Set<string>; plugins: string[] }) {
+  const { schemaKey, openSchema, openTable } = useWorkspace();
+  const qc = useQueryClient();
   const toast = useToast();
   const belowLg = useBelowLg();
-  const [drafts, setDrafts] = useLocalState<Record<string, Draft>>("proto-schema-drafts", {});
-  const [explorer, setExplorer] = useLocalState("proto-schema-explorer", true);
+  const [drafts, setDrafts] = useLocalState<Record<string, Draft>>("arc-admin-schema-drafts", {});
+  const [explorer, setExplorer] = useLocalState("arc-admin-schema-explorer", true);
   const [filesPop, setFilesPop] = useState(false);
   const [dialog, setDialog] = useState<null | "new" | "rename" | "delete">(null);
   const filesBtn = useRef<HTMLButtonElement>(null);
-  const lastKey = useRef("hr/schemas/Employee");
+  const lastKey = useRef("");
 
   const newFiles = useMemo(() => Object.entries(drafts).filter(([, d]) => d.isNew).map(([key, d]) => ({ key, file: d.file })), [drafts]);
   const world = useMemo(() => [...files, ...newFiles.map((x) => x.file)], [files, newFiles]);
   const exists = (k: string | null) => !!k && (files.some((f) => fileKey(f) === k) || !!drafts[k]?.isNew);
-  const active = exists(schemaKey) ? schemaKey! : exists(lastKey.current) ? lastKey.current : fileKey(files[0]);
-  lastKey.current = active;
+  const active: string | null = exists(schemaKey) ? schemaKey! : exists(lastKey.current) ? lastKey.current : world[0] ? fileKey(world[0]) : null;
+  lastKey.current = active ?? "";
 
   useEffect(() => {
     if (schemaKey === "new") {
@@ -95,15 +119,16 @@ export function SchemaBuilder() {
       const key = fileKey(f);
       const d = drafts[key];
       const dirty = !!d && !sameFile(d.file, f);
-      return { key, file: d?.file ?? f, status: dirty ? "draft" : !f.applied ? "unmigrated" : "sync", changes: dirty ? plan(f.applied ? f : null, d.file, world).length : 0 };
+      const status = dirty ? "draft" : !f.applied ? "unmigrated" : behind.has(tableName(f)) ? "pending" : "sync";
+      return { key, file: d?.file ?? f, status, changes: dirty ? plan(f.applied ? f : null, d.file, world).length : 0 };
     });
     for (const n of newFiles) out.push({ key: n.key, file: n.file, status: "new", changes: 0 });
     return out;
-  }, [files, drafts, newFiles, world]);
+  }, [files, drafts, newFiles, world, behind]);
 
   const saved = files.find((f) => fileKey(f) === active) ?? null;
-  const draft = drafts[active];
-  const current = draft?.file ?? saved!;
+  const draft = active ? drafts[active] : undefined;
+  const current = draft?.file ?? saved ?? (active ? newFiles.find((n) => n.key === active)?.file ?? null : null);
 
   const putDraft = useCallback(
     (key: string, file: SchemaFile | null, isNew?: boolean) =>
@@ -129,13 +154,16 @@ export function SchemaBuilder() {
     toast.success(`${f.kind === "patches" ? `Patch for ${f.name}` : f.name} created`, "It's a draft until you review and apply it.");
   };
 
-  const rename = (to: string) => {
+  const refreshFiles = () => Promise.all([qc.invalidateQueries({ queryKey: keys.schemaWorkspace }), qc.invalidateQueries({ queryKey: keys.plan }), qc.invalidateQueries({ queryKey: keys.tableMeta })]);
+
+  const rename = async (to: string) => {
+    if (!current) return;
     if (!saved) {
       // brand-new file: just re-key the draft
       const nf = { ...current, name: to };
       setDrafts((d) => {
         const n = { ...d };
-        delete n[active];
+        delete n[active!];
         n[fileKey(nf)] = { file: nf, isNew: true };
         return n;
       });
@@ -143,29 +171,33 @@ export function SchemaBuilder() {
       setDialog(null);
       return;
     }
-    const from = saved.name;
-    const oldTable = tableName(saved);
-    const nf = { ...saved, name: to };
-    saveFile(nf, active);
-    for (const f of files) {
-      if (fileKey(f) === active) continue;
-      if (f.kind === "patches" && f.name === from) saveFile({ ...f, name: to }, fileKey(f));
-      else if (f.content.fields.some((x) => x.target === from)) saveFile(withFields(f, f.content.fields.map((x) => (x.target === from ? { ...x, target: to } : x))), fileKey(f));
+    try {
+      const done = await schemaApi.rename(saved.plugin, saved.name, to, true);
+      await refreshFiles();
+      putDraft(active!, null);
+      openSchema(fileKey({ ...saved, name: to }));
+      setDialog(null);
+      toast.success(`Renamed to ${to}`, done.message ? `${done.old_table} → ${done.new_table}. The rows moved with it.` : undefined);
+    } catch (e) {
+      toast.error("Could not rename", errorText(e));
     }
-    setTableRows(physicalName(to), getRows(oldTable));
-    putDraft(active, null);
-    openSchema(fileKey(nf));
-    setDialog(null);
-    toast.success(`Renamed to ${to}`, `${oldTable} → ${physicalName(to)}. Rows and references moved with it.`);
   };
 
-  const remove = () => {
-    const next = entries.find((e) => e.key !== active && e.file.kind === current.kind)?.key ?? fileKey(files[0]);
-    if (saved) deleteFile(active);
-    putDraft(active, null);
-    setDialog(null);
-    openSchema(next);
-    toast.success(saved ? `${current.name} deleted` : "Draft discarded", saved ? `${tableName(current)} was dropped.` : undefined);
+  const remove = async () => {
+    if (!current || !active) return;
+    const next = entries.find((e) => e.key !== active && e.file.kind === current.kind)?.key ?? entries.find((e) => e.key !== active)?.key ?? null;
+    try {
+      if (saved) {
+        await (saved.kind === "patches" ? schemaApi.deletePatch : schemaApi.deleteSchema)(saved.plugin, saved.name);
+        await refreshFiles();
+      }
+      putDraft(active, null);
+      setDialog(null);
+      openSchema(next);
+      toast.success(saved ? `${current.name} file deleted` : "Draft discarded", saved ? `${tableName(current)} stays in the database until it is dropped with arc pgdb migrate --allow-drops.` : undefined);
+    } catch (e) {
+      toast.error("Could not delete", errorText(e));
+    }
   };
 
   useEffect(() => {
@@ -181,10 +213,10 @@ export function SchemaBuilder() {
     return () => document.removeEventListener("keydown", on);
   }, [belowLg, setExplorer]);
 
-  const explorerEl = <FileExplorer entries={entries} active={active} onSelect={select} onNew={() => { setFilesPop(false); setDialog("new"); }} onHide={belowLg ? undefined : () => setExplorer(false)} autoFocus={belowLg} />;
+  const explorerEl = <FileExplorer entries={entries} active={active ?? ""} onSelect={select} onNew={() => { setFilesPop(false); setDialog("new"); }} onHide={belowLg ? undefined : () => setExplorer(false)} autoFocus={belowLg} />;
   const filesButton = (belowLg || !explorer) && (
     <Button ref={filesBtn} variant="secondary" icon={belowLg ? <FileCode2 size={14} /> : <PanelLeftOpen size={14} />} onClick={() => (belowLg ? setFilesPop((v) => !v) : setExplorer(true))} className="max-sm:max-w-[48vw]">
-      {belowLg ? <span className="truncate">{current.name}</span> : "Files"}
+      {belowLg ? <span className="truncate">{current?.name ?? "Files"}</span> : "Files"}
       {belowLg && <ChevronDown size={13} className="text-text-faint" />}
     </Button>
   );
@@ -192,33 +224,48 @@ export function SchemaBuilder() {
   return (
     <div className="flex min-h-0 flex-1">
       {!belowLg && explorer && <aside className="w-[248px] shrink-0 border-r border-border bg-surface">{explorerEl}</aside>}
-      <SchemaEditor
-        key={active}
-        fileKeyStr={active}
-        saved={saved}
-        initial={current}
-        isNew={!saved}
-        world={world}
-        filesButton={filesButton}
-        onDraft={(f) => putDraft(active, f && (!saved || !sameFile(f, saved)) ? f : !saved ? current : null, !saved)}
-        onApplied={(f) => {
-          saveFile({ ...f, applied: true }, saved ? active : undefined);
-          putDraft(active, null);
-          if (!saved) setTableRows(tableName(f), []);
-        }}
-        onBrowse={() => openTable(tableName(current))}
-        onRequest={setDialog}
-        onOpenStem={(stem) => {
-          const hit = world.find((f) => f.kind === "schemas" && f.name === stem);
-          if (hit) openSchema(fileKey(hit));
-        }}
-      />
+      {current && active ? (
+        <SchemaEditor
+          key={active}
+          fileKeyStr={active}
+          saved={saved}
+          initial={current}
+          isNew={!saved}
+          behind={!!saved && saved.applied && behind.has(tableName(saved))}
+          world={world}
+          filesButton={filesButton}
+          onDraft={(f) => putDraft(active, f && (!saved || !sameFile(f, saved)) ? f : !saved ? current : null, !saved)}
+          onApplied={(f) => {
+            // show the applied file at once; the refetch below confirms it
+            qc.setQueryData<SchemaWorkspaceResponse>(keys.schemaWorkspace, (old) => {
+              const entry = { plugin: f.plugin, kind: f.kind, name: f.name, content: toDisk(f), applied: true, read_only: false };
+              const rest = (old?.files ?? []).filter((x) => !(x.plugin === f.plugin && x.kind === f.kind && x.name === f.name));
+              return { files: [...rest, entry] };
+            });
+            putDraft(active, null);
+            void refreshFiles();
+          }}
+          onBrowse={() => openTable(tableName(current))}
+          onRequest={setDialog}
+          onOpenStem={(stem) => {
+            const hit = world.find((f) => f.kind === "schemas" && f.name === stem);
+            if (hit) openSchema(fileKey(hit));
+          }}
+        />
+      ) : (
+        <section className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+          <FileCode2 size={22} className="text-text-faint" />
+          <p className="text-[14px] font-medium">No schema files yet</p>
+          <p className="max-w-sm text-[13px] text-text-muted">A schema file declares one table. Create one to start.</p>
+          <div className="flex gap-2">{filesButton}<Button variant="primary" icon={<Plus size={14} />} onClick={() => setDialog("new")}>New schema</Button></div>
+        </section>
+      )}
       <Popover anchor={filesBtn.current} open={filesPop && belowLg} onClose={() => setFilesPop(false)} width={300} title="Schema files" className="h-[min(560px,72vh)]">
         <div className="h-[min(560px,72vh)] max-sm:h-[72dvh]">{explorerEl}</div>
       </Popover>
-      {dialog === "new" && <NewFileDialog files={world} defaultPlugin={current.plugin} onClose={() => setDialog(null)} onCreate={create} />}
-      {dialog === "rename" && <RenameDialog file={current} saved={saved} dirty={!!draft && !!saved && !sameFile(draft.file, saved)} world={world} onClose={() => setDialog(null)} onRename={rename} />}
-      {dialog === "delete" && <DeleteFileDialog file={current} saved={saved} world={world} onClose={() => setDialog(null)} onDelete={remove} />}
+      {dialog === "new" && <NewFileDialog files={world} plugins={plugins} defaultPlugin={current?.plugin ?? ""} onClose={() => setDialog(null)} onCreate={create} />}
+      {dialog === "rename" && current && <RenameDialog file={current} saved={saved} dirty={!!draft && !!saved && !sameFile(draft.file, saved)} world={world} onClose={() => setDialog(null)} onRename={rename} />}
+      {dialog === "delete" && current && <DeleteFileDialog file={current} saved={saved} world={world} onClose={() => setDialog(null)} onDelete={remove} />}
     </div>
   );
 }
@@ -228,12 +275,14 @@ export function SchemaBuilder() {
 type Tab = "fields" | "indexes" | "relations" | "json";
 
 function SchemaEditor({
-  fileKeyStr, saved, initial, isNew, world, filesButton, onDraft, onApplied, onBrowse, onRequest, onOpenStem,
+  fileKeyStr, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onRequest, onOpenStem,
 }: {
   fileKeyStr: string;
   saved: SchemaFile | null;
   initial: SchemaFile;
   isNew: boolean;
+  /** Saved and migrated before, but the file on disk is ahead of the database. */
+  behind: boolean;
   world: SchemaFile[];
   filesButton: React.ReactNode;
   onDraft: (f: SchemaFile | null) => void;
@@ -291,8 +340,20 @@ function SchemaEditor({
   const errors = issues.filter((x) => x.level === "error");
   const destructive = ops.filter((o) => o.destructive).length;
   const dirty = !saved || !sameFile(file, saved);
-  const pending = dirty || !saved?.applied;
-  const rowCount = getRows(table).length;
+  const pending = dirty || !saved?.applied || behind;
+  // What the rows already in the table say about the draft: how many there are, and rows per option.
+  const patchRemoved = isPatch ? (saved?.content.fields ?? []).filter((f) => !c.fields.some((x) => x.id === f.id)).map((f) => f.id) : undefined;
+  const draftJson = useDebounced(JSON.stringify(toDisk(file)), 600);
+  const impactQuery = useQuery({
+    queryKey: [...keys.impact(table, draftJson), "editor"],
+    queryFn: () => schemaApi.impact(table, JSON.parse(draftJson), patchRemoved),
+    enabled: !!saved?.applied && !!c.fields.length,
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const impact = impactQuery.data;
+  const rowCount: number | null = impact?.applied ? impact.row_count : null;
   const baseTable = isPatch ? world.find((f) => f.kind === "schemas" && f.name === file.name) ?? null : null;
 
   const savedById = useMemo(() => new Map((base?.content.fields ?? []).map((f) => [f.id, f])), [base]);
@@ -438,7 +499,7 @@ function SchemaEditor({
       files={all}
       issues={issues}
       groups={groups}
-      rowsTable={table}
+      optionUsage={usageOf(impact, field.id)}
       onChange={(p) => patchField(field.id, p)}
       onRemove={() => removeField(field.id)}
       onDuplicate={() => duplicate(field.id)}
@@ -570,7 +631,7 @@ function SchemaEditor({
               <>
                 <span className={cn("h-2 w-2 shrink-0 rounded-full", isNew ? "bg-success" : dirty ? "bg-warning" : "bg-info")} />
                 <span className="truncate">
-                  <span className="font-medium">{isNew ? "New file" : dirty ? plural(ops.length, "change") : "Not migrated"}</span>
+                  <span className="font-medium">{isNew ? "New file" : dirty ? plural(ops.length, "change") : !saved?.applied ? "Not migrated" : "Not applied yet"}</span>
                   {destructive > 0 && <span className="text-danger max-sm:hidden"> · {destructive} destructive</span>}
                   {!phone && <span className="text-text-faint"> · {isNew ? "not on disk yet" : dirty ? "draft saved in this browser" : "on disk, not in the database"}</span>}
                 </span>
@@ -632,15 +693,13 @@ function SchemaEditor({
         <ReviewDialog
           file={file}
           saved={saved}
-          ops={ops}
           issues={issues}
-          rowCount={rowCount}
           onClose={() => setReview(false)}
           onApplied={() => {
             onApplied(file);
             reset({ file: { ...file, applied: true }, rows: doc.rows });
             first.current = true;
-            toast.success(`${file.name} applied`, `${plural(ops.filter((o) => o.kind !== "metadata").length, "operation")} on ${table}.`);
+            toast.success(`${file.name} saved`, ops.some((o) => o.kind !== "metadata") ? `${plural(ops.filter((o) => o.kind !== "metadata").length, "change")} applied to ${table}.` : undefined);
           }}
           onBrowse={() => { setReview(false); onBrowse(); }}
         />
@@ -733,10 +792,10 @@ function BaseFields({ base, onOpen }: { base: SchemaFile; onOpen: () => void }) 
   );
 }
 
-function TableSummary({ file, rowCount, isNew, applied, readOnly }: { file: SchemaFile; rowCount: number; isNew: boolean; applied: boolean; readOnly: boolean }) {
+function TableSummary({ file, rowCount, isNew, applied, readOnly }: { file: SchemaFile; rowCount: number | null; isNew: boolean; applied: boolean; readOnly: boolean }) {
   const fs = file.content.fields;
   const stats: [string, number | string][] = [
-    ["Rows", isNew || !applied ? "—" : formatNumber(rowCount)],
+    ["Rows", isNew || !applied || rowCount === null ? "—" : formatNumber(rowCount)],
     ["Fields", fs.length],
     ["Required", fs.filter((f) => f.required).length],
     ["Unique", fs.filter((f) => f.unique).length],
@@ -781,66 +840,79 @@ function ReadOnlyNote() {
 
 /* ================= rename / delete ================= */
 
-function RenameDialog({ file, saved, dirty, world, onClose, onRename }: { file: SchemaFile; saved: SchemaFile | null; dirty: boolean; world: SchemaFile[]; onClose: () => void; onRename: (to: string) => void }) {
+function RenameDialog({ file, saved, dirty, world, onClose, onRename }: { file: SchemaFile; saved: SchemaFile | null; dirty: boolean; world: SchemaFile[]; onClose: () => void; onRename: (to: string) => Promise<void> }) {
   const [v, setV] = useState(file.name);
+  const [busy, setBusy] = useState(false);
   const to = v.replace(/[^A-Za-z0-9]/g, "").replace(/^[a-z]/, (ch) => ch.toUpperCase());
   const taken = to !== file.name && world.some((f) => f.kind === "schemas" && f.name === to);
+  // The server refuses a rename while anything still points at the table; a patch is filed under its table's name, so it would be left behind.
   const refs = world.filter((f) => f.name !== file.name || f.kind === "patches").flatMap((f) => f.content.fields.filter((x) => x.target === file.name).map((x) => `${f.name}.${x.name}`));
   const patches = world.filter((f) => f.kind === "patches" && f.name === file.name);
-  const rows = saved?.applied ? getRows(tableOf(file)).length : 0;
-  const ok = !!to && /^[A-Z]/.test(to) && to !== file.name && !taken && !dirty;
+  const unmigrated = !!saved && !saved.applied;
+  const blocker = dirty ? "Apply or discard your unsaved changes first, so the rename is its own migration."
+    : unmigrated ? "This table isn't migrated yet. Apply it first, or delete the file and create it again under the new name."
+    : refs.length ? "Change the fields that point at it first."
+    : patches.length ? "Delete or move the patches on it first: a patch is filed under its table's name."
+    : null;
+  const ok = !!to && /^[A-Z]/.test(to) && to !== file.name && !taken && !blocker && !busy;
+  const submit = async () => {
+    if (!ok) return;
+    setBusy(true);
+    await onRename(to);
+    setBusy(false);
+  };
   return (
     <Dialog title={`Rename ${file.name}`} icon={<Pencil size={16} />} onClose={onClose} size="sm"
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={() => onRename(to)}>Rename</Button></>}>
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ok) onRename(to); }}>
-        {dirty && <p className="rounded-lg bg-warning-bg px-3 py-2 text-[12.5px] text-warning">Apply or discard your unsaved changes first, so the rename is its own migration.</p>}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={() => void submit()}>Rename</Button></>}>
+      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        {blocker && <p className="rounded-lg bg-warning-bg px-3 py-2 text-[12.5px] text-warning">{blocker}</p>}
         <Field label="New name" htmlFor="rn" error={taken ? `${to} already exists.` : null}>
           <Input id="rn" autoFocus value={v} onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} invalid={taken} spellCheck={false} />
         </Field>
-        {to && to !== file.name && !taken && (
-          <ul className="flex flex-col gap-1.5 rounded-lg bg-sunken px-3 py-2.5 text-[12.5px] text-text-muted">
-            <li className="font-mono">{tableOf(file)} <ArrowRight size={11} className="inline" /> {physicalName(to)}{saved?.applied ? ` · ${formatNumber(rows)} rows kept` : ""}</li>
-            {refs.length > 0 && <li>Retargets {refs.map((r) => <code key={r} className="mx-0.5 rounded bg-active px-1 font-mono">{r}</code>)}</li>}
-            {patches.length > 0 && <li>Moves {plural(patches.length, "patch", "patches")} from {patches.map((p) => p.plugin).join(", ")}</li>}
-          </ul>
+        {refs.length > 0 && <p className="text-[12.5px] text-text-muted">Still pointing at it: {refs.map((r) => <code key={r} className="mx-0.5 rounded bg-active px-1 font-mono">{r}</code>)}</p>}
+        {to && to !== file.name && !taken && !blocker && (
+          <p className="rounded-lg bg-sunken px-3 py-2.5 font-mono text-[12.5px] text-text-muted">{tableName(file)} <ArrowRight size={11} className="inline" /> {tableName({ kind: "schemas", name: to })}<span className="font-sans"> · the rows move with it</span></p>
         )}
       </form>
     </Dialog>
   );
 }
 
-function DeleteFileDialog({ file, saved, world, onClose, onDelete }: { file: SchemaFile; saved: SchemaFile | null; world: SchemaFile[]; onClose: () => void; onDelete: () => void }) {
+function DeleteFileDialog({ file, saved, world, onClose, onDelete }: { file: SchemaFile; saved: SchemaFile | null; world: SchemaFile[]; onClose: () => void; onDelete: () => Promise<void> }) {
   const table = tableName(file);
-  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
   const isPatch = file.kind === "patches";
-  const rows = saved?.applied ? getRows(table).length : 0;
   const refs = isPatch ? [] : world.filter((f) => f.name !== file.name).flatMap((f) => f.content.fields.filter((x) => x.target === file.name).map((x) => `${f.name}.${x.name}`));
+  const go = async () => {
+    setBusy(true);
+    await onDelete();
+    setBusy(false);
+  };
   if (!saved) {
     return (
-      <Dialog title="Discard this draft?" icon={<Trash2 size={16} />} onClose={onClose} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Keep it</Button><Button variant="danger" onClick={onDelete}>Discard</Button></>}>
+      <Dialog title="Discard this draft?" icon={<Trash2 size={16} />} onClose={onClose} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Keep it</Button><Button variant="danger" onClick={() => void go()}>Discard</Button></>}>
         <p className="text-[13px] text-text-muted">{file.name} was never written to disk, so nothing else changes.</p>
       </Dialog>
     );
   }
   const blocked = refs.length > 0;
-  const needsType = rows > 0;
   return (
     <Dialog title={`Delete ${isPatch ? `${file.plugin}'s patch for ${file.name}` : file.name}?`} icon={<Trash2 size={16} className="text-danger" />} onClose={onClose} size="sm"
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="danger" disabled={blocked || (needsType && typed !== table)} onClick={onDelete}>Delete{saved.applied ? " and drop" : ""}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="danger" disabled={blocked || busy} onClick={() => void go()}>Delete the file</Button></>}>
       <div className="flex flex-col gap-3 text-[13px]">
         {blocked ? (
           <p className="rounded-lg bg-danger-bg px-3 py-2 text-danger">Still referenced by {refs.map((r) => <code key={r} className="mx-0.5 font-mono">{r}</code>)}. Remove those fields first.</p>
         ) : (
-          <p className="text-text-muted">
-            {isPatch ? <>Drops its {plural(file.content.fields.length, "column")} from <span className="font-mono">{table}</span></> : <>Removes the file and drops <span className="font-mono">{table}</span></>}
-            {saved.applied ? <>, with <strong className="text-text">{formatNumber(rows)} rows</strong> of data. This can't be undone.</> : ". It was never migrated, so no data is lost."}
-          </p>
-        )}
-        {!blocked && needsType && (
-          <label className="flex flex-col gap-1">Type <span className="font-mono font-medium">{table}</span> to confirm<Input mono value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus /></label>
+          <>
+            <p className="text-text-muted">Removes <span className="font-mono">{file.plugin}/{file.kind}/{file.name}.json</span> from the plugin.</p>
+            {saved.applied && (
+              <p className="rounded-lg bg-sunken px-3 py-2 text-text-muted">
+                {isPatch ? <>The columns it added to <span className="font-mono">{table}</span> stay in the database</> : <><span className="font-mono">{table}</span> and its rows stay in the database</>} until you drop them with <span className="font-mono">arc pgdb migrate --allow-drops</span> (the rows are copied to Trash first).
+              </p>
+            )}
+          </>
         )}
       </div>
     </Dialog>
   );
 }
-

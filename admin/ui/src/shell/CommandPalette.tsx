@@ -4,7 +4,7 @@ import { ArrowRight, CornerDownLeft, Database, FileCode2, FilePlus2, HelpCircle,
 import { useTheme } from "@/theme/ThemeContext";
 import { cn } from "../lib/cn";
 import { useWorkspace, fileKey } from "../data/workspace";
-import { tableOf } from "../data/db";
+import { tableName, useSchemaWorkspace } from "../data/schemaFiles";
 import { ALL_NAV } from "./nav";
 import { Kbd } from "../ui/Button";
 
@@ -37,7 +37,8 @@ function score(q: string, text: string): number {
 }
 
 export function CommandPalette({ onClose, onTheme, onHelp, onToggleRail }: { onClose: () => void; onTheme: () => void; onHelp: () => void; onToggleRail: () => void }) {
-  const { go, files, openTable, openSchema, dataTable } = useWorkspace();
+  const { go, openTable, openSchema, dataTable } = useWorkspace();
+  const { files } = useSchemaWorkspace();
   const { presets, setPresetName, presetName } = useTheme();
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
@@ -50,11 +51,11 @@ export function CommandPalette({ onClose, onTheme, onHelp, onToggleRail }: { onC
       ...schemas.map((s) => ({
         id: `tbl-${s.plugin}-${s.name}`,
         group: "Tables",
-        label: tableOf(s),
+        label: tableName(s),
         hint: s.plugin,
         icon: <Table2 size={15} />,
         keywords: `${s.name} data rows browse`,
-        run: () => openTable(tableOf(s)),
+        run: () => openTable(tableName(s)),
       })),
       ...files.map((s) => ({
         id: `sch-${fileKey(s)}`,
@@ -65,7 +66,7 @@ export function CommandPalette({ onClose, onTheme, onHelp, onToggleRail }: { onC
         keywords: "schema builder edit fields",
         run: () => openSchema(fileKey(s)),
       })),
-      { id: "new-row", group: "Actions", label: `New row in ${dataTable ?? "table"}`, icon: <Plus size={15} />, kbd: "N", keywords: "create insert add", run: () => { openTable(dataTable ?? "employee", "new"); } },
+      { id: "new-row", group: "Actions", label: `New row in ${dataTable ?? "table"}`, icon: <Plus size={15} />, kbd: "N", keywords: "create insert add", run: () => { if (dataTable) openTable(dataTable, "new"); else go("data"); } },
       { id: "new-schema", group: "Actions", label: "New schema", icon: <FilePlus2 size={15} />, keywords: "create table", run: () => openSchema("new") },
       { id: "theme-studio", group: "Actions", label: "Open theme studio", icon: <Palette size={15} />, keywords: "colors customize", run: onTheme },
       { id: "rail", group: "Actions", label: "Toggle sidebar", icon: <PanelLeft size={15} />, kbd: "⌘B", run: onToggleRail },
