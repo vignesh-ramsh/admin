@@ -111,6 +111,18 @@ def all_of(*parts: tuple[str, list[Any]]) -> tuple[str, list[Any]]:
     return " AND ".join(clauses), params
 
 
+def one_of(*parts: tuple[str, list[Any]]) -> tuple[str, list[Any]]:
+    """Several conditions, each written with its own $1.. placeholders, joined with OR as one (where, params)."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    for where, part_params in parts:
+        if not where:
+            continue
+        clauses.append(f"({_renumber(where, len(params))})")
+        params.extend(part_params)
+    return " OR ".join(clauses), params
+
+
 def keyset_predicate(
     sort_col: str,
     pk: str,

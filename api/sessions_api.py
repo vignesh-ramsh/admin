@@ -8,7 +8,8 @@ delete of already-inactive rows, mirroring the CLI exactly."""
 import arc
 
 from admin._security import by_of
-from admin._pagination import all_of, cursor_page
+from admin._owners import owners_of
+from admin._pagination import all_of, cursor_page, one_of
 
 #: rows deleted per statement by prune_sessions
 _PRUNE_BATCH = 5_000
@@ -25,6 +26,7 @@ def _escape_like(value: str) -> str:
 #: A session counts as "online" when it was seen this recently.
 ONLINE_MINUTES = 5
 _STATES = ("active", "expired", "revoked", "online")
+_TYPES = ("Fixed", "Extended")
 
 
 def _state_clause(state: str | None) -> tuple[str, list]:
@@ -42,6 +44,30 @@ def _state_clause(state: str | None) -> tuple[str, list]:
     return "revoked_at IS NULL AND expires_at > $1 AND last_seen_at >= $2", [now, arc.tz.ago(minutes=ONLINE_MINUTES)]
 
 
+def _states_clause(state: str | None) -> tuple[str, list]:
+    """`state` may name several, comma-separated (any of them)."""
+    wanted = [part.strip() for part in (state or "").split(",") if part.strip()]
+    return one_of(*[_state_clause(part) for part in wanted])
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_sessions_by_state() -> dict:
+    """{"counts": {active, online, expired, revoked: n}} across every session — the filter pills' numbers.
+    `online` is a subset of `active`. One scan, each count a FILTER over it."""
+    now = arc.tz.utcnow()
+    row = await arc.relay.sql_one(
+        "SELECT "
+        "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > $1) AS active, "
+        "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > $1 AND last_seen_at >= $2) AS online, "
+        "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at <= $1) AS expired, "
+        "count(*) FILTER (WHERE revoked_at IS NOT NULL) AS revoked "
+        'FROM "_sessions"',
+        now,
+        arc.tz.ago(minutes=ONLINE_MINUTES),
+    )
+    return {"counts": {key: row[key] for key in ("active", "online", "expired", "revoked")}}
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_sessions(
     email: str | None = None,
@@ -49,6 +75,7 @@ async def list_sessions(
     after: str | None = None,
     limit: int = 50,
     state: str | None = None,
+    session_type: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
     other list endpoint now returns. `email` is an exact scope (a specific
@@ -56,13 +83,18 @@ async def list_sessions(
     address, or the owning user's email — via the extra_where hook, since
     matching against another table's column has no Query Engine filter
     operator (docs/arc.MD §3.4). `state` narrows to one of active, expired, revoked,
-    or online (active and seen in the last ONLINE_MINUTES)."""
+    or online (active and seen in the last ONLINE_MINUTES), or several of them comma-separated.
+    `session_type` is Fixed or Extended. Each row also carries its owner's `user_email` and `user_name`."""
     filters = None
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
         if user is None:
             arc.relay.throw("no such user", status=404, code="not_found")
         filters = {"user": user["id"]}
+    if session_type:
+        if session_type not in _TYPES:
+            arc.relay.throw(f"session_type must be one of {', '.join(_TYPES)}", code="bad_session_type")
+        filters = {**(filters or {}), "session_type": session_type}
 
     extra_where, extra_params = "", []
     if q:
@@ -72,7 +104,7 @@ async def list_sessions(
             "\"user\" IN (SELECT id FROM \"_users\" WHERE email ILIKE $1 ESCAPE '\\'))"
         )
         extra_params = [pattern]
-    extra_where, extra_params = all_of((extra_where, extra_params), _state_clause(state))
+    extra_where, extra_params = all_of((extra_where, extra_params), _states_clause(state))
 
     rows, next_cursor, total = await cursor_page(
         "_sessions",
@@ -85,10 +117,13 @@ async def list_sessions(
         extra_where=extra_where,
         extra_params=extra_params,
     )
+    owners = await owners_of([r["user"] for r in rows])
     shaped = [
         {
             "id": str(r["id"]),
             "user": str(r["user"]),
+            "user_email": owners.get(str(r["user"]), {}).get("email"),
+            "user_name": owners.get(str(r["user"]), {}).get("full_name"),
             "session_type": r["session_type"],
             "expires_at": r["expires_at"].isoformat(),
             "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,

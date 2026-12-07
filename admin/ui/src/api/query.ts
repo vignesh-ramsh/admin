@@ -53,4 +53,9 @@ export const keys = {
   roleMemberCounts: ["role-member-counts"] as const,
   roleKeyCounts: ["role-key-counts"] as const,
   userEmails: ["user-emails"] as const,
+  sessions: (filter: unknown) => ["sessions", filter] as const,
+  sessionCounts: ["session-counts"] as const,
+  accessKeys: (filter: unknown) => ["access-keys", filter] as const,
+  keyCounts: ["key-counts"] as const,
+  keyOwner: (id: string) => ["key-owner", id] as const,
 };

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { ADMINS, CURRENT_USER, emailOf, rng, type Row } from "./db";
-import { getRows, setRows } from "./mock";
+import { ADMINS, CURRENT_USER, emailOf, rng } from "./db";
+import { getRows } from "./mock";
 import { NOW } from "../lib/format";
 
 /* Everything the Access, Data-jobs, Trash, File Manager, Jobs and
@@ -29,166 +29,10 @@ const hex = (r: () => number, n: number) => Array.from({ length: n }, () => Math
 let seq = 0;
 export const uid = (p = "id") => `${p}_${Date.now().toString(36)}${(++seq).toString(36)}`;
 
-/* ================= roles & users ================= */
+/* ================= navigation hand-off ================= */
 
-export interface RoleRec { id: string; name: string; description: string | null; builtIn: boolean }
-export const rolesStore = createStore<RoleRec[]>(() =>
-  getRows("_roles").map((r) => ({ id: r.id, name: String(r.name), description: (r.description as string) ?? null, builtIn: r.name === "Superuser" })),
-);
-
-export type UserStatus = "Active" | "Inactive" | "Locked";
-export interface UserRec {
-  id: string;
-  email: string;
-  username: string | null;
-  full_name: string | null;
-  status: UserStatus;
-  has_roles: string[];
-  max_sessions: number | null;
-  allowed_ips: string[];
-  locked_until: string | null;
-  last_login_at: string | null;
-  created_at: string;
-  created_by: string | null;
-}
-
-const ADMIN_ROLES = [["Superuser", "Auditor"], ["HR Admin", "Auditor"], ["Sales Ops"], ["Inventory Clerk"], ["Superuser", "HR Admin", "Sales Ops"]];
-const OTHER_ROLES = ["HR Admin", "Sales Ops", "Inventory Clerk", "Viewer", "Auditor", "Viewer"];
-
-export const usersStore = createStore<UserRec[]>(() =>
-  getRows("_users").map((row, i) => {
-    const r = rng(9001 + i * 31);
-    const name = String(row.full_name ?? "");
-    const status = (row.status as UserStatus) ?? "Active";
-    const roles = i < ADMIN_ROLES.length ? ADMIN_ROLES[i] : r() < 0.1 ? [] : r() < 0.18 ? [OTHER_ROLES[i % 6], "Auditor"].filter((x, k, a) => a.indexOf(x) === k) : [OTHER_ROLES[i % 6]];
-    return {
-      id: row.id,
-      email: String(row.email),
-      username: i % 3 === 2 ? null : name.toLowerCase().replace(/[^a-z ]/g, "").replace(" ", "."),
-      full_name: name || null,
-      status,
-      has_roles: roles,
-      max_sessions: i % 7 === 3 ? 3 : null,
-      allowed_ips: i % 9 === 2 ? ["10.20.0.0/16", "192.168.4.12"] : [],
-      locked_until: status === "Locked" ? new Date(T + (1 + Math.floor(r() * 40)) * 3600000).toISOString() : null,
-      last_login_at: CURRENT_USER.email === row.email ? at(2) : status === "Inactive" ? at(60 * 24 * (40 + Math.floor(r() * 200))) : r() < 0.08 ? null : at(Math.floor(r() * 60 * 24 * 12)),
-      created_at: String(row.created_at),
-      created_by: i < ADMINS.length ? null : String(row.created_by ?? ADMINS[0]),
-    };
-  }),
-);
-
-/** Keep the _users table in the Data Browser in step with this screen. */
-export function updateUser(id: string, patch: Partial<UserRec>) {
-  usersStore.set((us) => us.map((u) => (u.id === id ? { ...u, ...patch } : u)));
-  const row: Partial<Row> = {};
-  if ("email" in patch) row.email = patch.email;
-  if ("full_name" in patch) row.full_name = patch.full_name;
-  if ("status" in patch) row.status = patch.status;
-  if (Object.keys(row).length) setRows("_users", getRows("_users").map((x) => (x.id === id ? { ...x, ...row, updated_at: NOW.toISOString(), updated_by: CURRENT_USER.name } : x)));
-}
-export function addUser(u: UserRec) {
-  usersStore.set((us) => [u, ...us]);
-  setRows("_users", [{ id: u.id, email: u.email, full_name: u.full_name, status: u.status, last_login_at: null, created_at: u.created_at, created_by: CURRENT_USER.name, updated_at: u.created_at, updated_by: CURRENT_USER.name }, ...getRows("_users")]);
-}
-export const currentUser = () => usersStore.get().find((u) => u.email === CURRENT_USER.email)!;
-export const userByEmail = (email: string) => usersStore.get().find((u) => u.email === email);
-export const displayName = (u: Pick<UserRec, "full_name" | "email"> | undefined) => u?.full_name || u?.email || "Unknown";
-
-/** Another screen asked to open a specific user, role or key. */
+/** A page that links to a record of another page leaves its id here; the target page opens it. */
 export const focusStore = createStore<{ kind: "user" | "role" | "key" | "run"; id: string } | null>(() => null);
-
-/* ================= sessions ================= */
-
-export interface SessionRec {
-  id: string;
-  user: string;
-  email: string;
-  session_type: "browser" | "api";
-  ip_address: string | null;
-  created_at: string;
-  last_seen_at: string | null;
-  expires_at: string;
-  revoked_at: string | null;
-  current?: boolean;
-}
-
-export const sessionsStore = createStore<SessionRec[]>(() => {
-  const users = usersStore.get();
-  return getRows("_sessions").map((row, i) => {
-    const r = rng(7001 + i * 17);
-    const email = String(row.user_email);
-    const u = users.find((x) => x.email === email);
-    const expired = new Date(String(row.expires_at)).getTime() < T;
-    const current = i === 4;
-    return {
-      id: row.id,
-      user: u?.id ?? "",
-      email,
-      session_type: (row.session_type as "browser" | "api") ?? "browser",
-      ip_address: (row.ip_address as string) ?? null,
-      created_at: at(60 * 24 * (1 + Math.floor(r() * 12))),
-      last_seen_at: current ? at(0) : expired ? at(60 * 24 * (2 + Math.floor(r() * 10))) : at(Math.floor(r() * 60 * 30)),
-      expires_at: String(row.expires_at),
-      revoked_at: !current && !expired && i % 8 === 7 ? at(60 * (3 + Math.floor(r() * 90))) : null,
-      current,
-    };
-  });
-});
-export type SessionState = "active" | "expired" | "revoked";
-export const sessionState = (s: SessionRec): SessionState => (s.revoked_at ? "revoked" : new Date(s.expires_at).getTime() < T ? "expired" : "active");
-export function revokeSessions(ids: string[]) {
-  sessionsStore.set((ss) => ss.map((s) => (ids.includes(s.id) && !s.revoked_at ? { ...s, revoked_at: NOW.toISOString() } : s)));
-}
-
-/* ================= access keys ================= */
-
-export interface AccessKeyRec {
-  id: string;
-  user: string;
-  key_prefix: string;
-  label: string | null;
-  scopes: string[];
-  created_at: string;
-  expires_at: string | null;
-  last_used_at: string | null;
-  revoked_at: string | null;
-}
-export const keysStore = createStore<AccessKeyRec[]>(() => {
-  const users = usersStore.get();
-  const r = rng(4242);
-  const days = (d: number) => new Date(T + d * 86400000).toISOString();
-  const k = (owner: number, label: string, scopes: string[], created: number, expires: number | null, used: number | null, revoked: number | null): AccessKeyRec => ({
-    id: uid("key"), user: users[owner].id, key_prefix: keyPrefix(r), label, scopes, created_at: at(created * 1440), expires_at: expires === null ? null : days(expires), last_used_at: used === null ? null : at(used), revoked_at: revoked === null ? null : at(revoked * 1440),
-  });
-  return [
-    k(4, "CI deploy", ["HR Admin", "Sales Ops"], 120, 245, 12, null),
-    k(1, "Nightly payroll export", ["HR Admin"], 210, 9, 60 * 9, null),
-    k(2, "Salesforce sync", ["Sales Ops"], 64, 300, 3, null),
-    k(3, "Warehouse scanners", ["Inventory Clerk"], 40, 325, 1, null),
-    k(1, "Audit notebook", ["Auditor"], 30, null, 60 * 24 * 6, null),
-    k(0, "Grafana", ["Auditor"], 300, 65, 5, null),
-    k(4, "Local dev", ["Sales Ops"], 14, 16, 60 * 26, null),
-    k(2, "Old Zapier hook", ["Sales Ops"], 400, 20, 60 * 24 * 90, 33),
-    k(0, "Backup script (2025)", ["Auditor"], 500, -40, 60 * 24 * 41, null),
-  ];
-});
-const URLSAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const keyPrefix = (r: () => number) => "ak_" + Array.from({ length: 9 }, () => URLSAFE[Math.floor(r() * 64)]).join("");
-/** Same shape authn mints: "ak_" + 43 url-safe chars; the first 12 are the stored prefix. */
-export function mintKey(): { raw: string; prefix: string } {
-  const a = new Uint32Array(43);
-  crypto.getRandomValues(a);
-  const raw = "ak_" + Array.from(a, (x) => URLSAFE[x % 64]).join("");
-  return { raw, prefix: raw.slice(0, 12) };
-}
-export type KeyState = "active" | "expiring" | "expired" | "revoked";
-export function keyState(k: AccessKeyRec): KeyState {
-  if (k.revoked_at) return "revoked";
-  if (!k.expires_at) return "active";
-  const left = new Date(k.expires_at).getTime() - T;
-  return left < 0 ? "expired" : left < 14 * 86400000 ? "expiring" : "active";
-}
 
 /* ================= files & storage ================= */
 

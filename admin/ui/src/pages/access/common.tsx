@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Copy, Plus, RefreshCw, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Copy, Eraser, Plus, RefreshCw, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
 import { useAuth } from "../../auth/AuthContext";
@@ -8,8 +8,11 @@ import type { UserStatus } from "../../api/types";
 import type { Tone } from "../../ui/Badge";
 import { Badge } from "../../ui/Badge";
 import { IconButton } from "../../ui/Button";
-import { Input } from "../../ui/Inputs";
-import { Avatar, Meter } from "../kit";
+import { Input, Select } from "../../ui/Inputs";
+import { useToast } from "../../ui/Toast";
+import { actionError } from "../../api/errors";
+import { plural } from "../../lib/format";
+import { Avatar, Confirm, Meter } from "../kit";
 
 export const STATUS_TONE: Record<UserStatus, Tone> = { Active: "success", Inactive: "neutral", Locked: "danger" };
 
@@ -104,5 +107,34 @@ export function ChipsInput({ value, onChange, placeholder, validate = (v) => IP.
       </div>
       {err && <p className="text-[12px] text-danger">{err}</p>}
     </div>
+  );
+}
+
+/* ---- "clear what has ended", shared by Sessions and Access keys ---- */
+const AGES = [{ value: "30", label: "Ended over 30 days ago" }, { value: "7", label: "Ended over a week ago" }, { value: "0", label: "Every ended one" }];
+
+export function PruneDialog({ noun, children, prune, onDone, onClose }: { noun: string; children: ReactNode; prune: (olderThanDays: number) => Promise<{ deleted: number }>; onDone: () => void; onClose: () => void }) {
+  const toast = useToast();
+  const [age, setAge] = useState("30");
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await prune(Number(age));
+      onDone();
+      toast.success(r.deleted ? `${plural(r.deleted, `${noun} record`)} cleared` : "Nothing to clear", r.deleted ? undefined : `No ${noun} matched.`);
+      onClose();
+    } catch (e) {
+      toast.error(`Could not clear the ${noun}s`, actionError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Confirm title={`Clear ended ${noun}s?`} icon={<Eraser size={16} />} confirm={busy ? "Clearing…" : "Clear"} onConfirm={() => void run()} onClose={onClose}>
+      {children}
+      <Select value={age} onChange={(e) => setAge(e.target.value)} aria-label="Which ones">
+        {AGES.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+      </Select>
+    </Confirm>
   );
 }

@@ -20,8 +20,8 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Health | Backend done | G9–G10 |
 | Users | Done | G11–G12 |
 | Roles | Done | G13–G14 |
-| Sessions | Partial | G15–G16 |
-| Access keys | Partial | G17–G18 |
+| Sessions | Done | G15–G16 |
+| Access keys | Done | G17–G18 |
 | Jobs | Partial | G19–G20 |
 | Files | Partial | G21–G23 |
 | Settings | Partial | G24–G25 |
@@ -133,3 +133,11 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
   - The password meter is a hint only (12 characters, mixed classes); the server's zxcvbn check decides, and its reason is shown under the field.
   - Deleting a role strips it from users; keys scoped to it keep the text but lose the access (authn intersects a key's scopes with its owner's roles on every call).
   - `list_sessions` now accepts GET and QUERY like the other reads.
+- **Sessions and Access keys ported.** Sessions reads `list_sessions` (`state` may be several, comma-separated, or `online`; `session_type` Fixed/Extended; `q` over IP and owner email) and `count_sessions_by_state` (the pills, with "Online now"). Access keys reads `list_access_keys` (`state`, `q`, `scope`) and `count_keys_by_state`. Both list endpoints now return each row's owner as `user_email` / `user_name` (one grouped lookup per page), and keys return `created_by`. Things to know:
+  - "Client" is read from the browser's User-Agent text in the page (G16); grouping by user is done on the rows already loaded.
+  - The API does not say which session is the caller's, so the "this browser" marker is gone. Ending a session of your own account asks first and warns that you may be signed out.
+  - "Clear ended" calls `prune_sessions` / `prune_access_keys` and asks how old (over 30 days, over a week, or every ended one), because that is what the server deletes by; the 14-day "expiring soon" window of the sample page is the server's 7 days.
+  - `_access_keys` has no `created_at`, so the sheet shows who created the key, not when. The ARC_API_KEY line was dropped (nothing reads that name).
+  - Rotate (G17) is `create_access_key` with the same owner, scopes and label, then `revoke_access_key` on the old prefix; if the revoke fails the dialog says the old key is still active. Revoking a key used in the last 24 hours asks for its label to be typed.
+  - The owner picker searches active users; scopes offered are the owner's roles except Superuser, and the server still checks them.
+  - `data/admin.ts` no longer holds sample users, roles, sessions or keys.

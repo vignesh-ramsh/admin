@@ -109,7 +109,7 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
             await conn.execute('CREATE TABLE "_sessions" (id uuid primary key default gen_random_uuid(), "user" uuid, revoked_at timestamptz, expires_at timestamptz)')
             await conn.execute(
                 'CREATE TABLE "_access_keys" (id uuid primary key default gen_random_uuid(), "user" uuid, key_prefix text, label text, '
-                "scopes jsonb, expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz)"
+                "scopes jsonb, expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz, created_by text)"
             )
 
             async def user(email, status="Active", roles=None, name=None):

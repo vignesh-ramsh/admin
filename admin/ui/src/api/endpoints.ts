@@ -1,6 +1,9 @@
 import { call } from "./client";
 import type {
   AccessKeyPage,
+  CreatedKey,
+  KeyCounts,
+  SessionCounts,
   AuditEntry,
   CreatedUser,
   Role,
@@ -183,13 +186,29 @@ export const roles = {
 };
 
 export const sessions = {
-  list: (p: { email?: string; state?: string; after?: string | null; limit?: number }) =>
-    call<SessionPage>("list_sessions", { email: p.email ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 }, { method: "GET" }),
+  list: (p: { email?: string; q?: string; state?: string; sessionType?: string; after?: string | null; limit?: number }) =>
+    call<SessionPage>(
+      "list_sessions",
+      { email: p.email ?? null, q: p.q?.trim() || null, state: p.state ?? null, session_type: p.sessionType || null, after: p.after ?? null, limit: p.limit ?? 50 },
+      { method: "GET" },
+    ),
+  counts: () => call<{ counts: SessionCounts }>("count_sessions_by_state", {}, { method: "GET" }),
   revoke: (id: string) => call<{ ok: true }>("revoke_session", { session_id: id }),
   clearFor: (email: string) => call<{ ok: true; revoked: number }>("clear_sessions", { email }),
+  /** Deletes the records of sessions that ended more than this many days ago (0: every ended one). */
+  prune: (olderThanDays: number) => call<{ ok: true; deleted: number }>("prune_sessions", { older_than_days: olderThanDays }),
 };
 
 export const accessKeys = {
-  list: (p: { email?: string; scope?: string; state?: string; after?: string | null; limit?: number }) =>
-    call<AccessKeyPage>("list_access_keys", { email: p.email ?? null, scope: p.scope ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 }, { method: "GET" }),
+  list: (p: { email?: string; q?: string; scope?: string; state?: string; after?: string | null; limit?: number }) =>
+    call<AccessKeyPage>(
+      "list_access_keys",
+      { email: p.email ?? null, q: p.q?.trim() || null, scope: p.scope ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 },
+      { method: "GET" },
+    ),
+  counts: () => call<{ counts: KeyCounts }>("count_keys_by_state", {}, { method: "GET" }),
+  create: (p: { email: string; scopes: string[]; label: string; expiresInDays: number | null }) =>
+    call<CreatedKey>("create_access_key", { email: p.email, scopes: p.scopes, label: p.label, expires_in_days: p.expiresInDays }),
+  revoke: (keyPrefix: string) => call<{ ok: true }>("revoke_access_key", { key_prefix: keyPrefix }),
+  prune: (olderThanDays: number) => call<{ ok: true; deleted: number }>("prune_access_keys", { older_than_days: olderThanDays }),
 };

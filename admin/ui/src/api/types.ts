@@ -131,6 +131,8 @@ export type RolePage = CursorPage<Role>;
 export interface Session {
   id: string;
   user: string;
+  user_email: string | null;
+  user_name: string | null;
   /** "Fixed" or "Extended", as chosen at sign-in. */
   session_type: string;
   expires_at: string;
@@ -144,6 +146,9 @@ export type SessionPage = CursorPage<Session>;
 export interface AccessKey {
   id: string;
   user: string;
+  user_email: string | null;
+  user_name: string | null;
+  created_by: string | null;
   key_prefix: string;
   label: string | null;
   scopes: string[] | null;
@@ -152,6 +157,14 @@ export interface AccessKey {
   revoked_at: string | null;
 }
 export type AccessKeyPage = CursorPage<AccessKey>;
+export interface SessionCounts { active: number; online: number; expired: number; revoked: number }
+export interface KeyCounts { active: number; expiring: number; expired: number; revoked: number }
+export interface CreatedKey {
+  /** The whole key. Shown once; only its prefix is stored. */
+  key: string;
+  key_prefix: string;
+  id: string;
+}
 
 export interface CreatedUser {
   user: User;

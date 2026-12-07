@@ -45,8 +45,18 @@ export function useRoleList() {
 export function useInvalidateAccess() {
   const qc = useQueryClient();
   return useCallback(() => {
-    for (const key of ["users", "user", "user-counts", "roles", "role-members", "role-candidates", "role-member-counts", "role-key-counts", "user-sessions"]) {
+    for (const key of ["users", "user", "user-counts", "roles", "role-members", "role-candidates", "role-member-counts", "role-key-counts", "user-sessions", "user-keys", "sessions", "session-counts", "access-keys", "key-counts", "role-keys"]) {
       void qc.invalidateQueries({ queryKey: [key] });
     }
   }, [qc]);
+}
+
+/** "Firefox on Linux" from a User-Agent string; the raw string when it is not a browser we recognise. */
+export function clientOf(userAgent: string | null | undefined): { label: string; browser: boolean } {
+  const ua = userAgent?.trim();
+  if (!ua) return { label: "Unknown client", browser: false };
+  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\/|CriOS/.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : null;
+  const system = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad|iOS/.test(ua) ? "iOS" : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /Linux|X11/.test(ua) ? "Linux" : null;
+  if (browser) return { label: system ? `${browser} on ${system}` : browser, browser: true };
+  return { label: ua.length > 40 ? `${ua.slice(0, 40)}…` : ua, browser: false };
 }

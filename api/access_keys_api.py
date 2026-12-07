@@ -10,7 +10,8 @@ import arc
 from pgdb.validation import ValidationError
 
 from admin._security import by_of, has_roles_subset, new_access_key
-from admin._pagination import all_of, cursor_page
+from admin._owners import owners_of
+from admin._pagination import all_of, cursor_page, one_of
 
 
 def _escape_like(value: str) -> str:
@@ -39,6 +40,30 @@ def _state_clause(state: str | None) -> tuple[str, list]:
     if state == "active":
         return "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)", [now]
     return "revoked_at IS NULL AND expires_at > $1 AND expires_at <= $2", [now, arc.tz.add(days=EXPIRING_DAYS)]
+
+
+def _states_clause(state: str | None) -> tuple[str, list]:
+    """`state` may name several, comma-separated (any of them)."""
+    wanted = [part.strip() for part in (state or "").split(",") if part.strip()]
+    return one_of(*[_state_clause(part) for part in wanted])
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_keys_by_state() -> dict:
+    """{"counts": {active, expiring, expired, revoked: n}} across every key — the filter pills' numbers.
+    As with `state`, `active` includes the `expiring` ones (a subset of it); expired and revoked are apart."""
+    now = arc.tz.utcnow()
+    row = await arc.relay.sql_one(
+        "SELECT "
+        "count(*) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)) AS active, "
+        "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > $1 AND expires_at <= $2) AS expiring, "
+        "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= $1) AS expired, "
+        "count(*) FILTER (WHERE revoked_at IS NOT NULL) AS revoked "
+        'FROM "_access_keys"',
+        now,
+        arc.tz.add(days=EXPIRING_DAYS),
+    )
+    return {"counts": {key: row[key] for key in ("active", "expiring", "expired", "revoked")}}
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -70,7 +95,8 @@ async def list_access_keys(
     key prefix, or the owning user's email — via the extra_where hook,
     since matching against another table's column has no Query Engine
     filter operator (docs/arc.MD §3.4). `state` narrows to one of active, expiring (active and
-    ending within EXPIRING_DAYS), expired or revoked."""
+    ending within EXPIRING_DAYS), expired or revoked, or several comma-separated. Each row also carries
+    its owner's `user_email` and `user_name`."""
     filters = None
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
@@ -86,14 +112,14 @@ async def list_access_keys(
             "\"user\" IN (SELECT id FROM \"_users\" WHERE email ILIKE $1 ESCAPE '\\'))"
         )
         extra_params = [pattern]
-    extra_where, extra_params = all_of((extra_where, extra_params), _state_clause(state))
+    extra_where, extra_params = all_of((extra_where, extra_params), _states_clause(state))
     if scope:
         extra_where, extra_params = all_of((extra_where, extra_params), ("COALESCE(scopes ? $1, false)", [scope]))
 
     rows, next_cursor, total = await cursor_page(
         "_access_keys",
         arc.pgdb.schema("_access_keys"),
-        fields=["id", "user", "key_prefix", "label", "scopes", "expires_at", "last_used_at", "revoked_at"],
+        fields=["id", "user", "key_prefix", "label", "scopes", "expires_at", "last_used_at", "revoked_at", "created_by"],
         filters=filters,
         order_by=("expires_at", True),
         after=after,
@@ -101,10 +127,14 @@ async def list_access_keys(
         extra_where=extra_where,
         extra_params=extra_params,
     )
+    owners = await owners_of([r["user"] for r in rows])
     shaped = [
         {
             "id": str(r["id"]),
             "user": str(r["user"]),
+            "user_email": owners.get(str(r["user"]), {}).get("email"),
+            "user_name": owners.get(str(r["user"]), {}).get("full_name"),
+            "created_by": r["created_by"],
             "key_prefix": r["key_prefix"],
             "label": r["label"],
             "scopes": r["scopes"],
