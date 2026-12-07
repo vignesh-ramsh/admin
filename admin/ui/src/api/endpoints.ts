@@ -2,6 +2,7 @@ import { call } from "./client";
 import type {
   AuditEntry,
   DataJob,
+  HealthReportV1,
   ImportPreview,
   MigrationPlan,
   ApplySchemaResult,
@@ -53,10 +54,11 @@ export const rows = {
     call<{ ok: true; count: number; rows: Row[] }>("save_rows_bulk", { table, ids, patch }),
   saveByFilter: (table: string, filters: Record<string, unknown> | null, search: string[] | null, patch: Record<string, unknown>) =>
     call<{ ok: true; count: number }>("save_rows_bulk_by_filter", { table, filters, search, patch }),
-  remove: (table: string, id: string) => call<{ ok: true }>("delete_row", { table, id }),
-  removeMany: (table: string, ids: string[]) => call<{ ok: true; count: number }>("delete_rows", { table, ids }),
+  /** `trash_ids` maps each deleted row id to its Trash entry (empty when more than 1000 rows went at once): what Undo restores. */
+  remove: (table: string, id: string) => call<{ ok: true; trash_ids: Record<string, string> }>("delete_row", { table, id }),
+  removeMany: (table: string, ids: string[]) => call<{ ok: true; count: number; trash_ids: Record<string, string> }>("delete_rows", { table, ids }),
   removeByFilter: (table: string, filters: Record<string, unknown> | null, search: string[] | null) =>
-    call<{ ok: true; count: number }>("delete_rows_by_filter", { table, filters, search }),
+    call<{ ok: true; count: number; trash_ids: Record<string, string> }>("delete_rows_by_filter", { table, filters, search }),
 };
 
 export const audit = {
@@ -97,6 +99,10 @@ export const dataJobs = {
   previewImport: (fileId: string) => call<ImportPreview>("preview_import_columns", { file: fileId }, { method: "GET" }),
   startImport: (p: { table: string; file: string; column_mapping: Record<string, string>; on_error: "abort" | "skip"; import_type: "insert" | "update" | "upsert"; match_on?: string[] | null; null_on_empty?: boolean }) =>
     call<DataJob>("start_import", { ...p, match_on: p.match_on?.length ? p.match_on : null }),
+};
+
+export const health = {
+  report: () => call<HealthReportV1>("admin_health_report", {}, { method: "GET" }),
 };
 
 export const trash = {

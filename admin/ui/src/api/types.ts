@@ -1,7 +1,48 @@
 /* Shared response shapes mirroring admin/api/*.py return values. */
 
+/** admin_health: each capability's own health() as it returned it (the classic UI reads this). */
 export interface HealthReport {
   [capability: string]: { ok: boolean; [key: string]: unknown };
+}
+
+export type HealthStatus = "ok" | "warning" | "down";
+export interface HealthCheck {
+  label: string;
+  status: HealthStatus;
+  detail: string;
+  ms?: number;
+}
+export interface HealthMetric {
+  label: string;
+  value: string | number | boolean | null;
+  unit?: string;
+  hint?: string;
+}
+/** One capability's card. `status` is null when it has no health() (`reported` false). */
+export interface HealthCard {
+  capability: string;
+  plugin: string;
+  version: string | null;
+  status: HealthStatus | null;
+  summary: string;
+  checks: HealthCheck[];
+  metrics: HealthMetric[];
+  /** False when the card was built from a legacy report (its scalars became metrics). */
+  standard: boolean;
+  reported: boolean;
+  ms: number | null;
+  raw: Record<string, unknown> | null;
+}
+/** admin_health_report; the format is in docs/health-format.md. */
+export interface HealthReportV1 {
+  checked_at: string;
+  framework: { name: string; version: string };
+  /** Worst status among the framework capabilities. */
+  status: HealthStatus;
+  /** Worst status among everything that reports. */
+  overall: HealthStatus;
+  system: HealthCard[];
+  plugins: HealthCard[];
 }
 
 export interface FieldMeta {
@@ -379,6 +420,8 @@ export interface TrashRow {
   table: string;
   deleted_by: string | null;
   deleted_at: string;
+  /** What the deleted row was called (its name or title), if the snapshot has one. */
+  label?: string | null;
 }
 
 /** admin.get_trash_row() — TrashRow plus the full pre-delete row snapshot. */

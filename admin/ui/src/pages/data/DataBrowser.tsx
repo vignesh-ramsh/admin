@@ -30,7 +30,6 @@ import { RowPanel } from "./RowPanel";
 import { TableExplorer } from "./TableExplorer";
 
 const ALL_ROWS = { id: "all", name: "All rows" } as const;
-const UNDO_LIMIT = 50;
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -314,16 +313,14 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
     }
   };
 
-  const restoreDeleted = async (ids: string[]) => {
+  /** Undo of a delete: the server named the Trash entries it just made, so exactly those come back. */
+  const restoreDeleted = async (trashIds: string[]) => {
     try {
-      const page = await trashApi.list(table.table, null, Math.max(ids.length, 1));
-      const details = await Promise.all(page.rows.map((t) => trashApi.get(t.id)));
-      const wanted = new Set(ids);
-      const mine = details.filter((d) => wanted.has(String(d.snapshot.id)));
-      if (!mine.length) return toast.info("Already restored", "Nothing left in Trash to bring back.");
-      await Promise.all(mine.map((d) => trashApi.restore(d.id)));
+      const results = await Promise.allSettled(trashIds.map((id) => trashApi.restore(id)));
+      const restored = results.filter((r) => r.status === "fulfilled").length;
       void refreshRows();
-      toast.success(`${plural(mine.length, "row")} restored`);
+      if (!restored) return toast.info("Already restored", "Nothing left in Trash to bring back.");
+      toast.success(`${plural(restored, "row")} restored`);
     } catch (e) {
       toast.error("Could not restore", errorText(e));
     }
@@ -333,15 +330,20 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
     setBusy(true);
     try {
       let count = ids.length;
-      if (allMatching) count = (await rowsApi.removeByFilter(table.table, request.filters, request.search.length ? request.search : null)).count;
-      else if (ids.length === 1) await rowsApi.remove(table.table, ids[0]);
-      else await rowsApi.removeMany(table.table, ids);
+      let trashIds: Record<string, string> = {};
+      if (allMatching) {
+        const done = await rowsApi.removeByFilter(table.table, request.filters, request.search.length ? request.search : null);
+        count = done.count;
+        trashIds = done.trash_ids;
+      } else if (ids.length === 1) trashIds = (await rowsApi.remove(table.table, ids[0])).trash_ids;
+      else trashIds = (await rowsApi.removeMany(table.table, ids)).trash_ids;
+      const undoIds = Object.values(trashIds);
       setSelected(new Set());
       setAllMatching(false);
       setDialog(null);
       if (dataRow && ids.includes(dataRow)) { panelDirty.current = false; openRow(null); }
       void refreshRows();
-      toast.success(`${plural(count, "row")} moved to Trash`, "Restore them from Trash.", !allMatching && ids.length <= UNDO_LIMIT ? { label: "Undo", run: () => void restoreDeleted(ids) } : undefined);
+      toast.success(`${plural(count, "row")} moved to Trash`, "Restore them from Trash.", undoIds.length ? { label: "Undo", run: () => void restoreDeleted(undoIds) } : undefined);
     } catch (e) {
       toast.error("Could not delete", errorText(e));
     } finally {

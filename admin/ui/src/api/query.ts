@@ -32,4 +32,5 @@ export const keys = {
   plan: ["migration-plan"] as const,
   refLabels: ["ref-labels"] as const,
   trash: ["trash"] as const,
+  health: ["health"] as const,
 };
