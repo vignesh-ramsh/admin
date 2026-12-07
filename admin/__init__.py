@@ -47,6 +47,11 @@ CAPABILITY = "admin"
 # changes needed anywhere else.
 UI_PREFIX = "admin"
 
+# The previous console, kept for one release while the redesigned one (UI_PREFIX
+# above) reaches parity page by page. Built from admin/ui-classic/, mounted the
+# same way. Remove together with that folder once nobody needs it.
+CLASSIC_UI_PREFIX = "admin-classic"
+
 
 class AdminProvider:
     """Deliberately thin — almost all of admin's actual logic lives in its
@@ -100,7 +105,7 @@ def register(kernel: Any) -> None:
     # (arc.MD §6).
     relay.register_api(Path(__file__).parent.parent / "api")
 
-    # Serve the built admin SPA at /admin-desk, if it's been built. The
+    # Serve the built admin SPAs (/admin, and /admin-classic), if built. The
     # dist/ directory is a build artifact (gitignored) — a fresh checkout
     # that hasn't built the UI yet has no dist/, and mount_spa hard-errors
     # on a missing dir by design (docs/arc.MD §3.3's boot-time-not-request-
@@ -111,13 +116,17 @@ def register(kernel: Any) -> None:
     # see arc/cli.py's _build_frontends — needs no per-plugin wiring,
     # every plugin's `<plugin>/ui/` is picked up the same way as long as
     # it has a package.json); `cd plugins/admin/admin/ui && yarn install
-    # && yarn build` works too for a one-off manual build.
-    ui_dist = Path(__file__).parent / "ui" / "dist"
-    if ui_dist.is_dir():
-        kernel.get("gateway").mount_spa(ui_dist, prefix=UI_PREFIX)
-    else:
-        kernel.advise(
-            f"admin: UI not built — /{UI_PREFIX} will 404 until you run `arc build -p admin` "
-            f"(or `cd plugins/admin/admin/ui && yarn install && yarn build` directly). "
-            f"The admin API endpoints are unaffected."
-        )
+    # && yarn build` works too for a one-off manual build. ui-classic/ is
+    # NOT on that convention (only `ui/` is): build it by hand, with the same
+    # `yarn install && yarn build` inside admin/ui-classic.
+    gateway = kernel.get("gateway")
+    for folder, prefix in (("ui", UI_PREFIX), ("ui-classic", CLASSIC_UI_PREFIX)):
+        ui_dist = Path(__file__).parent / folder / "dist"
+        if ui_dist.is_dir():
+            gateway.mount_spa(ui_dist, prefix=prefix)
+        else:
+            kernel.advise(
+                f"admin: UI not built — /{prefix} will 404 until you run `arc build -p admin` "
+                f"(or `cd plugins/admin/admin/{folder} && yarn install && yarn build` directly). "
+                f"The admin API endpoints are unaffected."
+            )

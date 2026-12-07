@@ -1,15 +1,26 @@
 @import "tailwindcss";
+@import "@fontsource/inter/latin-400.css";
+@import "@fontsource/inter/latin-500.css";
+@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/inter/latin-700.css";
+@import "@fontsource/jetbrains-mono/latin-400.css";
+@import "@fontsource/jetbrains-mono/latin-500.css";
 
-/* Dark mode is opt-in via a `data-theme="dark"` attribute on <html>
-   (set by ThemeContext), not the OS `prefers-color-scheme` media query —
-   this lets a signed-in user's stored preference win outright. */
+/* VOICE   work tool: calm, dense, exact. Speed over decoration.
+   IDEA    an instrument panel for a database: every surface is a token
+           from the real theme engine, nothing hard-coded
+   PICTURE the live grid and the field list ARE the picture
+   COLOUR  100% engine-driven: canvas/surface/border/text + one accent ramp
+   TYPE    Inter (UI) + JetBrains Mono (identifiers, values, code)
+   LAYOUT  rail · explorer · workspace · inspector; collapses to
+           drawer + sheets on tablet/phone */
+
+/* Dark mode stays keyed to the ENGINE's data-theme (the preset's
+   appearance), exactly as in admin/ui/src/index.css. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* `inline` makes every token below resolve at *utility-use* time against
-   the live CSS custom property on :root, rather than being frozen into
-   the generated CSS at build time — required because the accent/neutral
-   ramps are computed at runtime from the user's picked color
-   (src/lib/color.ts) and can change without a rebuild. */
+/* 1:1 with admin/ui/src/index.css's @theme block — same token names, so
+   anything built here drops into the real app unchanged. */
 @theme inline {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -25,11 +36,6 @@
   --color-accent-800: var(--accent-800);
   --color-accent-900: var(--accent-900);
   --color-accent-950: var(--accent-950);
-
-  /* The solid accent fill users click, and a foreground computed to stay
-     readable on it. Separate from the numbered ramp because light and dark
-     want different lightness AND different foregrounds — a bright dark-mode
-     fill takes near-black text, which `bg-accent-600 text-white` can't say. */
   --color-accent-action: var(--accent-action);
   --color-accent-fg: var(--accent-fg);
 
@@ -45,8 +51,6 @@
   --color-neutral-900: var(--neutral-900);
   --color-neutral-950: var(--neutral-950);
 
-  /* Semantic surface/text roles — the only colors components should
-     reach for directly, so a single swap here re-themes everything. */
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-surface-raised: var(--surface-raised);
@@ -56,9 +60,6 @@
   --color-text-muted: var(--text-muted);
   --color-text-faint: var(--text-faint);
 
-  /* Fixed semantic colors — deliberately NOT accent-derived, so
-     success/danger keep a stable, learnable meaning no matter what
-     accent hue the user picks. */
   --color-success: var(--success);
   --color-success-bg: var(--success-bg);
   --color-warning: var(--warning);
@@ -67,213 +68,90 @@
   --color-danger-bg: var(--danger-bg);
   --color-info: var(--info);
   --color-info-bg: var(--info-bg);
+
+  /* Additions (derived in CSS from engine tokens — the engine contract
+     itself is unchanged). `hover`/`active` are a tint of text over
+     surface so they read on every preset, light or dark, tinted or not. */
+  --color-hover: color-mix(in oklab, var(--text) 5%, transparent);
+  --color-active: color-mix(in oklab, var(--text) 9%, transparent);
+  --color-selected: color-mix(in oklab, var(--accent-action) 12%, transparent);
+  --color-selected-strong: color-mix(in oklab, var(--accent-action) 22%, transparent);
+  --color-sunken: color-mix(in oklab, var(--canvas) 60%, var(--surface));
+  --color-overlay: color-mix(in oklab, var(--neutral-950) 55%, transparent);
+
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.22), 0 3px 8px -3px rgb(0 0 0 / 0.12), 0 0 0 1px var(--border);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-float: 0 18px 50px -12px rgb(0 0 0 / 0.35), 0 0 0 1px var(--border-strong);
+
+  --animate-pop-in: pop-in 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --animate-fade-in: fade-in 120ms ease-out;
+  --animate-sheet-right: sheet-right 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-sheet-up: sheet-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-up: slide-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-shake: shake 320ms ease-in-out;
+  --animate-flash: flash 1.2s ease-out;
 }
 
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet-right { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sheet-up { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes slide-up { from { transform: translate(-50%, 16px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+@keyframes shake { 0%,100% { transform: none; } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+@keyframes flash { from { background-color: var(--color-selected-strong); } to { background-color: transparent; } }
+
+/* First-paint fallbacks only; ThemeContext overwrites inline on mount. */
 :root {
-  /* Fallbacks only — ThemeContext overwrites both inline on :root as soon
-     as it mounts. These keep the very first paint sane. */
-  --accent-action: #4f46e5;
-  --accent-fg: #fafafa;
-
-  --success: #16a34a;
-  --success-bg: #dcfce7;
-  --warning: #d97706;
-  --warning-bg: #fef3c7;
-  --danger: #dc2626;
-  --danger-bg: #fee2e2;
-  --info: #2563eb;
-  --info-bg: #dbeafe;
-}
-
-:root[data-theme="light"] {
-  --canvas: var(--neutral-50);
-  --surface: #ffffff;
-  --surface-raised: #ffffff;
-  --border: var(--neutral-200);
-  --border-strong: var(--neutral-300);
-  --text: var(--neutral-900);
-  --text-muted: var(--neutral-600);
-  --text-faint: var(--neutral-400);
-}
-
-:root[data-theme="dark"] {
-  /* neutral-950 is the configurable dark base (default admin-desk navy).
-     Canvas is that base; cards/sidebar sit one step lighter, matching
-     admin-desk's page-vs-card contrast. */
-  --canvas: var(--neutral-950);
-  --surface: var(--neutral-900);
-  --surface-raised: var(--neutral-900);
-  --border: var(--neutral-800);
-  --border-strong: var(--neutral-700);
-  --text: var(--neutral-50);
-  --text-muted: var(--neutral-400);
-  --text-faint: var(--neutral-600);
-
-  --success: #4ade80;
-  --success-bg: color-mix(in oklab, #16a34a 25%, var(--neutral-900));
-  --warning: #fbbf24;
-  --warning-bg: color-mix(in oklab, #d97706 25%, var(--neutral-900));
-  --danger: #f87171;
-  --danger-bg: color-mix(in oklab, #dc2626 25%, var(--neutral-900));
-  --info: #60a5fa;
-  --info-bg: color-mix(in oklab, #2563eb 25%, var(--neutral-900));
+  --canvas: #f6f7f6; --surface: #fff; --surface-raised: #fff; --border: #e1e3e4; --border-strong: #cbced1;
+  --text: #16191d; --text-muted: #3e434b; --text-faint: #717680;
+  --accent-action: #3f7343; --accent-fg: #fafafa;
 }
 
 @layer base {
-  html {
-    color-scheme: light;
-  }
-  html[data-theme="dark"] {
-    color-scheme: dark;
-  }
-  /* color-scheme alone only hints "use the UA's dark palette" for a native
-     <select>'s dropdown popup — that popup is OS/browser chrome, outside
-     this app's own paint tree, so it's not affected by any bg-* utility on
-     the <select> itself (those only ever painted the closed control).
-     Some browsers' dark UA palette for it isn't reliably dark regardless.
-     Setting <option> background/color explicitly is the one part of that
-     popup every major engine (Chrome, Firefox, Edge) actually honors —
-     matching it to --surface-raised/--text makes it the same color
-     Combobox's own (fully custom, non-native) dropdown panel already uses,
-     instead of leaving it to whatever the browser's own dark chrome is. */
-  select option {
-    background-color: var(--surface-raised);
-    color: var(--text);
-  }
+  html, body, #root { height: 100%; }
   body {
-    @apply bg-canvas text-text antialiased;
+    margin: 0;
+    background: var(--canvas);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
     font-feature-settings: "cv11", "ss01";
+    overflow: hidden;
   }
-  * {
-    @apply border-border;
-  }
-  ::selection {
-    background: var(--accent-200);
-  }
-  :focus-visible {
-    outline: 2px solid var(--accent-500);
-    outline-offset: 2px;
-    border-radius: 4px;
-  }
+  * { border-color: var(--border); min-width: 0; }
+  ::selection { background: var(--accent-200); color: var(--text); }
+  :focus-visible { outline: 2px solid var(--accent-500); outline-offset: 1px; border-radius: 6px; }
+  button, [role="button"], summary, label[for] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  input, select, textarea { font: inherit; color: inherit; }
+  select option { background-color: var(--surface-raised); color: var(--text); }
+  code, kbd, .mono { font-family: var(--font-mono); font-feature-settings: normal; }
+  .tnum { font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: 0.01ms !important;
-      transition-duration: 0.01ms !important;
-    }
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   }
 }
 
 @layer utilities {
-  @keyframes toast-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-  .toast-in {
-    animation: toast-in 180ms ease-out;
-  }
-  @keyframes fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-  @keyframes scale-in {
-    from { opacity: 0; transform: scale(0.97); }
-    to { opacity: 1; transform: scale(1); }
-  }
-  .modal-backdrop-in {
-    animation: fade-in 150ms ease-out;
-  }
-  .modal-panel-in {
-    animation: scale-in 150ms ease-out;
-  }
+  .scrollbar-thin { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+  .scrollbar-thin::-webkit-scrollbar { width: 10px; height: 10px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background-color: var(--border-strong); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
 
-  /* Scroll-triggered visibility: the thumb is transparent at rest and only
-     painted while .is-scrolling is present (toggled by a single delegated
-     listener in AppLayout — see its own comment) — every .scrollbar-thin
-     region in the app gets this for free, no per-component wiring. WebKit/
-     Blink only: ::-webkit-scrollbar-thumb is the one hook that can key
-     visibility off a class at all. Firefox exposes no equivalent (its
-     scrollbar-color/scrollbar-width are static), so it falls back to an
-     always-thin, always-visible bar — a real cross-browser gap, not an
-     oversight. */
-  .scrollbar-thin {
-    scrollbar-width: thin;
-    scrollbar-color: var(--neutral-300) transparent;
-  }
-  html[data-theme="dark"] .scrollbar-thin {
-    scrollbar-color: var(--neutral-700) transparent;
-  }
-  .scrollbar-thin::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  .scrollbar-thin::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .scrollbar-thin::-webkit-scrollbar-thumb {
-    background-color: transparent;
-    border-radius: 9999px;
-    transition: background-color 150ms ease-out;
-  }
-  .scrollbar-thin.is-scrolling::-webkit-scrollbar-thumb {
-    background-color: var(--neutral-300);
-  }
-  html[data-theme="dark"] .scrollbar-thin.is-scrolling::-webkit-scrollbar-thumb {
-    background-color: var(--neutral-700);
-  }
+  /* The data grid's own scroller gets a full-height, always-visible
+     horizontal track — wide tables are the norm, not the exception. */
+  .grid-scroll { overscroll-behavior: contain; }
 
-  /* Fully hides the scrollbar (unlike .scrollbar-thin, which still shows a
-     thin one) while the element stays scrollable — e.g. the search-term
-     pill strip above Data Browser's table, which needs horizontal scroll
-     when terms overflow without a visible bar competing with the pills
-     for such a shallow row's height. */
-  .scrollbar-none {
-    scrollbar-width: none;
-  }
-  .scrollbar-none::-webkit-scrollbar {
-    display: none;
-  }
-
-  /* Continuous tone slider (Theme Lab prototype) — scoped to this one
-     class, doesn't affect any other <input type="range"> in the app. The
-     gradient track is painted via inline style per-instance; this just
-     hides the native track and styles a custom thumb. */
-  .tone-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    background: transparent;
-  }
-  .tone-slider::-webkit-slider-runnable-track {
-    background: transparent;
-    height: 2rem;
-  }
-  .tone-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 10px;
-    height: 2rem;
-    border-radius: 3px;
-    background: #ffffff;
-    border: 2px solid rgba(0, 0, 0, 0.35);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    cursor: pointer;
-  }
-  .tone-slider::-moz-range-track {
-    background: transparent;
-    height: 2rem;
-  }
-  .tone-slider::-moz-range-thumb {
-    width: 10px;
-    height: 2rem;
-    border-radius: 3px;
-    background: #ffffff;
-    border: 2px solid rgba(0, 0, 0, 0.35);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    cursor: pointer;
-  }
+  /* JSON / code token colors — all engine tokens. */
+  .tok-key { color: var(--accent-600); }
+  [data-theme="dark"] .tok-key { color: var(--accent-300); }
+  .tok-str { color: var(--success); }
+  .tok-num { color: var(--info); }
+  .tok-bool { color: var(--warning); }
+  .tok-null { color: var(--text-faint); font-style: italic; }
+  .tok-punc { color: var(--text-faint); }
 }
