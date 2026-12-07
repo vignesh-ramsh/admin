@@ -1,0 +1,112 @@
+# New Admin UI — parity matrix
+
+What each page of the redesigned UI (`admin/ui`, served at `/admin`) needs from the backend, and what is missing.
+Compared against the `@arc.relay.whitelist` functions in `api/` and the plugin schemas as of this commit.
+
+**Status**
+- **Done**: runs on the real API (committed).
+- **Ready**: every action the page offers already has an endpoint; only the UI port remains.
+- **Partial**: some actions have no endpoint. Each gap is listed with a recommendation.
+- **Decide**: nothing blocks it, but the prototype promises something the platform does not do. Cut it, or fund the backend work.
+
+Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plugin, **CUT** = drop the feature from the UI.
+
+| Page | Status | Gaps |
+|---|---|---|
+| Data Browser | Done | G1 |
+| Schema Builder | Partial | G2–G4 |
+| Import / Export | Partial | G5–G6 |
+| Trash | Partial | G7–G8 |
+| Health | Decide | G9–G10 |
+| Users | Partial | G11–G12 |
+| Roles | Partial | G13–G14 |
+| Sessions | Partial | G15–G16 |
+| Access keys | Partial | G17–G18 |
+| Jobs | Partial | G19–G20 |
+| Files | Partial | G21–G23 |
+| Settings | Partial | G24–G25 |
+
+---
+
+## Data Browser — Done
+Rows, filters, search, sort, saved views, row pop-up, bulk edit/delete, import, export, undo via Trash.
+
+- **G1 · Undo of a delete is best-effort.** `delete_row` does not return the `_trash` ids, so Undo lists the newest Trash entries of that table and restores those whose snapshot id matches. Works unless someone else deletes in the same table in the same seconds. *Fix (small, API):* have `delete_row`/`delete_rows` return the trash ids. *Otherwise:* leave as is.
+
+## Schema Builder — Partial
+Backed: list/get/save/delete schema and patch files, rename, `preview_migration_plan`, `apply_schema_file`/`apply_patch_file`, `get_migrate_command`, `preview_schema_impact` (row-level impact, added in this work).
+
+- **G2 · Undo/redo, quick-add by example, "copy JSON", field duplicate.** Pure client features; nothing needed.
+- **G3 · Validation.** The prototype validates in the browser (names, options, references). The server validates again on save. Keep both; the browser rules are a convenience. No gap, but the two rule sets must not drift: *recommendation:* port the browser rules from the real `schema_api` checks, not the mock.
+- **G4 · "I have a recent backup" gate before a destructive apply.** The server's `apply_*` takes `confirm`. That is the gate. *CUT:* the backup checkbox is a UI nicety with no server meaning; keep it as a confirmation step only.
+
+## Import / Export — Partial
+Backed: `list_data_jobs`, `get_data_job`, `start_import`, `commit_import`, `resume_import`, `replace_import_file`, `list_import_row_errors`, `start_export`, `prune_data_import_export_log`.
+
+- **G5 · "Run again".** No endpoint, but it is `start_export`/`start_import` with the stored `settings`. *UI only.*
+- **G6 · "Copy as CSV" of failed rows.** Row errors come from `list_import_row_errors` (paged). *UI only.*
+
+## Trash — Partial
+Backed: `list_trash_tables`, `list_trash_rows`, `get_trash_row`, `restore_trash_row`.
+
+- **G7 · "Delete forever".** No purge endpoint. *API:* `purge_trash_row(trash_id)` (Superuser, POST). *Or CUT:* retention already purges.
+- **G8 · Restore pre-checks and "Restore both".** The prototype warns before restoring a row whose unique value or reference is taken. The server only refuses an id conflict (`restore_conflict`) and surfaces the database error otherwise. *API (small):* `check_trash_restore(trash_id)` returning unique/reference problems. *Or CUT:* show the server's error after the attempt; drop "Restore both".
+- List rows carry no row preview (`list_trash_rows` returns id/table/deleted_by/deleted_at); a label needs `get_trash_row` per row. *API:* include a short `label` in the list.
+
+## Health — Decide
+Backed: `admin_health` is a passthrough of `arc.health.check()`, whose shape each plugin decides.
+
+- **G9 · No common shape.** The page needs `summary`, `checks[]`, `metrics[]` per plugin. *Recommendation (API):* an admin-side normalizer that maps whatever a plugin's `health()` returns onto `{status, summary, checks, metrics}` (unknown shapes become one check), so nothing breaks while plugins adopt the richer form.
+- **G10 · "System" view** (database, queue lag, disk, version). Nothing provides it. *API:* a `system_status` endpoint. *Or CUT:* start with per-plugin cards only.
+- "Check now" is just a refetch.
+
+## Users — Partial
+Backed: `list_users` (role, q, paged), `create_user`, `update_profile`, `set_status` (with `locked_until`), `add_role`, `remove_role`, `set_password`, `list_sessions(email)`, `clear_sessions(email)`, `list_access_keys(email)`.
+
+- **G11 · Max sessions cannot be edited.** `create_user` takes it, `update_profile` does not. *API (small):* add `max_sessions` to `update_profile`.
+- **G12 · "Unlock now".** Works through `set_status(status, locked_until=None)`; verify it also resets `failed_login_count`. *PLUGIN (authn) if not.*
+
+## Roles — Partial
+Backed: `list_roles`, `create_role`, `update_role` (description only), `delete_role`, `count_users_by_role`, `list_users(role=)`, `add_role`, `remove_role`.
+
+- **G13 · "No key is scoped to it".** Access keys store `scopes` as a JSON array; `list_access_keys` has no scope filter and no per-role count. *API:* `count_keys_by_scope()` next to `count_users_by_role`.
+- **G14 · Rename.** Not offered by the API (a role name is referenced by users and keys). The prototype does not offer it either. No gap.
+
+## Sessions — Partial
+Backed: `list_sessions` (email, q), `revoke_session`, `clear_sessions`, `prune_sessions`. Session rows have `ip_address`, `user_agent`, `last_seen_at`, `expires_at`, `revoked_at`, `session_type`.
+
+- **G15 · State filter (active / expired / revoked) and "Online now".** `list_sessions` has no state filter. "Online" is derivable from `last_seen_at`. *API (small):* `state` filter on `list_sessions`.
+- **G16 · "Client" (browser/OS) and "Group by user".** Parse `user_agent` in the browser; group in the UI. *UI only.*
+
+## Access keys — Partial
+Backed: `list_access_keys`, `create_access_key` (scopes, label, `expires_in_days`), `revoke_access_key`, `clear_access_keys`, `prune_access_keys`.
+
+- **G17 · Rotate.** No endpoint; it is `create_access_key` with the same scopes and label, then `revoke_access_key` on the old prefix. Not atomic. *UI only,* or *API:* `rotate_access_key`.
+- **G18 · Status filter and "last used" ordering.** No status or order options on `list_access_keys`. *API (small):* `state` filter.
+
+## Jobs — Partial
+Backed: `list_scheduled_jobs` (cron entries plus last run), `list_job_log` (status, job_type, executor, task_name).
+
+- **G19 · "Run now" / "Run a task".** No endpoint enqueues a task. *API:* `run_task(task_name)` (needs lineup to expose enqueue-by-name). *Or CUT.*
+- **G20 · Filters by queue and worker, and free text on the log.** `list_job_log` has no `queue`/`claimed_by`/text filter. *API (small).* The "Next runs" cron helper is client-side.
+
+## Files — Partial
+Backed: `list_filer_files`, `delete_filer_file`, `/files/upload`, `list_filer_settings`/`set_filer_settings`, `get_filer_antivirus_status`, storages (`list`/`save`/`delete`/`test`/`set_default`).
+
+- **G21 · Rescan ("Scan again", "Check again").** No endpoint. *PLUGIN (filer):* `rescan_file`. *Or CUT.*
+- **G22 · Edit a file (rename, move folder, flip private/public).** No endpoint. *PLUGIN (filer).* *Or CUT:* upload and delete only.
+- **G23 · Scan status filter.** `list_filer_files` filters by status/storage/private/q, not scan result. *API (small).*
+
+## Settings — Partial
+Backed: `list_settings` (value, type, default, description, who edited the description), `set_setting`, `set_setting_description`, `reset_setting_description`. Secrets are never listed.
+
+- **G24 · "Why it's set" (who set the value, when).** `list_settings` reports who edited the *description*, not who set the *value*. *PLUGIN/kernel:* `arc.settings` would have to record value history. *Or CUT:* show the description editor only.
+- **G25 · Groups.** Not provided; derive from the key prefix (`authn_`, `filer_`). *UI only.*
+- Theme studio and "Your appearance" are local to the browser (and `_users.theme` for sign-in). No gap.
+
+---
+
+## Decisions needed
+1. **Cut now, build later?** Items I recommend cutting from the first release: G7 (Delete forever), G8 (restore pre-checks), G19 (Run now), G21–G22 (file rescan/edit), G24 (who set the value). Everything else is a small API addition.
+2. **Small API additions I can make in one pass** (all Superuser, list-style, tested like `views_api`): G1, G11, G13, G15, G18, G20, G23, G8's `label`.
+3. **Health:** per-plugin cards with the normalizer (G9) now; the system view (G10) after.
