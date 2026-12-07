@@ -1,4 +1,4 @@
-import { filesStore } from "../data/admin";
+import { useFileCounts } from "../data/files";
 import { useJobStats } from "../data/jobs";
 import { useJobCounts } from "../data/dataJobs";
 import type { Page } from "../data/workspace";
@@ -9,7 +9,7 @@ export interface NavBadge { n: string; tone: "accent" | "danger"; title: string 
 export function useNavBadges(): Partial<Record<Page, NavBadge>> {
   const jobCounts = useJobCounts().data?.counts;
   const jobStats = useJobStats().data;
-  const files = filesStore.use();
+  const fileCounts = useFileCounts().data;
   const out: Partial<Record<Page, NavBadge>> = {};
   if (jobCounts) {
     const live = jobCounts.Queued + jobCounts.Running;
@@ -18,7 +18,7 @@ export function useNavBadges(): Partial<Record<Page, NavBadge>> {
   }
   const failed = jobStats?.failed_24h ?? 0;
   if (failed) out.jobs = { n: String(failed), tone: "danger", title: `${failed} failed runs in the last 24 hours` };
-  const infected = files.filter((f) => f.status === "infected").length;
+  const infected = fileCounts?.by_status.infected ?? 0;
   if (infected) out.files = { n: String(infected), tone: "danger", title: `${infected} infected uploads` };
   return out;
 }

@@ -23,7 +23,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Sessions | Done | G15–G16 |
 | Access keys | Done | G17–G18 |
 | Jobs | Done | G19 cut, G20 built |
-| Files | Partial | G21–G23 |
+| Files | Done | G21–G22 cut, G23 built |
 | Settings | Partial | G24–G25 |
 
 ---
@@ -90,8 +90,8 @@ Backed: `list_scheduled_jobs` (cron entries plus recent runs), `get_job_stats`, 
 - **G19 · "Run now" / "Run a task".** No endpoint enqueues a task. *API:* `run_task(task_name)` (needs lineup to expose enqueue-by-name). *Or CUT.*
 - **G20 · Filters by queue and worker, and free text on the log.** `list_job_log` has no `queue`/`claimed_by`/text filter. *API (small).* The "Next runs" cron helper is client-side.
 
-## Files — Partial
-Backed: `list_filer_files`, `delete_filer_file`, `/files/upload`, `list_filer_settings`/`set_filer_settings`, `get_filer_antivirus_status`, storages (`list`/`save`/`delete`/`test`/`set_default`).
+## Files — Done
+Backed: `list_filer_files`, `count_filer_files`, `get_filer_file_url`, `get_filer_file_usage`, `delete_filer_file`, `/files/upload`, `list_filer_settings`/`set_filer_settings`, `get_filer_antivirus_status`, storages (`list`/`save`/`delete`/`test`/`set_default`).
 
 - **G21 · Rescan ("Scan again", "Check again").** No endpoint. *PLUGIN (filer):* `rescan_file`. *Or CUT.*
 - **G22 · Edit a file (rename, move folder, flip private/public).** No endpoint. *PLUGIN (filer).* *Or CUT:* upload and delete only.
@@ -145,3 +145,9 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
   - Cut: "Run now", "Run a task" and "Run again" (G19, nothing enqueues a task by name), the task description column (the schedule has none), and "Runs kept".
   - "Next up", the next five runs and the cron helper are computed in the page from the cron expression; all times are UTC.
   - The page polls every 5 s while a run is queued or running, and every 30 s otherwise (stats) so the badge stays fresh.
+- **Files ported (File Manager: Files, Storage, Settings).** Every list shows an icon for the kind of file (image, document, spreadsheet) and its extension, never the file itself, images included. The file is fetched only when someone asks: `get_filer_file_url` makes the link when Preview, Copy link or Download is pressed (a private file's link is signed then, with its lifetime in `expires_in`), and `list_filer_files` takes `with_urls=false` so a page of files signs nothing (the classic console still gets urls by default). Preview is offered only for the types the server serves inline (PNG, JPEG, GIF, WebP, PDF).
+  - `list_filer_files` gained `kind` (image / doc / sheet, by content type), `hide_deleted`, and uploader in `q`; `count_filer_files` feeds the type pills, the infected banner and the sidebar badge; `get_filer_file_usage` lists the rows whose FILE or MULTIFILE field points at a file (at most 20) for "Used in" and the delete warning.
+  - Cut: "Scan again" / "Check again" as a re-scan (G21; "Check again" only re-reads the scanner's status, which is a live check), editing a file's name, folder or access (G22), and the total size of a filtered list.
+  - Upload sends one file at a time to `/files/upload` (no progress bar: a plain fetch has none), checks type and size against the settings first, and takes an optional folder written the way the server wants it (`hr/contracts`, up to four levels, no leading slash). The allowed types are exact media types: `image/*` is not accepted by the server, and a list never set means the default list, which `list_filer_settings` now sends as `default`.
+  - Storage: local is built in (no row, no edit, no uploads switch). Crate takes an endpoint and one API key only; S3 takes a bucket and either both keys or neither. Secrets are only ever picked by name from `secret_keys`.
+  - Settings shows 8 of the `filer_*` keys, sends only the ones changed, and disables a key the server marks operator-only. The antivirus card also shows files waiting for a verdict and for how long.

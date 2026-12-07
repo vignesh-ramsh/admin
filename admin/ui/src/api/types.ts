@@ -375,6 +375,8 @@ export interface FilerSettingEntry {
   is_set: boolean;
   /** Can only be changed on the server (`arc settings set`), never from this console. */
   read_only?: boolean;
+  /** What an unset value means, where the server has one the form must show (the allowed content types). */
+  default?: string | null;
 }
 
 /** admin.list_filer_files() — a FilerFile row enriched with a ready-to-use
@@ -391,13 +393,31 @@ export interface FilerFileRow {
   checksum: string;
   private: boolean;
   path: string;
-  status: "pending" | "clean" | "infected" | "skipped" | "deleted";
+  status: FileStatus;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
   created_by: string | null;
   updated_by: string | null;
-  url: string | null;
+  /** Only when the list is asked for links (the classic console does); the File Manager asks for one file's link instead. */
+  url?: string | null;
+}
+export type FileStatus = "uploading" | "pending" | "clean" | "infected" | "skipped" | "deleted";
+export type FilerFilePage = CursorPage<FilerFileRow>;
+export interface FilerFileCounts {
+  by_status: Partial<Record<FileStatus, number>>;
+  by_kind: { image: number; doc: number; sheet: number };
+  files: number;
+  bytes: number;
+}
+export interface FilerFileUrl {
+  url: string;
+  private: boolean;
+  expires_in: number | null;
+}
+export interface FilerFileUsage {
+  rows: { table: string; field: string; id: string }[];
+  more: boolean;
 }
 
 /** admin.get_filer_antivirus_status() — a live connectivity check against
@@ -410,6 +430,9 @@ export interface FilerAntivirusStatus {
   scan_public: boolean;
   scan_private: boolean;
   available_engines: string[];
+  pending_scans: number;
+  oldest_pending_seconds: number | null;
+  max_scan_bytes: number;
 }
 
 /** The settings blob stored on a DataJob — shape depends on `direction`.

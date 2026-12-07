@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { ADMINS, CURRENT_USER, emailOf, rng } from "./db";
-import { getRows } from "./mock";
+import { ADMINS, emailOf } from "./db";
 import { NOW } from "../lib/format";
 
 /* Everything the Access, Data-jobs, Trash, File Manager, Jobs and
@@ -25,7 +24,6 @@ export function createStore<T>(init: () => T) {
 
 const T = NOW.getTime();
 const at = (minutesAgo: number) => new Date(T - minutesAgo * 60000).toISOString();
-const hex = (r: () => number, n: number) => Array.from({ length: n }, () => Math.floor(r() * 16).toString(16)).join("");
 let seq = 0;
 export const uid = (p = "id") => `${p}_${Date.now().toString(36)}${(++seq).toString(36)}`;
 
@@ -33,93 +31,6 @@ export const uid = (p = "id") => `${p}_${Date.now().toString(36)}${(++seq).toStr
 
 /** A page that links to a record of another page leaves its id here; the target page opens it. */
 export const focusStore = createStore<{ kind: "user" | "role" | "key" | "run"; id: string } | null>(() => null);
-
-/* ================= files & storage ================= */
-
-export type FileStatus = "pending" | "clean" | "infected" | "skipped" | "deleted";
-export interface FileRec {
-  id: string;
-  file_id: string;
-  storage: string;
-  storage_key: string;
-  original_filename: string;
-  content_type: string;
-  size_bytes: number;
-  checksum: string;
-  private: boolean;
-  path: string;
-  status: FileStatus;
-  created_at: string;
-  created_by: string;
-  dataUrl?: string;
-}
-const PRIVATE = /^(offer-letter|payslip|id-proof|contract)/;
-export const filesStore = createStore<FileRec[]>(() => {
-  const avatars = getRows("employee").filter((e) => e.avatar).slice(0, 8);
-  const base = getRows("_files").map((row, i): FileRec => {
-    const r = rng(5150 + i);
-    const name = String(row.filename);
-    const scan = String(row.scan_status ?? "Clean");
-    const fid = hex(r, 12);
-    return {
-      id: row.id, file_id: fid, storage: i % 5 === 0 ? "archive-s3" : "local", storage_key: `${name.split("-")[0]}/${fid.slice(0, 2)}/${fid}`, original_filename: name,
-      content_type: String(row.content_type ?? "application/octet-stream"), size_bytes: Number(row.size ?? 0), checksum: `sha256:${hex(r, 16)}…`,
-      private: PRIVATE.test(name), path: PRIVATE.test(name) ? "/hr/documents" : name.startsWith("invoice") || name.startsWith("price") ? "/crm/invoices" : name.startsWith("stock") ? "/inventory" : "/shared",
-      status: scan === "Infected" ? "infected" : scan === "Pending" ? "pending" : "clean",
-      created_at: i === 7 ? new Date(NOW.getTime() - 2 * 3600000).toISOString() : i === 12 ? new Date(NOW.getTime() - 4 * 60000).toISOString() : String(row.created_at),
-      created_by: String(row.created_by ?? ADMINS[0]),
-    };
-  });
-  const av = avatars.map((e, i): FileRec => {
-    const r = rng(6160 + i);
-    const fid = hex(r, 12);
-    return { id: uid("file"), file_id: fid, storage: "local", storage_key: `avatar/${fid.slice(0, 2)}/${fid}`, original_filename: String(e.avatar), content_type: "image/jpeg", size_bytes: 40000 + Math.floor(r() * 160000), checksum: `sha256:${hex(r, 16)}…`, private: false, path: "/hr/avatars", status: "clean", created_at: String(e.created_at), created_by: String(e.created_by) };
-  });
-  return [...av, ...base].sort((a, b) => b.created_at.localeCompare(a.created_at));
-});
-export function fileUsage(f: FileRec): { table: string; field: string; rowId: string; label: string }[] {
-  if (!f.original_filename.startsWith("avatar-")) return [];
-  return getRows("employee").filter((e) => e.avatar === f.original_filename).map((e) => ({ table: "employee", field: "avatar", rowId: e.id, label: String(e.full_name) }));
-}
-
-export interface StorageRec {
-  title: string;
-  kind: "local" | "s3" | "crate";
-  endpoint: string;
-  bucket: string;
-  region: string;
-  key_id_ref: string;
-  secret_ref: string;
-  redirect_always: boolean;
-  redirect_over_mb: number;
-  uploads_enabled: boolean;
-  built_in: boolean;
-}
-export const SECRET_KEYS = ["filer_s3_archive_key_id", "filer_s3_archive_secret", "filer_crate_eu_key_id", "filer_crate_eu_secret"];
-export const storagesStore = createStore<{ list: StorageRec[]; default: string }>(() => ({
-  default: "local",
-  list: [
-    { title: "local", kind: "local", endpoint: "/var/lib/arc/filer", bucket: "", region: "", key_id_ref: "", secret_ref: "", redirect_always: false, redirect_over_mb: 0, uploads_enabled: true, built_in: true },
-    { title: "archive-s3", kind: "s3", endpoint: "https://s3.ap-south-1.amazonaws.com", bucket: "acme-arc-archive", region: "ap-south-1", key_id_ref: "filer_s3_archive_key_id", secret_ref: "filer_s3_archive_secret", redirect_always: false, redirect_over_mb: 20, uploads_enabled: true, built_in: false },
-    { title: "crate-eu", kind: "crate", endpoint: "https://crate.eu-central.example.net", bucket: "arc-eu", region: "eu-central", key_id_ref: "filer_crate_eu_key_id", secret_ref: "filer_crate_eu_secret", redirect_always: true, redirect_over_mb: 0, uploads_enabled: false, built_in: false },
-  ],
-}));
-
-export interface FilerSettings {
-  scan_public: boolean;
-  scan_private: boolean;
-  clamav_socket: string;
-  max_upload_mb: number;
-  allowed_content_types: string[];
-  verify_content_type: boolean;
-  allow_public_uploads: boolean;
-  purge_after_days: number;
-}
-export const filerSettingsStore = createStore<FilerSettings>(() => ({
-  scan_public: true, scan_private: true, clamav_socket: "/run/clamav/clamd.ctl", max_upload_mb: 25,
-  allowed_content_types: ["image/*", "application/pdf", "text/csv", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-  verify_content_type: true, allow_public_uploads: false, purge_after_days: 30,
-}));
 
 /* ================= settings ================= */
 
@@ -170,23 +81,6 @@ export const settingGroup = (key: string) => key.split("_")[0];
 export const effectiveValue = (s: SettingRec): string => (s.value ?? (s.default === null ? "" : String(s.default)));
 export function setSetting(key: string, patch: Partial<SettingRec>) {
   settingsStore.set((xs) => xs.map((s) => (s.key === key ? { ...s, ...patch } : s)));
-  const s = settingsStore.get().find((x) => x.key === key);
-  if (!s || !("value" in patch)) return;
-  const v = effectiveValue(s);
-  if (key === "filer_max_upload_bytes") filerSettingsStore.set((f) => ({ ...f, max_upload_mb: Math.max(1, Math.round(Number(v) / 1048576)) }));
-  if (key === "filer_scan_public") filerSettingsStore.set((f) => ({ ...f, scan_public: v === "true" }));
-  if (key === "filer_purge_after_days") filerSettingsStore.set((f) => ({ ...f, purge_after_days: Number(v) }));
-}
-
-/** The File Manager edits the same filer_* keys the Settings page lists raw. */
-export function saveFilerSettings(next: FilerSettings) {
-  filerSettingsStore.set(next);
-  const raw: Record<string, string> = { filer_max_upload_bytes: String(next.max_upload_mb * 1048576), filer_scan_public: String(next.scan_public), filer_purge_after_days: String(next.purge_after_days) };
-  settingsStore.set((xs) => xs.map((s) => {
-    const v = raw[s.key];
-    if (v === undefined || v === effectiveValue(s)) return s;
-    return { ...s, value: v === String(s.default) ? null : v, updated_by: CURRENT_USER.name, updated_at: NOW.toISOString() };
-  }));
 }
 
 export { emailOf };

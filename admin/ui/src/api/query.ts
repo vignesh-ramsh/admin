@@ -61,5 +61,11 @@ export const keys = {
   scheduledJobs: ["scheduled-jobs"] as const,
   jobLog: (filter: unknown) => ["job-log", filter] as const,
   jobRun: (id: string) => ["job-run", id] as const,
+  filerFiles: (filter: unknown) => ["filer-files", filter] as const,
+  filerCounts: ["filer-counts"] as const,
+  filerUsage: (fileId: string) => ["filer-usage", fileId] as const,
+  filerSettings: ["filer-settings"] as const,
+  filerStorages: ["filer-storages"] as const,
+  filerAntivirus: ["filer-antivirus"] as const,
   keyOwner: (id: string) => ["key-owner", id] as const,
 };

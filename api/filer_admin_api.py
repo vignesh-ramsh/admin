@@ -25,7 +25,7 @@ believes it saved a credential is told it did not.
 
 import arc
 
-from admin._pagination import cursor_page
+from admin._pagination import all_of, cursor_page
 
 # key -> kind. Single source of truth for both what list_filer_settings()
 # reads and what set_filer_settings() is allowed to write — a key absent
@@ -81,6 +81,8 @@ _FILER_SECRET_KEYS: tuple[str, ...] = ()  # no filer setting is a secret any mor
 async def list_filer_settings() -> list[dict]:
     """One row per known filer_* setting, whether or not it has a value yet. Never a secret (the S3 credentials
     are not listed, not even as "configured")."""
+    from filer import content_types
+
     rows = []
     for key, kind in _FILER_SETTINGS.items():
         value = arc.settings.get(key)
@@ -90,6 +92,8 @@ async def list_filer_settings() -> list[dict]:
                 "kind": kind,
                 "value": value,
                 "is_set": value is not None,
+                # an allowed-types list that was never set means "the default list", which the form must show
+                "default": content_types.DEFAULT_ALLOWED_CONTENT_TYPES if key == "filer_allowed_content_types" else None,
                 # operator-only keys (filer_local_root) show here but can only be changed on the server
                 "read_only": arc.settings.is_operator_only(key),
             }
@@ -171,29 +175,41 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# What a file's content type says it is, for the type pills. One definition, used by the list and the counts.
+_IMAGE_SQL = "content_type ILIKE 'image/%'"
+_SHEET_SQL = "(content_type ILIKE '%sheet%' OR content_type ILIKE '%excel%' OR content_type ILIKE '%csv%')"
+_KIND_WHERE = {
+    "image": _IMAGE_SQL,
+    "sheet": f"(NOT {_IMAGE_SQL} AND {_SHEET_SQL})",
+    "doc": f"(NOT {_IMAGE_SQL} AND NOT {_SHEET_SQL})",
+}
+_KIND_CASE = f"CASE WHEN {_IMAGE_SQL} THEN 'image' WHEN {_SHEET_SQL} THEN 'sheet' ELSE 'doc' END"
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_filer_files(
     status: str | None = None,
     storage: str | None = None,
     private: bool | str | None = None,
     q: str | None = None,
+    kind: str | None = None,
+    hide_deleted: bool | str = False,
+    with_urls: bool | str = True,
     after: str | None = None,
     limit: int | str = 50,
 ) -> dict:
-    """Cursor-paginated — {rows, next_cursor, total} — every row enriched
-    with a ready-to-use `url` (signed if private, plain if public, null if
-    the file isn't currently servable). Superuser already sees the raw row
-    via the generic Data Browser (table="filerfile"); this is the same
-    data, purpose-shaped for a preview/download UI instead of a raw grid.
+    """Cursor-paginated — {rows, next_cursor, total}, newest first. Superuser already sees the raw row
+    via the generic Data Browser (table="filerfile"); this is the same data, purpose-shaped for a file list.
 
-    `status`/`storage`/`private` are plain equality filters (the Query
-    Engine's own `filters` dict, via admin._pagination.cursor_page). `q`
-    matches EITHER original_filename OR path (docs/admin-ui-ux-review.md
-    #5 — the Files tab used to have two separate boxes for these) — the
-    bounded Query Engine's `filters` dict is AND-only across columns with
-    no OR between two different fields, so only this one condition goes
-    through cursor_page's extra_where raw-SQL hook instead (arc.MD §3.4) —
-    still fully parameterized, no string-formatting of any caller value."""
+    `status`/`storage`/`private` are plain equality filters (the Query Engine's own `filters` dict, via
+    admin._pagination.cursor_page). `kind` is `image`, `doc` or `sheet`, by content type. `hide_deleted` leaves out
+    files marked deleted (unless `status` asks for them). `q` matches the file name, its folder or who uploaded it:
+    the Query Engine's `filters` dict is AND-only across columns with no OR between two different fields, so those
+    conditions go through cursor_page's extra_where raw-SQL hook instead (arc.MD §3.4), still fully parameterized.
+
+    `with_urls` (default true, which is what the classic console relies on) adds a ready-to-use `url` to every row:
+    signed if private, plain if public, null if the file can't be served. A list that only shows icons passes false
+    and asks for one file's link when it is needed (`get_filer_file_url`), so a page of files signs nothing."""
     filters: dict = {}
     if status:
         filters["status"] = status
@@ -202,10 +218,21 @@ async def list_filer_files(
     if private is not None and private != "":
         filters["private"] = _as_bool(private)
 
-    extra_where, extra_params = "", []
+    parts: list[tuple[str, list]] = []
     if q:
-        extra_where = "(original_filename ILIKE $1 ESCAPE '\\' OR path ILIKE $1 ESCAPE '\\')"
-        extra_params = [f"%{_escape_like(q)}%"]
+        parts.append(
+            (
+                "(original_filename ILIKE $1 ESCAPE '\\' OR path ILIKE $1 ESCAPE '\\' OR created_by ILIKE $1 ESCAPE '\\')",
+                [f"%{_escape_like(q)}%"],
+            )
+        )
+    if kind:
+        if kind not in _KIND_WHERE:
+            arc.relay.throw(f"kind must be one of {', '.join(_KIND_WHERE)}", code="invalid_kind")
+        parts.append((_KIND_WHERE[kind], []))
+    if _as_bool(hide_deleted) and not status:
+        parts.append(("status <> 'deleted'", []))
+    extra_where, extra_params = all_of(*parts)
 
     # limit arrives as a plain query-string string when this is called via
     # GET (relay's kwarg merging never coerces beyond that — the same
@@ -223,6 +250,8 @@ async def list_filer_files(
         extra_where=extra_where,
         extra_params=extra_params,
     )
+    if not _as_bool(with_urls):
+        return {"rows": rows, "next_cursor": next_cursor, "total": total}
     out = []
     for row in rows:
         url = (
@@ -232,6 +261,80 @@ async def list_filer_files(
         )
         out.append({**row, "url": url})
     return {"rows": out, "next_cursor": next_cursor, "total": total}
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_filer_files() -> dict:
+    """What the file list's pills and the sidebar badge show: `by_status` (every status, deleted included),
+    `by_kind` (image / doc / sheet, files not deleted) and the `files` and `bytes` held (not deleted)."""
+    rows = await arc.relay.sql(
+        f'SELECT status, {_KIND_CASE} AS kind, COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM "filerfile" GROUP BY 1, 2'
+    )
+    by_status: dict[str, int] = {}
+    by_kind = {"image": 0, "doc": 0, "sheet": 0}
+    files = held = 0
+    for r in rows:
+        n = int(r["n"])
+        by_status[r["status"]] = by_status.get(r["status"], 0) + n
+        if r["status"] != "deleted":
+            by_kind[r["kind"]] += n
+            files += n
+            held += int(r["bytes"])
+    return {"by_status": by_status, "by_kind": by_kind, "files": files, "bytes": held}
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def get_filer_file_url(file_id: str) -> dict:
+    """The link to open one file, made when it is asked for: `url` (signed if the file is private, the plain
+    permanent link if it is public), `private`, and `expires_in` in seconds (null for a public file). 404 for an
+    unknown file; 409 while it can't be served (still being scanned, infected, or deleted)."""
+    row = await arc.relay.get("filerfile", {"file_id": file_id}, ["file_id", "status", "private"])
+    if row is None:
+        arc.relay.throw("There is no such file.", status=404, code="not_found")
+    if row["status"] not in ("clean", "skipped"):
+        why = {
+            "pending": "It is still being scanned.",
+            "infected": "The scanner flagged it, so it is never served.",
+            "deleted": "It was deleted.",
+        }.get(row["status"], "It is not ready yet.")
+        arc.relay.throw(f"This file can't be opened. {why}", status=409, code="not_servable")
+    url = await arc.filer.sign_url(file_id)
+    return {
+        "url": url,
+        "private": bool(row["private"]),
+        "expires_in": arc.filer.default_link_ttl_seconds() if row["private"] else None,
+    }
+
+
+MAX_USAGE = 20
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def get_filer_file_usage(file_id: str) -> dict:
+    """The rows whose FILE or MULTIFILE field points at this file: `{rows: [{table, field, id}], more}` (at most
+    20; `more` when there are others). Deleting a file that is used leaves those rows with a missing file. Looks
+    only at tables that have been migrated; one query covers every such field."""
+    migrated = {r["table"] for r in await arc.relay.sql('SELECT DISTINCT "table" FROM "_field_registry"')}
+    selects: list[str] = []
+    for schema in arc.pgdb.schemas():
+        if schema.table not in migrated:
+            continue
+        for field in schema.fields:
+            if field.type == "FILE":
+                test = f'"{field.name}" = $1::text'
+            elif field.type == "MULTIFILE":
+                test = f'"{field.name}" @> jsonb_build_array(jsonb_build_object(\'fileid\', $1::text))'
+            else:
+                continue
+            # names come from registered schema files, never from the request
+            selects.append(f"SELECT '{schema.table}' AS \"table\", '{field.name}' AS field, id::text AS id FROM \"{schema.table}\" WHERE {test}")
+    if not selects:
+        return {"rows": [], "more": False}
+    rows = await arc.relay.sql(
+        " UNION ALL ".join(selects) + f" LIMIT {MAX_USAGE + 1}",
+        file_id,
+    )
+    return {"rows": [dict(r) for r in rows[:MAX_USAGE]], "more": len(rows) > MAX_USAGE}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

@@ -1,6 +1,15 @@
 import { call } from "./client";
 import type {
   AccessKeyPage,
+  FilerAntivirusStatus,
+  FilerFileCounts,
+  FilerFilePage,
+  FilerFileUrl,
+  FilerFileUsage,
+  FilerSettingEntry,
+  FilerStorageEntry,
+  FilerStorageTestResult,
+  FilerStoragesResponse,
   JobRun,
   JobRunPage,
   JobStats,
@@ -227,4 +236,26 @@ export const jobs = {
       { method: "GET" },
     ),
   run: (id: string) => call<JobRun>("get_job_run", { run_id: id }, { method: "GET" }),
+};
+
+export const filer = {
+  files: (p: { q?: string; kind?: string; status?: string; storage?: string; private?: boolean; after?: string | null; limit?: number }) =>
+    call<FilerFilePage>(
+      "list_filer_files",
+      // the list shows icons only: no link is made until someone opens or copies one file
+      { q: p.q?.trim() || null, kind: p.kind || null, status: p.status || null, storage: p.storage || null, private: p.private ?? null, hide_deleted: !p.status, with_urls: false, after: p.after ?? null, limit: p.limit ?? 50 },
+      { method: "GET" },
+    ),
+  counts: () => call<FilerFileCounts>("count_filer_files", {}, { method: "GET" }),
+  url: (fileId: string) => call<FilerFileUrl>("get_filer_file_url", { file_id: fileId }, { method: "GET" }),
+  usage: (fileId: string) => call<FilerFileUsage>("get_filer_file_usage", { file_id: fileId }, { method: "GET" }),
+  remove: (fileId: string) => call<{ ok: true }>("delete_filer_file", { file_id: fileId }),
+  settings: () => call<FilerSettingEntry[]>("list_filer_settings", {}, { method: "GET" }),
+  saveSettings: (values: Record<string, string | boolean>) => call<{ updated: string[] }>("set_filer_settings", { values }),
+  antivirus: () => call<FilerAntivirusStatus>("get_filer_antivirus_status", {}, { method: "GET" }),
+  storages: () => call<FilerStoragesResponse>("list_filer_storages", {}, { method: "GET" }),
+  saveStorage: (values: Partial<FilerStorageEntry>) => call<{ title: string; created: boolean }>("save_filer_storage", { values }),
+  deleteStorage: (title: string) => call<{ deleted: string }>("delete_filer_storage", { title }),
+  testStorage: (title: string) => call<FilerStorageTestResult>("test_filer_storage", { title }),
+  setDefaultStorage: (title: string) => call<{ default: string }>("set_default_filer_storage", { title }),
 };
