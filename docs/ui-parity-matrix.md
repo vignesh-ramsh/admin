@@ -22,7 +22,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Roles | Done | G13–G14 |
 | Sessions | Done | G15–G16 |
 | Access keys | Done | G17–G18 |
-| Jobs | Partial | G19–G20 |
+| Jobs | Done | G19 cut, G20 built |
 | Files | Partial | G21–G23 |
 | Settings | Partial | G24–G25 |
 
@@ -84,8 +84,8 @@ Backed: `list_access_keys`, `create_access_key` (scopes, label, `expires_in_days
 - **G17 · Rotate.** No endpoint; it is `create_access_key` with the same scopes and label, then `revoke_access_key` on the old prefix. Not atomic. *UI only,* or *API:* `rotate_access_key`.
 - **G18 · Status filter and "last used" ordering.** No status or order options on `list_access_keys`. *API (small):* `state` filter.
 
-## Jobs — Partial
-Backed: `list_scheduled_jobs` (cron entries plus last run), `list_job_log` (status, job_type, executor, task_name).
+## Jobs — Done
+Backed: `list_scheduled_jobs` (cron entries plus recent runs), `get_job_stats`, `list_job_log` (status, job_type, executor, task_name, queue, claimed_by, free text), `get_job_run`.
 
 - **G19 · "Run now" / "Run a task".** No endpoint enqueues a task. *API:* `run_task(task_name)` (needs lineup to expose enqueue-by-name). *Or CUT.*
 - **G20 · Filters by queue and worker, and free text on the log.** `list_job_log` has no `queue`/`claimed_by`/text filter. *API (small).* The "Next runs" cron helper is client-side.
@@ -141,3 +141,7 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
   - Rotate (G17) is `create_access_key` with the same owner, scopes and label, then `revoke_access_key` on the old prefix; if the revoke fails the dialog says the old key is still active. Revoking a key used in the last 24 hours asks for its label to be typed.
   - The owner picker searches active users; scopes offered are the owner's roles except Superuser, and the server still checks them.
   - `data/admin.ts` no longer holds sample users, roles, sessions or keys.
+- **Jobs ported.** Scheduled reads `list_scheduled_jobs`, which now returns each task's latest 12 runs of any kind (hand-queued runs count, not just the schedule's), so the run strip, last run, success rate and "failing" banner come from one call. The four tiles and the sidebar badge read `get_job_stats` (counts by status, runs and failures in the last 24 hours, manual runs, the latest failure, queue names). The log reads `list_job_log` in cursor pages with server-side filters (result, schedule or manual, worker, queue, task, free text over task and error), and a run opens from `get_job_run`.
+  - Cut: "Run now", "Run a task" and "Run again" (G19, nothing enqueues a task by name), the task description column (the schedule has none), and "Runs kept".
+  - "Next up", the next five runs and the cron helper are computed in the page from the cron expression; all times are UTC.
+  - The page polls every 5 s while a run is queued or running, and every 30 s otherwise (stats) so the badge stays fresh.

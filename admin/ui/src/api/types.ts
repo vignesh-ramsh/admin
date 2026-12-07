@@ -335,16 +335,6 @@ export interface SettingEntry {
   operator_only: boolean;
 }
 
-/** admin.list_scheduled_jobs() — live config (arc.lineup.scheduled_tasks())
- *  paired with the most recent Scheduler-triggered row from _job_log, if any. */
-export interface ScheduledJob {
-  task_name: string;
-  queue: string;
-  cron: string;
-  last_run_at: string | null;
-  last_status: "success" | "failed" | null;
-}
-
 /** admin.list_job_log() — one row per execution, regardless of whether it
  *  ran via relay's in-process fallback or a real lineup worker/scheduler. */
 export interface JobLogEntry {
@@ -611,4 +601,56 @@ export interface SchemaImpact {
   row_count: number;
   fields: Record<string, FieldImpact>;
   unique_together: Record<string, { duplicates: number; examples: string[] }>;
+}
+
+/* ---- Jobs ---- */
+export type RunStatus = "Queued" | "Running" | "success" | "failed";
+
+/** One execution in relay's job log. Not every column is set on every row: a queued run has no start yet. */
+export interface JobRun {
+  id: string;
+  task_name: string;
+  queue: string | null;
+  executor: "relay" | "lineup" | null;
+  job_type: "Scheduler" | "Task" | null;
+  queued_by: string | null;
+  status: RunStatus;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  queued_at: string | null;
+  request_id: string | null;
+  triggered_by: string | null;
+  task_id: string | null;
+  payload: unknown;
+  claimed_by: string | null;
+  lease_expires_at: string | null;
+}
+export type JobRunPage = CursorPage<JobRun>;
+
+export interface RecentRun {
+  id: string;
+  status: RunStatus;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+}
+/** admin.list_scheduled_jobs(): live config (arc.lineup.scheduled_tasks()) with each task's recent runs from _job_log. */
+export interface ScheduledJob {
+  task_name: string;
+  queue: string;
+  cron: string;
+  /** The task's latest runs of any kind, newest first (at most 12). */
+  recent_runs: RecentRun[];
+  last_run_at: string | null;
+  last_status: RunStatus | null;
+}
+export interface JobStats {
+  counts: Record<RunStatus, number>;
+  runs_24h: number;
+  failed_24h: number;
+  manual_24h: number;
+  latest_failed: { id: string; task_name: string } | null;
+  queues: string[];
 }

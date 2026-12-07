@@ -1,6 +1,10 @@
 import { call } from "./client";
 import type {
   AccessKeyPage,
+  JobRun,
+  JobRunPage,
+  JobStats,
+  ScheduledJob,
   CreatedKey,
   KeyCounts,
   SessionCounts,
@@ -211,4 +215,16 @@ export const accessKeys = {
     call<CreatedKey>("create_access_key", { email: p.email, scopes: p.scopes, label: p.label, expires_in_days: p.expiresInDays }),
   revoke: (keyPrefix: string) => call<{ ok: true }>("revoke_access_key", { key_prefix: keyPrefix }),
   prune: (olderThanDays: number) => call<{ ok: true; deleted: number }>("prune_access_keys", { older_than_days: olderThanDays }),
+};
+
+export const jobs = {
+  scheduled: () => call<ScheduledJob[]>("list_scheduled_jobs", {}, { method: "GET" }),
+  stats: () => call<JobStats>("get_job_stats", {}, { method: "GET" }),
+  log: (p: { q?: string; status?: string; jobType?: string; executor?: string; queue?: string; task?: string; after?: string | null; limit?: number }) =>
+    call<JobRunPage>(
+      "list_job_log",
+      { q: p.q?.trim() || null, status: p.status || null, job_type: p.jobType || null, executor: p.executor || null, queue: p.queue || null, task_name: p.task || null, after: p.after ?? null, limit: p.limit ?? 50 },
+      { method: "GET" },
+    ),
+  run: (id: string) => call<JobRun>("get_job_run", { run_id: id }, { method: "GET" }),
 };

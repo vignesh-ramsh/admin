@@ -121,49 +121,6 @@ export const filerSettingsStore = createStore<FilerSettings>(() => ({
   verify_content_type: true, allow_public_uploads: false, purge_after_days: 30,
 }));
 
-/* ================= background jobs ================= */
-
-export interface ScheduledRec { task_name: string; queue: string; cron: string; description: string }
-export interface LogRec { id: string; task_name: string; queue: string; executor: "relay" | "lineup"; job_type: "Scheduler" | "Task"; queued_by: string | null; status: "success" | "failed" | "running"; error: string | null; started_at: string; finished_at: string | null; duration_ms: number }
-
-export const scheduledStore = createStore<ScheduledRec[]>(() => [
-  { task_name: "filer.rescan_pending", queue: "maintenance", cron: "*/15 * * * *", description: "Re-scan uploads still waiting on antivirus." },
-  { task_name: "crm.sync_deals", queue: "default", cron: "0 * * * *", description: "Pull deal stages from the CRM webhook buffer." },
-  { task_name: "authn.prune_sessions", queue: "maintenance", cron: "0 3 * * *", description: "Delete sessions that expired more than 7 days ago." },
-  { task_name: "filer.purge_deleted", queue: "maintenance", cron: "30 2 * * *", description: "Remove soft-deleted files past their retention." },
-  { task_name: "admin.purge_trash", queue: "maintenance", cron: "45 2 * * *", description: "Permanently delete trash older than 30 days." },
-  { task_name: "inventory.reorder_report", queue: "reports", cron: "0 9 * * 1-5", description: "Email warehouses the items below reorder level." },
-  { task_name: "admin.prune_data_jobs", queue: "maintenance", cron: "0 4 * * 0", description: "Drop import/export logs older than 90 days." },
-  { task_name: "hr.accrue_leave", queue: "default", cron: "0 1 1 * *", description: "Credit monthly leave to every active employee." },
-  { task_name: "payroll.close_month", queue: "reports", cron: "0 18 28 * *", description: "Lock the month's payroll and generate payslips." },
-] as ScheduledRec[]);
-
-const TRACE = (task: string, msg: string) => `Traceback (most recent call last):\n  File "lineup/worker.py", line 212, in run_job\n    result = await fn(**kwargs)\n  File "${task.split(".")[0]}/tasks.py", line 48, in ${task.split(".")[1]}\n    ${msg.split(":")[0].includes("Timeout") ? "await db.execute(stmt)" : "raise TaskError(msg)"}\n${msg}`;
-export const logStore = createStore<LogRec[]>(() => {
-  const out: LogRec[] = [];
-  const r = rng(808);
-  const sched = scheduledStore.get();
-  const every: Record<string, number> = { "filer.rescan_pending": 15, "crm.sync_deals": 60, "authn.prune_sessions": 1440, "filer.purge_deleted": 1440, "admin.purge_trash": 1440, "inventory.reorder_report": 1440, "admin.prune_data_jobs": 10080, "hr.accrue_leave": 43200, "payroll.close_month": 43200 };
-  for (const s of sched) {
-    const step = every[s.task_name];
-    const n = Math.min(step < 60 ? 14 : step < 1440 ? 8 : step < 10080 ? 5 : 2, Math.ceil((60 * 24 * 14) / step));
-    for (let k = 0; k < n; k++) {
-      const start = 7 + k * step + Math.floor(r() * 3);
-      const fail = (s.task_name === "payroll.close_month" && k === 0) || (s.task_name === "crm.sync_deals" && k === 2) || (s.task_name === "filer.rescan_pending" && k === 5);
-      const dur = Math.floor((s.task_name.includes("report") || s.task_name.includes("close") ? 8000 : 300) + r() * (s.task_name.includes("close") ? 90000 : 4000));
-      const error = !fail ? null : s.task_name === "payroll.close_month" ? "payroll.errors.PeriodLocked: November 2026 is already locked by Priya Raman — unlock it before closing again." : s.task_name === "crm.sync_deals" ? "httpx.ConnectTimeout: crm-webhooks.internal:443 did not answer within 10s" : "filer.errors.ScannerUnavailable: clamd socket /run/clamav/clamd.ctl refused the connection";
-      out.push({ id: uid("run"), task_name: s.task_name, queue: s.queue, executor: s.queue === "reports" ? "lineup" : r() < 0.2 ? "relay" : "lineup", job_type: "Scheduler", queued_by: null, status: fail ? "failed" : "success", error: error && TRACE(s.task_name, error), started_at: at(start), finished_at: new Date(T - start * 60000 + dur).toISOString(), duration_ms: dur });
-    }
-  }
-  const manual: [string, string, number, boolean][] = [["admin.rebuild_search_index", "default", 50, false], ["hr.recalculate_balances", "default", 180, false], ["filer.rescan_pending", "maintenance", 300, false], ["crm.dedupe_customers", "default", 60 * 30, true]];
-  for (const [task, queue, min, fail] of manual) {
-    const dur = Math.floor(1500 + r() * 20000);
-    out.push({ id: uid("run"), task_name: task, queue, executor: "lineup", job_type: "Task", queued_by: ADMINS[Math.floor(r() * 5)], status: fail ? "failed" : "success", error: fail ? TRACE(task, "psycopg.errors.QueryCanceled: canceling statement due to statement timeout (30000 ms)") : null, started_at: at(min), finished_at: new Date(T - min * 60000 + dur).toISOString(), duration_ms: dur });
-  }
-  out.sort((a, b) => b.started_at.localeCompare(a.started_at));
-  return out;
-});
-
 /* ================= settings ================= */
 
 export interface SettingRec {

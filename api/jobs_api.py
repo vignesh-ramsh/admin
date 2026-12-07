@@ -21,34 +21,97 @@ import arc
 from admin._pagination import cursor_page
 
 
+#: How many of a task's latest runs `list_scheduled_jobs` returns with it (the page's run strip and chart).
+RECENT_RUNS = 12
+_WHEN = "COALESCE(finished_at, started_at, queued_at)"
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_scheduled_jobs() -> list[dict]:
-    """Every task currently carrying a cron schedule (live config, not
-    history), each paired with its own most recent Scheduler-triggered
-    execution from _job_log, if any. N here is always small (the number
-    of distinct scheduled jobs in the whole system) — a per-task lookup
-    is simpler than a single grouped query and entirely adequate at this
-    scale (docs/arc.MD §3.11's own "fetch and filter in Python" precedent,
-    authn's list-users --role)."""
+    """Every task currently carrying a cron schedule (live config, not history), each with its
+    `recent_runs`: its latest RECENT_RUNS executions of any kind (scheduled or queued by hand), newest
+    first, as {id, status, started_at, finished_at, duration_ms}. `last_run_at` / `last_status` are the
+    newest of them. All the runs come from ONE query for every task (a window over the log), not one
+    per task."""
     if not hasattr(arc, "lineup"):
         return []
-    out = []
-    for entry in arc.lineup.scheduled_tasks():
-        last = await arc.relay.list(
-            "_job_log",
-            fields=["finished_at", "status"],
-            filters={"task_name": entry["task_name"], "job_type": "Scheduler"},
-            order_by=["-finished_at"],
-            limit=1,
+    entries = arc.lineup.scheduled_tasks()
+    names = sorted({entry["task_name"] for entry in entries})
+    runs: dict[str, list[dict]] = {name: [] for name in names}
+    if names:
+        rows = await arc.relay.sql(
+            "SELECT id, task_name, status, started_at, finished_at, queued_at, duration_ms FROM ("
+            f"SELECT *, row_number() OVER (PARTITION BY task_name ORDER BY {_WHEN} DESC, id DESC) AS rn "
+            'FROM "_job_log" WHERE task_name = ANY($1::text[])) ranked WHERE rn <= $2 '
+            f"ORDER BY task_name, {_WHEN} DESC, id DESC",
+            names,
+            RECENT_RUNS,
         )
-        out.append(
-            {
-                **entry,
-                "last_run_at": last[0]["finished_at"] if last else None,
-                "last_status": last[0]["status"] if last else None,
-            }
-        )
-    return out
+        for row in rows:
+            runs[row["task_name"]].append(
+                {
+                    "id": str(row["id"]),
+                    "status": row["status"],
+                    "started_at": row["started_at"] or row["queued_at"],
+                    "finished_at": row["finished_at"],
+                    "duration_ms": row["duration_ms"],
+                }
+            )
+    return [
+        {
+            **entry,
+            "recent_runs": runs[entry["task_name"]],
+            "last_run_at": (runs[entry["task_name"]][0]["finished_at"] or runs[entry["task_name"]][0]["started_at"]) if runs[entry["task_name"]] else None,
+            "last_status": runs[entry["task_name"]][0]["status"] if runs[entry["task_name"]] else None,
+        }
+        for entry in entries
+    ]
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def get_job_stats() -> dict:
+    """What the Jobs page's tiles and filters need, from one scan of the log:
+      counts            {Queued, Running, success, failed: n} over everything the log still holds
+      runs_24h          runs that finished, or started, in the last 24 hours
+      failed_24h        of those, the failed ones
+      manual_24h        of those, the ones queued by hand or by another task (job_type "Task")
+      latest_failed     {id, task_name} of the newest failed run in the last 24 hours, or null
+      queues            every queue name the log has seen"""
+    since = arc.tz.ago(hours=24)
+    row = await arc.relay.sql_one(
+        "SELECT "
+        "count(*) FILTER (WHERE status = 'Queued') AS queued, "
+        "count(*) FILTER (WHERE status = 'Running') AS running, "
+        "count(*) FILTER (WHERE status = 'success') AS success, "
+        "count(*) FILTER (WHERE status = 'failed') AS failed, "
+        f"count(*) FILTER (WHERE {_WHEN} >= $1) AS runs_24h, "
+        f"count(*) FILTER (WHERE status = 'failed' AND {_WHEN} >= $1) AS failed_24h, "
+        f"count(*) FILTER (WHERE job_type = 'Task' AND {_WHEN} >= $1) AS manual_24h "
+        'FROM "_job_log"',
+        since,
+    )
+    latest = await arc.relay.sql_one(
+        f"SELECT id, task_name FROM \"_job_log\" WHERE status = 'failed' AND {_WHEN} >= $1 ORDER BY {_WHEN} DESC, id DESC LIMIT 1",
+        since,
+    )
+    queues = await arc.relay.sql('SELECT DISTINCT queue FROM "_job_log" WHERE queue IS NOT NULL ORDER BY queue')
+    return {
+        "counts": {"Queued": row["queued"], "Running": row["running"], "success": row["success"], "failed": row["failed"]},
+        "runs_24h": row["runs_24h"],
+        "failed_24h": row["failed_24h"],
+        "manual_24h": row["manual_24h"],
+        "latest_failed": {"id": str(latest["id"]), "task_name": latest["task_name"]} if latest else None,
+        "queues": [r["queue"] for r in queues],
+    }
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def get_job_run(run_id: str) -> dict:
+    """One execution, with every column (traceback, payload, worker, lease)."""
+    rows = await arc.relay.list("_job_log", fields=arc.relay.all_columns("_job_log"), filters={"id": run_id}, limit=1)
+    if not rows:
+        arc.relay.throw("no such run", status=404, code="not_found")
+    return rows[0]
 
 
 def _escape_like(value: str) -> str:
