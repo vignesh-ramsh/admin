@@ -79,7 +79,7 @@ async def list_data_jobs(
         schema,
         fields=arc.relay.all_columns(JOB_TABLE),  # type: ignore  # cursor_page wants list[str]; all_columns() is intentionally narrower (see arc/stubs.py)
         filters=filters or None,
-        order_by=("created_at", True),
+        order_by=("id", True),  # a system table has no created_at; its id is a UUIDv7, so newest first
         after=after,
         limit=limit,
         extra_where=extra_where,

@@ -70,7 +70,7 @@ def test_status_accepts_several_values_and_refuses_unknown_ones(monkeypatch):
     assert seen["filters"] == {"status": "Failed"}
     asyncio.run(module.list_data_jobs())
     assert seen["filters"] is None
-    assert seen["order_by"] == ("created_at", True)  # newest first
+    assert seen["order_by"] == ("id", True)  # newest first: the id is a UUIDv7
 
     for bad in ("Nope", "Queued,Nope", ","):
         with pytest.raises(Thrown):
@@ -155,3 +155,34 @@ def test_the_search_clause_runs_on_postgres(monkeypatch):
             await conn.close()
 
     asyncio.run(run())
+
+
+def test_the_real_job_schema_and_real_pagination_accept_the_page_query(monkeypatch):
+    """The fakes above would not notice a sort column the table does not have (created_at: a system table
+    declares only its own columns), which made every list call a 500. This runs the real cursor_page against
+    the real schema file, with only the database calls faked."""
+    from pgdb.model import load_schemas_dir
+
+    schemas = load_schemas_dir(API.parent / "schemas", plugin="admin")
+    schema = next(s for s in schemas if s.table == "_data_import_export_job")
+    sent = []
+
+    async def sql(query, *args):
+        sent.append(query)
+        return []
+
+    async def sql_val(query, *args):
+        return 0
+
+    async def relay_list(*a, **k):
+        return []
+
+    module = _load(monkeypatch, list=relay_list, sql=sql, sql_val=sql_val)
+    monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda table: schema, ref_columns=lambda: {}), raising=False)
+    monkeypatch.setattr(module, "arc", arc)
+    monkeypatch.setattr(arc.relay, "all_columns", lambda table: [f.name for f in schema.all_fields()], raising=False)
+
+    result = asyncio.run(module.list_data_jobs(status="Queued,Running", q="deal"))
+
+    assert result == {"rows": [], "next_cursor": None, "total": 0}
+    assert 'ORDER BY "id" DESC' in sent[-1]
