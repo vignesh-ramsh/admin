@@ -98,3 +98,24 @@ async def load_filerfile_row(token: str) -> dict:
     if row is None:
         arc.relay.throw("no such uploaded file", status=404, code="not_found")
     return row
+
+
+#: A delete this large is not offered an Undo, so its trash ids are not looked up.
+UNDO_MAX_ROWS = 1000
+
+
+async def trash_ids_for(table: str, ids: list[str]) -> dict[str, str]:
+    """{deleted row id: its newest un-restored `_trash` id}, for the rows a delete has just moved to `_trash`.
+
+    The soft delete is a database trigger, so the delete call itself cannot return these. Empty
+    when `ids` is empty or longer than UNDO_MAX_ROWS."""
+    if not ids or len(ids) > UNDO_MAX_ROWS:
+        return {}
+    rows = await arc.relay.sql(
+        'SELECT DISTINCT ON (snapshot->>\'id\') snapshot->>\'id\' AS row_id, id FROM _trash '
+        'WHERE "table" = $1 AND drop_type = \'Row\' AND restored_at IS NULL AND snapshot->>\'id\' = ANY($2::text[]) '
+        "ORDER BY snapshot->>'id', id DESC",
+        table,
+        [str(i) for i in ids],
+    )
+    return {r["row_id"]: str(r["id"]) for r in rows}

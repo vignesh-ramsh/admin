@@ -21,6 +21,7 @@ from admin._dataops import READ_ERRORS as _READ_ERRORS
 from admin._dataops import friendly as _friendly
 from admin._dataops import require_not_protected as _require_not_protected
 from admin._dataops import schema_or_throw as _schema_or_throw
+from admin._dataops import trash_ids_for as _trash_ids_for
 from admin._security import by_of, redact_row
 from admin._pagination import COUNT_CAP, _renumber, clamp_total, cursor_page
 
@@ -302,7 +303,7 @@ async def delete_row(table: str, id: str, identity=None) -> dict:
         await arc.relay.delete(table, id, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True}
+    return {"ok": True, "trash_ids": await _trash_ids_for(table, [id])}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -312,7 +313,7 @@ async def delete_rows(table: str, ids: list[str], identity=None) -> dict:
         await arc.relay.delete_many(table, ids, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True, "count": len(ids)}
+    return {"ok": True, "count": len(ids), "trash_ids": await _trash_ids_for(table, ids)}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -371,4 +372,4 @@ async def delete_rows_by_filter(table: str, filters: dict | None, search: list[s
         await arc.relay.delete_many(table, ids, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True, "count": len(ids)}
+    return {"ok": True, "count": len(ids), "trash_ids": await _trash_ids_for(table, ids)}

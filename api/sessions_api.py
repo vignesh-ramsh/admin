@@ -8,7 +8,7 @@ delete of already-inactive rows, mirroring the CLI exactly."""
 import arc
 
 from admin._security import by_of
-from admin._pagination import cursor_page
+from admin._pagination import all_of, cursor_page
 
 #: rows deleted per statement by prune_sessions
 _PRUNE_BATCH = 5_000
@@ -22,16 +22,41 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+#: A session counts as "online" when it was seen this recently.
+ONLINE_MINUTES = 5
+_STATES = ("active", "expired", "revoked", "online")
+
+
+def _state_clause(state: str | None) -> tuple[str, list]:
+    if not state:
+        return "", []
+    if state not in _STATES:
+        arc.relay.throw(f"state must be one of {', '.join(_STATES)}", code="bad_state")
+    now = arc.tz.utcnow()
+    if state == "revoked":
+        return "revoked_at IS NOT NULL", []
+    if state == "expired":
+        return "revoked_at IS NULL AND expires_at <= $1", [now]
+    if state == "active":
+        return "revoked_at IS NULL AND expires_at > $1", [now]
+    return "revoked_at IS NULL AND expires_at > $1 AND last_seen_at >= $2", [now, arc.tz.ago(minutes=ONLINE_MINUTES)]
+
+
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def list_sessions(
-    email: str | None = None, q: str | None = None, after: str | None = None, limit: int = 50
+    email: str | None = None,
+    q: str | None = None,
+    after: str | None = None,
+    limit: int = 50,
+    state: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
     other list endpoint now returns. `email` is an exact scope (a specific
     user's own sessions); `q` is the admin screen's free-text search — IP
     address, or the owning user's email — via the extra_where hook, since
     matching against another table's column has no Query Engine filter
-    operator (docs/arc.MD §3.4)."""
+    operator (docs/arc.MD §3.4). `state` narrows to one of active, expired, revoked,
+    or online (active and seen in the last ONLINE_MINUTES)."""
     filters = None
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
@@ -47,11 +72,12 @@ async def list_sessions(
             "\"user\" IN (SELECT id FROM \"_users\" WHERE email ILIKE $1 ESCAPE '\\'))"
         )
         extra_params = [pattern]
+    extra_where, extra_params = all_of((extra_where, extra_params), _state_clause(state))
 
     rows, next_cursor, total = await cursor_page(
         "_sessions",
         arc.pgdb.schema("_sessions"),
-        fields=["id", "user", "session_type", "expires_at", "revoked_at", "ip_address", "last_seen_at"],
+        fields=["id", "user", "session_type", "expires_at", "revoked_at", "ip_address", "user_agent", "last_seen_at"],
         filters=filters,
         order_by=("expires_at", True),
         after=after,
@@ -67,6 +93,7 @@ async def list_sessions(
             "expires_at": r["expires_at"].isoformat(),
             "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,
             "ip_address": r["ip_address"],
+            "user_agent": r["user_agent"],
             "last_seen_at": r["last_seen_at"].isoformat() if r["last_seen_at"] else None,
         }
         for r in rows

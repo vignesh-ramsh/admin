@@ -99,6 +99,18 @@ def _renumber(extra_where: str, offset: int) -> str:
     return _EXTRA_PARAM_RE.sub(lambda m: f"${int(m.group(1)) + offset}", extra_where)
 
 
+def all_of(*parts: tuple[str, list[Any]]) -> tuple[str, list[Any]]:
+    """Several extra_where conditions, each written with its own $1.. placeholders, as one (where, params)."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    for where, part_params in parts:
+        if not where:
+            continue
+        clauses.append(f"({_renumber(where, len(params))})")
+        params.extend(part_params)
+    return " AND ".join(clauses), params
+
+
 def keyset_predicate(
     sort_col: str,
     pk: str,

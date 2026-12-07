@@ -51,6 +51,11 @@ async def list_scheduled_jobs() -> list[dict]:
     return out
 
 
+def _escape_like(value: str) -> str:
+    """Same escaping every other admin search makes: a literal % or _ must not become a wildcard."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_job_log(
     status: str | None = None,
@@ -59,10 +64,18 @@ async def list_job_log(
     task_name: str | None = None,
     after: str | None = None,
     limit: int = 50,
+    queue: str | None = None,
+    claimed_by: str | None = None,
+    q: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
-    other list endpoint now returns."""
+    other list endpoint now returns. `queue` and `claimed_by` (the worker) are
+    exact matches; `q` is free text over the task name and the error."""
     filters: dict = {}
+    if queue:
+        filters["queue"] = queue
+    if claimed_by:
+        filters["claimed_by"] = claimed_by
     if status:
         filters["status"] = status
     if job_type:
@@ -75,6 +88,10 @@ async def list_job_log(
     # kwarg merging never coerces beyond that) — asyncpg rejects a numeric
     # STRING outright. Same bug/fix already applied to filer_api.py,
     # filer_admin_api.py, and audit_api.py this session.
+    extra_where, extra_params = "", []
+    if q:
+        extra_where = "(task_name ILIKE $1 ESCAPE '\\' OR error ILIKE $1 ESCAPE '\\')"
+        extra_params = [f"%{_escape_like(q)}%"]
     rows, next_cursor, total = await cursor_page(
         "_job_log",
         arc.pgdb.schema("_job_log"),
@@ -83,5 +100,7 @@ async def list_job_log(
         order_by=("finished_at", True),
         after=after,
         limit=int(limit),
+        extra_where=extra_where,
+        extra_params=extra_params,
     )
     return {"rows": rows, "next_cursor": next_cursor, "total": total}

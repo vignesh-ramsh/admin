@@ -244,9 +244,11 @@ async def update_profile(
     username: str | None = None,
     allowed_ips: list[str] | None = None,
     clear_username: bool = False,
+    max_sessions: int | None = None,
+    clear_max_sessions: bool = False,
     identity=None,
 ) -> dict:
-    """full_name/username/allowed_ips only — a separate, narrow endpoint
+    """full_name/username/allowed_ips/max_sessions only — a separate, narrow endpoint
     from set_status/add_role/remove_role/set_password on purpose, same
     reasoning as those already being split apart: each has its own shape
     of change and its own reason to exist independently.
@@ -269,6 +271,14 @@ async def update_profile(
         update["username"] = username
     if allowed_ips is not None:
         update["allowed_ips"] = _validate_allowed_ips(allowed_ips)
+    # Same convention as `username`: `clear_max_sessions` is how a caller removes the
+    # per-user limit (NULL, so the platform's own default applies); absence means unchanged.
+    if clear_max_sessions:
+        update["max_sessions"] = None
+    elif max_sessions is not None:
+        if max_sessions < 1:
+            arc.relay.throw("max_sessions must be at least 1", code="bad_max_sessions")
+        update["max_sessions"] = max_sessions
 
     try:
         await arc.relay.save("_users", update, by=by_of(identity))

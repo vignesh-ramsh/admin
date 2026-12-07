@@ -17,7 +17,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Schema Builder | Partial | G2–G4 |
 | Import / Export | Partial | G5–G6 |
 | Trash | Partial | G7–G8 |
-| Health | Decide | G9–G10 |
+| Health | Backend done | G9–G10 |
 | Users | Partial | G11–G12 |
 | Roles | Partial | G13–G14 |
 | Sessions | Partial | G15–G16 |
@@ -110,3 +110,11 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
 1. **Cut now, build later?** Items I recommend cutting from the first release: G7 (Delete forever), G8 (restore pre-checks), G19 (Run now), G21–G22 (file rescan/edit), G24 (who set the value). Everything else is a small API addition.
 2. **Small API additions I can make in one pass** (all Superuser, list-style, tested like `views_api`): G1, G11, G13, G15, G18, G20, G23, G8's `label`.
 3. **Health:** per-plugin cards with the normalizer (G9) now; the system view (G10) after.
+
+---
+
+## Decisions taken (2026-12-07)
+- **Cut from the first release:** G7, G8 (pre-checks and "Restore both"), G19, G21, G22, G24. The prototype's controls for them are removed, not stubbed.
+- **Built:** G1 (`trash_ids` on every delete), G8's `label`, G11 (`max_sessions` on `update_profile`), G12 (nothing needed: `set_status(Active)` already resets `failed_login_count` and `locked_until`), G13 (`count_keys_by_scope`), G15 (`state` on `list_sessions`, plus `user_agent` in the rows), G18 (`state` on `list_access_keys`), G20 (`queue`, `claimed_by`, `q` on `list_job_log`).
+- **G23 needed nothing:** `filerfile.status` already is the scan result (`pending`, `clean`, `infected`, `skipped`), and `list_filer_files` filters on it.
+- **Health:** the report format is fixed in [health-format.md](health-format.md). `admin_health_report` returns it for every capability, framework ones apart from plugins. pgdb, redix, relay, lineup, gateway and admin now report checks and metrics.

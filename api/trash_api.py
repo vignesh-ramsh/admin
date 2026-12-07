@@ -40,6 +40,12 @@ async def list_trash_tables() -> list[str]:
     return [r["table"] for r in rows]
 
 
+#: What a deleted row is called in the list: the first of these its snapshot has a value for
+#: (the same names the Data Browser prefers for a row's title), else null.
+_LABEL_FIELDS = ("full_name", "name", "company", "title", "contact_name", "filename", "email")
+_LABEL_SQL = "COALESCE(" + ", ".join(f"NULLIF(snapshot->>'{name}', '')" for name in _LABEL_FIELDS) + ")"
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_trash_rows(table: str | None = None, after: str | None = None, limit: int = 50) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
@@ -68,7 +74,7 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
     where_clause = f"WHERE {' AND '.join(where)}"
     params.append(limit + 1)
     query = (
-        f'SELECT id, "table", deleted_by, deleted_at FROM _trash {where_clause} '
+        f'SELECT id, "table", deleted_by, deleted_at, {_LABEL_SQL} AS label FROM _trash {where_clause} '
         f"ORDER BY id DESC LIMIT ${len(params)}"
     )
     fetched = await arc.relay.sql(query, *params)
@@ -82,6 +88,7 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
             "table": r["table"],
             "deleted_by": r["deleted_by"],
             "deleted_at": r["deleted_at"].isoformat(),
+            "label": r["label"],
         }
         for r in page_rows
     ]

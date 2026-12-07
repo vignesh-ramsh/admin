@@ -10,7 +10,7 @@ import arc
 from pgdb.validation import ValidationError
 
 from admin._security import by_of, has_roles_subset, new_access_key
-from admin._pagination import cursor_page
+from admin._pagination import all_of, cursor_page
 
 
 def _escape_like(value: str) -> str:
@@ -21,16 +21,55 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+#: A key counts as "expiring" when it ends within this many days.
+EXPIRING_DAYS = 7
+_STATES = ("active", "expiring", "expired", "revoked")
+
+
+def _state_clause(state: str | None) -> tuple[str, list]:
+    if not state:
+        return "", []
+    if state not in _STATES:
+        arc.relay.throw(f"state must be one of {', '.join(_STATES)}", code="bad_state")
+    now = arc.tz.utcnow()
+    if state == "revoked":
+        return "revoked_at IS NOT NULL", []
+    if state == "expired":
+        return "revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= $1", [now]
+    if state == "active":
+        return "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)", [now]
+    return "revoked_at IS NULL AND expires_at > $1 AND expires_at <= $2", [now, arc.tz.add(days=EXPIRING_DAYS)]
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_keys_by_scope() -> dict:
+    """{scope: live_key_count} across EVERY key that can still be used (not revoked, not expired).
+    Roles' delete check uses it ("no key is scoped to it"). Same one-grouped-query approach as
+    count_users_by_role, for the same reason."""
+    rows = await arc.relay.sql(
+        'SELECT scope, count(*) AS keys FROM "_access_keys", '
+        "jsonb_array_elements_text(CASE WHEN jsonb_typeof(scopes) = 'array' THEN scopes ELSE '[]'::jsonb END) AS scope "
+        "WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1) GROUP BY scope",
+        arc.tz.utcnow(),
+    )
+    return {row["scope"]: row["keys"] for row in rows}
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_access_keys(
-    email: str | None = None, q: str | None = None, after: str | None = None, limit: int = 50
+    email: str | None = None,
+    q: str | None = None,
+    after: str | None = None,
+    limit: int = 50,
+    state: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
     other list endpoint now returns. `email` is an exact scope (a specific
     user's own keys); `q` is the admin screen's free-text search — label,
     key prefix, or the owning user's email — via the extra_where hook,
     since matching against another table's column has no Query Engine
-    filter operator (docs/arc.MD §3.4)."""
+    filter operator (docs/arc.MD §3.4). `state` narrows to one of active, expiring (active and
+    ending within EXPIRING_DAYS), expired or revoked."""
     filters = None
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
@@ -46,6 +85,7 @@ async def list_access_keys(
             "\"user\" IN (SELECT id FROM \"_users\" WHERE email ILIKE $1 ESCAPE '\\'))"
         )
         extra_params = [pattern]
+    extra_where, extra_params = all_of((extra_where, extra_params), _state_clause(state))
 
     rows, next_cursor, total = await cursor_page(
         "_access_keys",

@@ -72,8 +72,14 @@ class AdminProvider:
         `plugins/<name>/<name>/` schema paths) is keyed by plugin name."""
         return sorted({cap.plugin for cap in self._kernel.capabilities().values()})
 
+    async def collect_health(self) -> dict:
+        """Every capability's health(), normalised (admin._health), for admin_health_report."""
+        from admin import _health
+
+        return await _health.collect(self._kernel)
+
     async def health(self) -> dict:
-        return {"ok": True}
+        return {"ok": True, "summary": "Admin API and web UI.", "checks": [{"label": "API", "status": "ok", "detail": "Serving requests"}]}
 
 
 def register(kernel: Any) -> None:
