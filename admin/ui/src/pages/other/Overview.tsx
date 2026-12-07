@@ -11,6 +11,7 @@ import { Badge } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
 import { CodeBlock } from "../../ui/Code";
 import { rel } from "../kit";
+import { loadError } from "@/api/errors";
 
 /* Health shows two things: the framework's own services, then what each plugin says about itself.
    Both come from one report (admin_health_report, format in docs/health-format.md). This page never
@@ -92,7 +93,7 @@ export function Overview() {
             <CircleX size={18} className="mt-0.5 shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="font-medium">The health report could not be loaded.</p>
-              <p className="mt-0.5 break-words text-[12.5px]">{query.error instanceof Error ? query.error.message : "Unknown error"}</p>
+              <p className="mt-0.5 break-words text-[12.5px]">{loadError(query.error)}</p>
             </div>
             <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>Try again</Button>
           </div>

@@ -30,8 +30,10 @@ from admin._views import (
 _TABLE = "_table_views"
 _FIELDS = ["id", "table", "name", "scope", "owner", "query", "is_default", "position"]
 _SCOPES = ("personal", "shared")
-#: Upper bound on rows read per list: one owner's views plus the shared ones for one table.
-_READ_LIMIT = 500
+#: One table's views are few (MAX_VIEWS_PER_OWNER_AND_TABLE per owner), so they are read whole. A number
+#: here must stay under the project's `relay_list_max_limit` (100 by default in some projects), or every
+#: call fails with a 500 -- which is how this used to read 500 and broke the Data Browser.
+_READ_LIMIT = None
 
 
 def _email(identity) -> str:

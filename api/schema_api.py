@@ -618,7 +618,11 @@ async def list_schema_workspace() -> dict:
                 except (OSError, ValueError) as exc:
                     _logger.warning("schema workspace: skipped %s/%s/%s.json: %s", plugin, kind, stem, exc)
                     continue
-                table = slugify_table_name(stem)
+                # Same rule the loaders use: a leading underscore survives only for a "system" schema, and a
+                # patch resolves to whatever table already exists. Without it `_users` reads as `users`,
+                # is not found in the registry, and shows as "not migrated" while it is.
+                system = kind == "patches" or bool(isinstance(content, dict) and content.get("system"))
+                table = slugify_table_name(stem, system=system)
                 files.append(
                     {
                         "plugin": plugin,

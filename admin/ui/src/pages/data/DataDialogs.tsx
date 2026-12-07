@@ -13,6 +13,7 @@ import { Segmented } from "../../ui/Tabs";
 import { coerce, FieldControl, validateValue } from "./cells";
 import { useToast } from "../../ui/Toast";
 import type { TableInfo } from "../../data/tables";
+import { actionError } from "@/api/errors";
 
 export type ExportScope = "view" | "selected" | "all";
 
@@ -93,7 +94,7 @@ export function ImportDialog({ table, fields, onClose, onStarted }: { table: Tab
       setMatchOn(keyFields.filter((f) => Object.values(m).includes(f.name)).slice(0, 1).map((f) => f.name));
       setStep("map");
     } catch (e) {
-      toast.error("Could not read the file", (e as Error).message);
+      toast.error("Could not read the file", actionError(e));
     } finally {
       setBusy(false);
     }
@@ -112,7 +113,7 @@ export function ImportDialog({ table, fields, onClose, onStarted }: { table: Tab
       });
       onStarted(job);
     } catch (e) {
-      toast.error("Could not start the import", (e as Error).message);
+      toast.error("Could not start the import", actionError(e));
       setBusy(false);
     }
   };

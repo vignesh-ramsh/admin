@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronDown, Download, FileCode2, Lock, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, ChevronDown, Download, FileCode2, Lock, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
 import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from "@/api/endpoints";
 import { keys } from "@/api/query";
 import type { Row, SchemaField, TableMeta } from "@/api/types";
@@ -28,6 +28,7 @@ import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, type ExportSc
 import { EMPTY_QUERY, queryKey, queryOfView, requestOf, subtitleField, titleField, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
 import { TableExplorer } from "./TableExplorer";
+import { actionError, loadError } from "@/api/errors";
 
 const ALL_ROWS = { id: "all", name: "All rows" } as const;
 
@@ -40,13 +41,13 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
+const errorText = actionError;
 
 /* The page: resolves which table the address bar names, then hands the table
    to TableView (keyed by table, so filters, selection and scroll never leak
    from one table into the next). */
 export function DataBrowser() {
-  const { dataTable } = useWorkspace();
+  const { dataTable, go } = useWorkspace();
   const navigate = useNavigate();
   const list = useTableList();
   const current = useTable(dataTable);
@@ -61,10 +62,12 @@ export function DataBrowser() {
   return (
     <Frame tables={list.items} active={dataTable}>
       {(tablesButton) => {
-        if (list.error) return <Message icon={<SearchX size={20} />} title="Could not load the tables" detail={list.error.message} action={<Button onClick={() => list.refetch()}>Retry</Button>} />;
-        if (list.loading || !dataTable) return <Message title="Loading tables…" />;
+        if (list.error) return <Message icon={<SearchX size={20} />} title="Could not load the tables" detail={loadError(list.error)} action={<Button onClick={() => list.refetch()}>Retry</Button>} />;
+        if (list.loading) return <Message title="Loading tables…" />;
+        if (!list.items.length) return <Message icon={<Table2 size={22} />} title="No tables yet" detail="A table shows up here once a schema has been migrated. Create one in the Schema Builder, then apply it." action={<Button variant="primary" icon={<FileCode2 size={14} />} onClick={() => go("schema")}>Open Schema Builder</Button>} />;
+        if (!dataTable) return <Message title="Opening a table…" />;
         if (!current.listed) return <Message icon={<SearchX size={20} />} title={`No table called “${dataTable}”`} detail="It may have been renamed or removed. Pick another from the list." />;
-        if (current.error) return <Message icon={<SearchX size={20} />} title="Could not load this table" detail={current.error.message} action={<Button onClick={() => current.refetch()}>Retry</Button>} />;
+        if (current.error) return <Message icon={<SearchX size={20} />} title="Could not load this table" detail={loadError(current.error)} action={<Button onClick={() => current.refetch()}>Retry</Button>} />;
         if (!current.table) return <Message title="Loading…" />;
         return <TableView key={current.table.table} table={current.table} metas={list.metas} tablesButton={tablesButton} />;
       }}
@@ -490,6 +493,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                 </button>
               );
             })}
+            {viewsQuery.isError && <button type="button" onClick={() => void viewsQuery.refetch()} className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-warning hover:bg-active" title="Saved views could not be loaded. Click to try again."><AlertCircle size={13} />Saved views unavailable · Retry</button>}
             <IconButton ref={viewMenuBtn} size="xs" label="View actions" icon={<MoreVertical size={14} />} onClick={() => setViewMenu((v) => !v)} />
             {viewDirty && (
               <span className="ml-1 flex shrink-0 items-center gap-1">
@@ -537,7 +541,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
           <div className="relative flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
               {rowsQuery.isError ? (
-                <Message icon={<SearchX size={20} />} title="Could not load rows" detail={errorText(rowsQuery.error)} action={<Button onClick={() => void rowsQuery.refetch()}>Retry</Button>} />
+                <Message icon={<SearchX size={20} />} title="Could not load rows" detail={loadError(rowsQuery.error)} action={<Button onClick={() => void rowsQuery.refetch()}>Retry</Button>} />
               ) : rowsQuery.isPending || !ready ? (
                 <Message title="Loading rows…" />
               ) : rows.length === 0 ? (
@@ -637,7 +641,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
               onEditSchema={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}
             />
           ) : rowQuery.isError ? (
-            <div className="p-6"><Message icon={<SearchX size={20} />} title="Could not open this row" detail={errorText(rowQuery.error)} action={<Button onClick={closePanel}>Close</Button>} /></div>
+            <div className="p-6"><Message icon={<SearchX size={20} />} title="Could not open this row" detail={loadError(rowQuery.error)} action={<Button onClick={closePanel}>Close</Button>} /></div>
           ) : (
             <div className="p-6 text-[13px] text-text-faint">Loading…</div>
           )}

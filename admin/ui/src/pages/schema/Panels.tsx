@@ -5,7 +5,6 @@ import { cn } from "../../lib/cn";
 import { typeSummary } from "../../lib/fieldTypes";
 import { formatNumber, plural } from "../../lib/format";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
-import { ApiError } from "@/api/client";
 import { keys } from "@/api/query";
 import { schemaFiles as schemaApi } from "@/api/endpoints";
 import type { MigrationOp, SchemaImpact } from "@/api/types";
@@ -20,6 +19,7 @@ import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { TypeTile } from "./FieldList";
 import { lineDiff, toDisk, type Issue } from "./logic";
+import { actionError } from "@/api/errors";
 
 /* ================= Indexes & constraints ================= */
 
@@ -269,7 +269,7 @@ const OP_ICON: Record<string, typeof Plus> = {
 
 type Phase = "review" | "running" | "done";
 const STEPS = ["Write the schema file", "Migrate the database", "Reload the schema"];
-const errorText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong.");
+const errorText = actionError;
 
 export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse }: {
   file: SchemaFile;

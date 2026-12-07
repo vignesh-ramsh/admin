@@ -87,7 +87,7 @@ export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, o
             </div>
           );
         })}
-        {groups.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-text-faint">No table matches “{q}”.</p>}
+        {groups.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-text-faint">{q ? <>No table matches “{q}”.</> : "No tables yet."}</p>}
       </div>
     </div>
   );

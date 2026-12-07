@@ -1,0 +1,101 @@
+"""Two reads the new UI makes on every page load, and how they behaved on a real project:
+
+* list_views read with a limit above the project's `relay_list_max_limit`, so relay refused it and every
+  Data Browser table answered 500.
+* list_schema_workspace looked a `"system": true` schema up without its leading underscore, so `_users`
+  and the other system tables never matched the field registry and were shown as "not migrated".
+"""
+
+import asyncio
+import importlib
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import arc
+
+API = Path(__file__).resolve().parent.parent / "api"
+RELAY_MAX_LIMIT = 100  # what the project that showed the bug has configured
+
+
+class Thrown(Exception):
+    pass
+
+
+def _throw(message, **kw):
+    raise Thrown(message)
+
+
+class _QueryError(Exception):
+    pass
+
+
+def _relay(**extra):
+    return SimpleNamespace(throw=_throw, QueryError=_QueryError, whitelist=lambda **kw: (lambda f: f), **extra)
+
+
+@pytest.fixture
+def api(monkeypatch):
+    monkeypatch.setattr(arc, "relay", _relay(), raising=False)
+    monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(f"_t_ui_{name}", API / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    return load
+
+
+def test_list_views_never_asks_relay_for_more_than_it_allows(api, monkeypatch):
+    views = api("views_api")
+    asked = []
+
+    async def relay_list(table, *, filters=None, fields=None, limit=20, **kw):
+        asked.append(limit)
+        if limit is not None and limit > RELAY_MAX_LIMIT:
+            raise _QueryError(f"limit {limit} exceeds the maximum of {RELAY_MAX_LIMIT} allowed")
+        return []
+
+    monkeypatch.setattr(arc, "relay", _relay(list=relay_list), raising=False)
+    monkeypatch.setattr(views, "schema_or_throw", lambda table: SimpleNamespace(table=table))
+    monkeypatch.setattr(views, "builtin_views", lambda schema: [])
+
+    result = asyncio.run(views.list_views("employee", identity=SimpleNamespace(email="a@b.c")))
+
+    assert result["views"] == []
+    assert asked, "list_views should have read the table's saved views"
+    assert all(limit is None or limit <= RELAY_MAX_LIMIT for limit in asked)
+
+
+def test_a_system_table_is_applied_when_the_registry_knows_it(api, tmp_path, monkeypatch):
+    from admin import _paths
+
+    root = tmp_path / "plugins"
+    (root / "demo" / "schemas").mkdir(parents=True)
+    (root / "demo" / "patches").mkdir()
+    monkeypatch.setattr(_paths, "PLUGINS_ROOT", root)
+    field = {"id": "AA01", "name": "code", "type": "STRING", "length": 5, "unique": True}
+    (root / "demo" / "schemas" / "_secret.json").write_text(json.dumps({"system": True, "fields": [field]}))
+    (root / "demo" / "schemas" / "Plain.json").write_text(json.dumps({"fields": [field]}))
+    (root / "demo" / "schemas" / "Waiting.json").write_text(json.dumps({"fields": [field]}))
+    (root / "demo" / "patches" / "_secret.json").write_text(json.dumps({"fields": []}))
+
+    async def sql(query, *args):
+        return [{"table": "_secret"}, {"table": "plain"}]
+
+    monkeypatch.setattr(arc, "relay", _relay(sql=sql), raising=False)
+    monkeypatch.setattr(arc, "admin", SimpleNamespace(list_installed_plugins=lambda: ["demo"]), raising=False)
+    schema_api = api("schema_api")
+
+    files = asyncio.run(schema_api.list_schema_workspace())["files"]
+    applied = {(f["kind"], f["name"]): f["applied"] for f in files}
+
+    assert applied[("schemas", "_secret")] is True  # `_secret`, not `secret`
+    assert applied[("schemas", "Plain")] is True
+    assert applied[("schemas", "Waiting")] is False  # genuinely not migrated
+    assert applied[("patches", "_secret")] is True  # a patch resolves to the existing system table

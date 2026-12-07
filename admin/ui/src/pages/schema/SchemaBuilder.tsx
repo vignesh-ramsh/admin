@@ -29,12 +29,13 @@ import { FileExplorer, NewFileDialog, type FileEntry } from "./Files";
 import { IndexesPanel, JsonPanel, RelationsPanel, ReviewDialog } from "./Panels";
 import { parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
 import { deriveRows, extractFields, type Row } from "./rows";
+import { actionError, loadError } from "@/api/errors";
 
 /* Drafts live in localStorage per file, so a half-finished schema
    survives a reload, a page switch, or a closed laptop. Nothing is written to
    the plugin's schema file until Review & apply. */
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
+const errorText = actionError;
 
 type Draft = { file: SchemaFile; isNew?: boolean };
 type Doc = { file: SchemaFile; rows: Row[] };
@@ -81,7 +82,7 @@ export function SchemaBuilder() {
         <AlertCircle size={18} className="mt-0.5 shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="font-medium">The schema files could not be read.</p>
-          <p className="mt-0.5 break-words text-[12.5px]">{ws.error.message}</p>
+          <p className="mt-0.5 break-words text-[12.5px]">{loadError(ws.error)}</p>
         </div>
         <Button size="sm" variant="secondary" onClick={ws.reload}>Try again</Button>
       </div>
