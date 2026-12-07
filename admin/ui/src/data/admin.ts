@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { ADMINS, CURRENT_USER, emailOf, rng, sampleRow, type Row } from "./db";
+import { ADMINS, CURRENT_USER, emailOf, rng, type Row } from "./db";
 import { getRows, setRows } from "./mock";
 import { NOW } from "../lib/format";
 
@@ -188,40 +188,6 @@ export function keyState(k: AccessKeyRec): KeyState {
   if (!k.expires_at) return "active";
   const left = new Date(k.expires_at).getTime() - T;
   return left < 0 ? "expired" : left < 14 * 86400000 ? "expiring" : "active";
-}
-
-/* ================= trash ================= */
-
-export interface TrashRec { id: string; table: string; row: Row; deleted_by: string; deleted_at: string }
-export const TRASH_DAYS = 30;
-export const trashStore = createStore<TrashRec[]>(() => {
-  const seed: [string, number, number, string][] = [
-    ["employee", 0, 35, ADMINS[1]], ["deal", 0, 50, ADMINS[2]], ["deal", 1, 52, ADMINS[2]], ["stock_move", 0, 60 * 3, ADMINS[3]],
-    ["customer", 0, 60 * 20, ADMINS[2]], ["leave_request", 0, 60 * 26, ADMINS[1]], ["leave_request", 1, 60 * 27, ADMINS[1]],
-    ["product", 0, 60 * 24 * 3, ADMINS[3]], ["employee", 1, 60 * 24 * 4, ADMINS[0]], ["stock_move", 1, 60 * 24 * 6, ADMINS[3]],
-    ["employee", 2, 60 * 24 * 12, ADMINS[1]], ["department", 0, 60 * 24 * 19, ADMINS[0]], ["customer", 1, 60 * 24 * 26, ADMINS[4]], ["product", 1, 60 * 24 * 28.5, ADMINS[3]],
-  ];
-  const recs = seed.flatMap(([table, k, min, by]) => {
-    const row = sampleRow(table, k);
-    return row ? [{ id: uid("tr"), table, row, deleted_by: by, deleted_at: at(min) }] : [];
-  });
-  // Two realistic snags for restore to catch: an employee whose department
-  // was deleted too, and a product whose SKU has since been reused.
-  const dept = recs.find((r) => r.table === "department");
-  const emp = recs.filter((r) => r.table === "employee")[2];
-  if (dept && emp) emp.row = { ...emp.row, department: dept.row.id };
-  const prod = recs.filter((r) => r.table === "product")[1];
-  const live = getRows("product")[4];
-  if (prod && live) prod.row = { ...prod.row, sku: live.sku };
-  return recs;
-});
-export function trashRows(table: string, rows: Row[]) {
-  const recs = rows.map((row) => ({ id: uid("tr"), table, row, deleted_by: CURRENT_USER.name, deleted_at: NOW.toISOString() }));
-  trashStore.set((t) => [...recs, ...t]);
-  return recs.map((r) => r.id);
-}
-export function untrash(ids: string[]) {
-  trashStore.set((t) => t.filter((x) => !ids.includes(x.id)));
 }
 
 /* ================= files & storage ================= */

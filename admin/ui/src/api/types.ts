@@ -471,6 +471,15 @@ export interface TrashRow {
   label?: string | null;
 }
 
+/** admin.list_trash_rows(): newest-deleted first, cursor-paged. `retention_days` is how long a deleted row stays
+ *  restorable (relay's `trash_retention_days`); 0 means it is never purged. */
+export interface TrashPage {
+  rows: TrashRow[];
+  next_cursor: string | null;
+  total: number;
+  retention_days: number;
+}
+
 /** admin.get_trash_row() — TrashRow plus the full pre-delete row snapshot. */
 export interface TrashRowDetail extends TrashRow {
   drop_type: string;

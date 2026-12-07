@@ -22,11 +22,26 @@ restored, it's just gone from Trash, not merely marked recovered."""
 from __future__ import annotations
 
 import arc
+from asyncpg.exceptions import ForeignKeyViolationError, UniqueViolationError
 from pgdb.model import SchemaError
 
 from admin._pagination import PaginationError, decode_cursor, encode_cursor
 
 _DROP_TYPE = "Row"
+#: relay's own setting: `_trash` rows deleted longer ago than this are purged, restored or not. 0 keeps them all.
+RETENTION_KEY = "trash_retention_days"
+
+
+def _retention_days() -> int:
+    """How long a deleted row stays restorable; 0 when nothing ever purges (or the setting is unusable)."""
+    try:
+        return max(0, int(arc.settings.get(RETENTION_KEY) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -40,6 +55,16 @@ async def list_trash_tables() -> list[str]:
     return [r["table"] for r in rows]
 
 
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def count_trash_by_table() -> dict:
+    """`{counts: {table: n}}` for the rows that can still be restored: what the table filter shows beside each name."""
+    rows = await arc.relay.sql(
+        'SELECT "table", count(*) AS n FROM _trash WHERE drop_type = $1 AND restored_at IS NULL GROUP BY "table"',
+        _DROP_TYPE,
+    )
+    return {"counts": {r["table"]: int(r["n"]) for r in rows}}
+
+
 #: What a deleted row is called in the list: the first of these its snapshot has a value for
 #: (the same names the Data Browser prefers for a row's title), else null.
 _LABEL_FIELDS = ("full_name", "name", "company", "title", "contact_name", "filename", "email")
@@ -47,9 +72,10 @@ _LABEL_SQL = "COALESCE(" + ", ".join(f"NULLIF(snapshot->>'{name}', '')" for name
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
-async def list_trash_rows(table: str | None = None, after: str | None = None, limit: int = 50) -> dict:
-    """Cursor-paginated — {rows, next_cursor, total}, same shape every
-    other list endpoint in admin returns. id DESC alone (UUIDv7 is already
+async def list_trash_rows(table: str | None = None, after: str | None = None, limit: int = 50, q: str | None = None) -> dict:
+    """Cursor-paginated — {rows, next_cursor, total, retention_days}, same shape every
+    other list endpoint in admin returns, plus how long a deleted row is kept (0: forever).
+    `q` is free text over the deleted values and who deleted the row. id DESC alone (UUIDv7 is already
     chronological — see audit_api.list_audit_entries's own docstring for
     the full reasoning), newest-deleted first."""
     limit = int(limit)
@@ -59,6 +85,10 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
     if table:
         params.append(table)
         where.append(f'"table" = ${len(params)}')
+
+    if q and q.strip():
+        params.append(f"%{_escape_like(q.strip())}%")
+        where.append(f"(snapshot::text ILIKE ${len(params)} ESCAPE '\\' OR deleted_by ILIKE ${len(params)} ESCAPE '\\')")
 
     count_where = f"WHERE {' AND '.join(where)}"
     total = await arc.relay.sql_val(f"SELECT count(*) FROM _trash {count_where}", *params)
@@ -92,7 +122,7 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
         }
         for r in page_rows
     ]
-    return {"rows": shaped, "next_cursor": next_cursor, "total": total}
+    return {"rows": shaped, "next_cursor": next_cursor, "total": total, "retention_days": _retention_days()}
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -133,6 +163,29 @@ async def restore_trash_row(trash_id: str) -> dict:
     except SchemaError:
         arc.relay.throw(f"'{table}' no longer exists — cannot restore into it", status=409, code="table_gone")
 
+    try:
+        inserted_id = await _reinsert(table, trash_row)
+    except UniqueViolationError as exc:
+        arc.relay.throw(
+            f"another row in '{table}' already has the same value ({_detail(exc)}) — change or delete that row first",
+            status=409,
+            code="restore_conflict",
+        )
+    except ForeignKeyViolationError as exc:
+        arc.relay.throw(
+            f"it points at a row that no longer exists ({_detail(exc)}) — restore or recreate that row first",
+            status=409,
+            code="restore_reference_missing",
+        )
+    return {"id": str(inserted_id), "table": table}
+
+
+def _detail(exc: Exception) -> str:
+    """The database's own "Key (code)=(A1) already exists." without its trailing full stop."""
+    return (getattr(exc, "detail", None) or "").rstrip(".") or "see the row's values"
+
+
+async def _reinsert(table: str, trash_row: dict):
     async with arc.pgdb.acquire() as conn:
         async with conn.transaction():
             inserted_id = await conn.fetchval(
@@ -148,5 +201,4 @@ async def restore_trash_row(trash_id: str) -> dict:
                     code="restore_conflict",
                 )
             await conn.execute("DELETE FROM _trash WHERE id = $1", trash_row["id"])
-
-    return {"id": str(inserted_id), "table": table}
+    return inserted_id

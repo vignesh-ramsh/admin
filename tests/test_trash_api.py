@@ -1,0 +1,117 @@
+"""The Trash page's reads and its restore, against a scratch PostgreSQL (ARC_TEST_PG_DSN); skipped otherwise.
+
+What matters here: a restore that the database refuses (a unique value taken, a reference that is gone)
+must come back as a 409 that says why, not as a 500."""
+
+import asyncio
+import importlib
+import importlib.util
+import json
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import arc
+
+DSN = os.environ.get("ARC_TEST_PG_DSN")
+API = Path(__file__).resolve().parent.parent / "api"
+
+
+class Thrown(Exception):
+    def __init__(self, message, status=None, code=None):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+def _throw(message, status=400, code=None, **kw):
+    raise Thrown(message, status, code)
+
+
+@pytest.mark.skipif(not DSN, reason="ARC_TEST_PG_DSN not set")
+def test_trash_reads_and_restore(monkeypatch):
+    import asyncpg
+    from pgdb.model import SchemaError
+
+    async def run():
+        conn = await asyncpg.connect(DSN)
+
+        @asynccontextmanager
+        async def acquire():
+            yield conn
+
+        async def sql(query, *args):
+            return [dict(r) for r in await conn.fetch(query, *args)]
+
+        async def sql_one(query, *args):
+            row = await conn.fetchrow(query, *args)
+            return dict(row) if row else None
+
+        async def sql_val(query, *args):
+            return await conn.fetchval(query, *args)
+
+        def schema(table):
+            if table not in ("t_dept", "t_emp"):
+                raise SchemaError(f"unknown table {table}")
+
+        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_one=sql_one, sql_val=sql_val)
+        monkeypatch.setattr(arc, "relay", relay, raising=False)
+        monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema, acquire=acquire), raising=False)
+        monkeypatch.setattr(arc, "settings", SimpleNamespace(get=lambda key: 45), raising=False)
+        monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
+        spec = importlib.util.spec_from_file_location("_t_trash_api", API / "trash_api.py")
+        trash = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(trash)
+
+        try:
+            await conn.execute("DROP TABLE IF EXISTS t_emp, t_dept, _trash CASCADE")
+            await conn.execute('CREATE TABLE _trash (id uuid primary key default gen_random_uuid(), "table" text, drop_type text, snapshot jsonb, deleted_by text, deleted_at timestamptz default now(), restored_at timestamptz)')
+            await conn.execute("CREATE TABLE t_dept (id uuid primary key, code text unique, name text)")
+            await conn.execute("CREATE TABLE t_emp (id uuid primary key, email text unique, dept uuid references t_dept(id))")
+            d1, d2, e1, e2, e3 = [await conn.fetchval("SELECT gen_random_uuid()::text") for _ in range(5)]
+
+            async def trashed(table, snap, drop="Row", by="ann@x.io"):
+                return str(await conn.fetchval('INSERT INTO _trash ("table", drop_type, snapshot, deleted_by) VALUES ($1, $2, $3::jsonb, $4) RETURNING id', table, drop, json.dumps(snap), by))
+
+            t_dept = await trashed("t_dept", {"id": d1, "code": "OPS", "name": "Operations"})
+            t_taken = await trashed("t_emp", {"id": e1, "email": "taken@x.io", "dept": None})
+            t_orphan = await trashed("t_emp", {"id": e2, "email": "orphan@x.io", "dept": d2})
+            t_ok = await trashed("t_emp", {"id": e3, "email": "50%_off@x.io", "dept": None}, by="bob@x.io")
+            await trashed("t_emp", {"id": e3}, drop="Column")
+            await conn.execute("INSERT INTO t_emp (id, email) VALUES (gen_random_uuid(), 'taken@x.io')")
+
+            # --- reads: only restorable rows, counts per table, search, retention
+            assert await trash.count_trash_by_table() == {"counts": {"t_dept": 1, "t_emp": 3}}
+            page = await trash.list_trash_rows()
+            assert page["total"] == 4 and page["retention_days"] == 45
+            assert {r["id"]: r["label"] for r in page["rows"]}[t_dept] == "Operations"  # named by its snapshot (email when it has no name)
+            assert [r["id"] for r in (await trash.list_trash_rows(q="50%_off"))["rows"]] == [t_ok]  # % and _ are literal
+            assert [r["id"] for r in (await trash.list_trash_rows(q="BOB"))["rows"]] == [t_ok]  # who deleted it, any case
+            assert (await trash.list_trash_rows(table="t_dept"))["total"] == 1
+            assert (await trash.list_trash_rows(q="nothing like this"))["rows"] == []
+
+            # --- restore: a refusal from the database is a 409 that says why
+            with pytest.raises(Thrown) as unique:
+                await trash.restore_trash_row(t_taken)
+            assert unique.value.status == 409 and unique.value.code == "restore_conflict" and "taken@x.io" in str(unique.value)
+            with pytest.raises(Thrown) as ref:
+                await trash.restore_trash_row(t_orphan)
+            assert ref.value.status == 409 and ref.value.code == "restore_reference_missing" and d2 in str(ref.value)
+            assert await conn.fetchval("SELECT count(*) FROM _trash WHERE restored_at IS NULL AND drop_type = 'Row'") == 4  # nothing was lost
+
+            # --- restore: success removes the entry, and a parent restored first lets its child follow
+            assert await trash.restore_trash_row(t_dept) == {"id": d1, "table": "t_dept"}
+            await conn.execute("UPDATE t_emp SET email = 'free@x.io' WHERE email = 'taken@x.io'")
+            assert (await trash.restore_trash_row(t_taken))["table"] == "t_emp"
+            assert await conn.fetchval("SELECT count(*) FROM t_emp WHERE email = 'taken@x.io'") == 1
+            assert await conn.fetchval("SELECT count(*) FROM _trash WHERE id = $1::uuid", t_taken) == 0
+            with pytest.raises(Thrown) as gone:
+                await trash.restore_trash_row(t_taken)
+            assert gone.value.status == 404
+        finally:
+            await conn.execute("DROP TABLE IF EXISTS t_emp, t_dept, _trash CASCADE")
+            await conn.close()
+
+    asyncio.run(run())

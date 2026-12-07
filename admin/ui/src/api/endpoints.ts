@@ -20,7 +20,7 @@ import type {
   SchemaImpact,
   TableMeta,
   TableSchema,
-  TrashRow,
+  TrashPage,
   TrashRowDetail,
   ViewList,
   ViewQuery,
@@ -126,8 +126,9 @@ export const health = {
 };
 
 export const trash = {
-  list: (table?: string, after?: string | null, limit = 50) =>
-    call<{ rows: TrashRow[]; next_cursor: string | null; total: number }>("list_trash_rows", { table: table ?? null, after: after ?? null, limit }, { method: "GET" }),
+  list: (p: { table?: string; q?: string; after?: string | null; limit?: number }) =>
+    call<TrashPage>("list_trash_rows", { table: p.table ?? null, q: p.q?.trim() || null, after: p.after ?? null, limit: p.limit ?? 50 }, { method: "GET" }),
+  counts: () => call<{ counts: Record<string, number> }>("count_trash_by_table", {}, { method: "GET" }),
   get: (trashId: string) => call<TrashRowDetail>("get_trash_row", { trash_id: trashId }, { method: "GET" }),
   restore: (trashId: string) => call<{ id: string; table: string }>("restore_trash_row", { trash_id: trashId }),
 };
