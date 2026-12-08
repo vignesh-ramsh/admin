@@ -55,16 +55,6 @@ async def list_trash_tables() -> list[str]:
     return [r["table"] for r in rows]
 
 
-@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
-async def count_trash_by_table() -> dict:
-    """`{counts: {table: n}}` for the rows that can still be restored: what the table filter shows beside each name."""
-    rows = await arc.relay.sql(
-        'SELECT "table", count(*) AS n FROM _trash WHERE drop_type = $1 AND restored_at IS NULL GROUP BY "table"',
-        _DROP_TYPE,
-    )
-    return {"counts": {r["table"]: int(r["n"]) for r in rows}}
-
-
 #: What a deleted row is called in the list: the first of these its snapshot has a value for
 #: (the same names the Data Browser prefers for a row's title), else null.
 _LABEL_FIELDS = ("full_name", "name", "company", "title", "contact_name", "filename", "email")

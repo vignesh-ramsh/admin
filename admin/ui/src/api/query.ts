@@ -31,7 +31,7 @@ export const keys = {
   dataJobErrors: (id: string) => ["data-job-errors", id] as const,
   trashList: (filter: unknown) => ["trash", filter] as const,
   trashRow: (id: string) => ["trash-row", id] as const,
-  trashCounts: ["trash-counts"] as const,
+  trashTables: ["trash-tables"] as const,
   dataJobCounts: ["data-job-counts"] as const,
   schemaFiles: (plugin: string) => ["schema-files", plugin] as const,
   schemaFile: (plugin: string, kind: string, name: string) => ["schema-file", plugin, kind, name] as const,

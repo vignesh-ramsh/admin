@@ -50,7 +50,7 @@ export function TrashPage() {
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const counts = useQuery({ queryKey: keys.trashCounts, queryFn: trashApi.counts, staleTime: 10_000 });
+  const tables = useQuery({ queryKey: keys.trashTables, queryFn: trashApi.tables, staleTime: 10_000 });
   const request = { table: table === "all" ? undefined : table, q: search.trim() };
   const list = useInfiniteQuery({
     queryKey: keys.trashList(request),
@@ -62,8 +62,6 @@ export function TrashPage() {
   const rows = useMemo(() => (list.data?.pages ?? []).flatMap((p) => p.rows), [list.data]);
   const total = list.data?.pages[0]?.total ?? null;
   const retention = list.data?.pages[0]?.retention_days ?? 0;
-  const tableCounts = useMemo(() => Object.entries(counts.data?.counts ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), [counts.data]);
-  const everything = tableCounts.reduce((n, [, c]) => n + c, 0);
   const filtered = table !== "all" || request.q !== "";
   const groups = useMemo(() => {
     const m = new Map<string, TrashRow[]>();
@@ -96,7 +94,7 @@ export function TrashPage() {
       pending = next;
     }
     void qc.invalidateQueries({ queryKey: ["trash"] });
-    void qc.invalidateQueries({ queryKey: keys.trashCounts });
+    void qc.invalidateQueries({ queryKey: keys.trashTables });
     for (const t of new Set(result.restored.map((r) => r.table))) void qc.invalidateQueries({ queryKey: keys.rows(t) });
     return result;
   };
@@ -119,11 +117,10 @@ export function TrashPage() {
     <PageFrame
       title="Trash"
       description={retention > 0 ? <>Rows deleted from any table stay here for {plural(retention, "day")}, then they are removed for good.</> : "Rows deleted from any table stay here until they are removed."}
-      width="max-w-5xl"
     >
       <Toolbar right={total === null ? undefined : plural(total, "row")}>
         <SearchInput value={q} onChange={setQ} placeholder="Search table, ID, deleted by or date…" className="w-full sm:w-64" />
-        <FilterPills label="Table" value={table} onChange={(t) => { setTable(t); setSelected(new Set()); }} items={[{ value: "all", label: "All tables", count: counts.isSuccess ? everything : undefined }, ...tableCounts.map(([t, n]) => ({ value: t, label: <span className="font-mono text-[12.5px]">{t}</span>, count: n }))]} />
+        <FilterPills label="Table" value={table} onChange={(t) => { setTable(t); setSelected(new Set()); }} items={[{ value: "all", label: "All tables" }, ...(tables.data ?? []).map((t) => ({ value: t, label: <span className="font-mono text-[12.5px]">{t}</span> }))]} />
       </Toolbar>
 
       {list.isError ? (

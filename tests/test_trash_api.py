@@ -83,8 +83,8 @@ def test_trash_reads_and_restore(monkeypatch):
             await trashed("t_emp", {"id": e3}, drop="Column")
             await conn.execute("INSERT INTO t_emp (id, email) VALUES (gen_random_uuid(), 'taken@x.io')")
 
-            # --- reads: only restorable rows, counts per table, search, retention
-            assert await trash.count_trash_by_table() == {"counts": {"t_dept": 1, "t_emp": 3}}
+            # --- reads: only restorable rows, the tables they came from, search, retention
+            assert await trash.list_trash_tables() == ["t_dept", "t_emp"]
             page = await trash.list_trash_rows()
             assert page["total"] == 4 and page["retention_days"] == 45
             assert {r["id"]: r["label"] for r in page["rows"]}[t_dept] == "Operations"  # named by its snapshot (email when it has no name)
