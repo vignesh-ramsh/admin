@@ -21,6 +21,8 @@ restored, it's just gone from Trash, not merely marked recovered."""
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import arc
 from asyncpg.exceptions import ForeignKeyViolationError, UniqueViolationError
 from pgdb.model import SchemaError
@@ -38,6 +40,19 @@ def _retention_days() -> int:
         return max(0, int(arc.settings.get(RETENTION_KEY) or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _instant(value: str | None, name: str) -> datetime | None:
+    """An ISO-8601 timestamp with a zone (the page sends the user's local day boundaries in UTC), or None."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        arc.relay.throw(f"{name} must be an ISO-8601 timestamp", status=400, code="bad_date")
+    if parsed.tzinfo is None:
+        arc.relay.throw(f"{name} needs a time zone", status=400, code="bad_date")
+    return parsed
 
 
 def _escape_like(value: str) -> str:
@@ -62,20 +77,36 @@ _LABEL_SQL = "COALESCE(" + ", ".join(f"NULLIF(snapshot->>'{name}', '')" for name
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
-async def list_trash_rows(table: str | None = None, after: str | None = None, limit: int = 50, q: str | None = None) -> dict:
+async def list_trash_rows(
+    table: str | None = None,
+    after: str | None = None,
+    limit: int = 50,
+    q: str | None = None,
+    deleted_after: str | None = None,
+    deleted_before: str | None = None,
+) -> dict:
     """Cursor-paginated — {rows, next_cursor, total, retention_days}, same shape every
     other list endpoint in admin returns, plus how long a deleted row is kept (0: forever).
     `q` is free text over the table name, who deleted the row, when (as text, e.g. "2026-12-07"), the trash
-    entry's id and the deleted row's own id. id DESC alone (UUIDv7 is already
+    entry's id and the deleted row's own id. `deleted_after` (inclusive) and `deleted_before` (exclusive) bound
+    when it was deleted, as ISO-8601 timestamps with a zone. id DESC alone (UUIDv7 is already
     chronological — see audit_api.list_audit_entries's own docstring for
     the full reasoning), newest-deleted first."""
     limit = int(limit)
+    since = _instant(deleted_after, "deleted_after")
+    until = _instant(deleted_before, "deleted_before")
 
     where = ["drop_type = $1", "restored_at IS NULL"]
     params: list = [_DROP_TYPE]
     if table:
         params.append(table)
         where.append(f'"table" = ${len(params)}')
+    if since is not None:
+        params.append(since)
+        where.append(f"deleted_at >= ${len(params)}")
+    if until is not None:
+        params.append(until)
+        where.append(f"deleted_at < ${len(params)}")
 
     if q and q.strip():
         params.append(f"%{_escape_like(q.strip())}%")
@@ -99,7 +130,7 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
     where_clause = f"WHERE {' AND '.join(where)}"
     params.append(limit + 1)
     query = (
-        f'SELECT id, "table", deleted_by, deleted_at, {_LABEL_SQL} AS label FROM _trash {where_clause} '
+        f'SELECT id, "table", drop_type, deleted_by, deleted_at, {_LABEL_SQL} AS label FROM _trash {where_clause} '
         f"ORDER BY id DESC LIMIT ${len(params)}"
     )
     fetched = await arc.relay.sql(query, *params)
@@ -111,6 +142,7 @@ async def list_trash_rows(table: str | None = None, after: str | None = None, li
         {
             "id": str(r["id"]),
             "table": r["table"],
+            "drop_type": r["drop_type"],
             "deleted_by": r["deleted_by"],
             "deleted_at": r["deleted_at"].isoformat(),
             "label": r["label"],

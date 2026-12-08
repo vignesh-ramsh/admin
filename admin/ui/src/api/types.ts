@@ -531,6 +531,8 @@ export interface ImportPreview {
 export interface TrashRow {
   id: string;
   table: string;
+  /** Always "Row" on this page (see above). */
+  drop_type: string;
   deleted_by: string | null;
   deleted_at: string;
   /** What the deleted row was called (its name or title), if the snapshot has one. */
@@ -548,7 +550,6 @@ export interface TrashPage {
 
 /** admin.get_trash_row() — TrashRow plus the full pre-delete row snapshot. */
 export interface TrashRowDetail extends TrashRow {
-  drop_type: string;
   snapshot: Record<string, unknown>;
 }
 

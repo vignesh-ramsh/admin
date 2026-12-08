@@ -8,7 +8,7 @@ import importlib
 import importlib.util
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -99,6 +99,19 @@ def test_trash_reads_and_restore(monkeypatch):
             assert (await trash.list_trash_rows(q="Operations"))["rows"] == []  # nor is a value inside it
             assert (await trash.list_trash_rows(table="t_dept"))["total"] == 1
             assert (await trash.list_trash_rows(q="nothing like this"))["rows"] == []
+
+            # --- deleted between: after is inclusive, before is exclusive; the rows say what was dropped
+            await conn.execute("UPDATE _trash SET deleted_at = now() - interval '10 days' WHERE id = $1::uuid", t_dept)
+            now = datetime.now(timezone.utc)
+            week_ago = (now - timedelta(days=7)).isoformat()
+            assert {r["id"] for r in (await trash.list_trash_rows(deleted_after=week_ago))["rows"]} == {t_taken, t_orphan, t_ok}
+            assert [r["id"] for r in (await trash.list_trash_rows(deleted_before=week_ago))["rows"]] == [t_dept]
+            assert (await trash.list_trash_rows(deleted_after=week_ago, deleted_before=week_ago))["total"] == 0
+            assert {r["drop_type"] for r in page["rows"]} == {"Row"}
+            for bad in ("yesterday", "2026-12-08T00:00:00"):  # not a timestamp; no time zone
+                with pytest.raises(Thrown) as wrong:
+                    await trash.list_trash_rows(deleted_after=bad)
+                assert wrong.value.status == 400 and wrong.value.code == "bad_date"
 
             # --- restore: a refusal from the database is a 409 that says why
             with pytest.raises(Thrown) as unique:

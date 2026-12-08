@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArchiveRestore, CircleAlert, Clock, Loader2, Table2, Trash2 } from "lucide-react";
+import { AlertTriangle, ArchiveRestore, CircleAlert, ListFilter, Loader2, Trash2 } from "lucide-react";
 import { trash as trashApi } from "@/api/endpoints";
 import { actionError, loadError } from "@/api/errors";
 import { keys } from "@/api/query";
@@ -14,23 +14,19 @@ import { useWorkspace } from "../../data/workspace";
 import { CellView } from "../data/cells";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Button } from "../../ui/Button";
-import { Checkbox, SearchInput } from "../../ui/Inputs";
+import { Field, Input, SearchInput, Select } from "../../ui/Inputs";
+import { Badge } from "../../ui/Badge";
+import { Popover } from "../../ui/Popover";
 import { Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, EmptyState, FilterPills, PageFrame, SheetFrame, Toolbar, rel } from "../kit";
+import { BulkBar, DataTable, EmptyState, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col } from "../kit";
 
 const DAY = 86400000;
 
-function bucket(iso: string) {
-  const days = (Date.now() - new Date(iso).getTime()) / DAY;
-  return days < 1 && new Date(iso).getDate() === new Date().getDate() ? "Today" : days < 2 ? "Yesterday" : days < 7 ? "Earlier this week" : days < 30 ? "Last few weeks" : "Older";
-}
-
 /** Whole days before the row is purged, or null when nothing is ever purged. */
 const daysLeft = (iso: string, retention: number) => (retention > 0 ? Math.max(0, Math.ceil((new Date(iso).getTime() + retention * DAY - Date.now()) / DAY)) : null);
-const titleOf = (t: Pick<TrashRow, "id" | "label">) => t.label ?? `${t.id.slice(0, 8)}…`;
 
 interface RestoreResult {
   restored: { id: string; table: string; trashId: string }[];
@@ -38,20 +34,53 @@ interface RestoreResult {
   failed: Map<string, string>;
 }
 
+/** The filter popover's choices. Dates are the user's own calendar days (yyyy-mm-dd), both ends included. */
+interface TrashFilter {
+  table: string;
+  from: string;
+  to: string;
+}
+const NO_FILTER: TrashFilter = { table: "", from: "", to: "" };
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** Start of a local day as an instant; `next` gives the start of the day after (the exclusive upper bound). */
+const dayStart = (day: string, next = false) => {
+  const d = new Date(`${day}T00:00:00`);
+  if (next) d.setDate(d.getDate() + 1);
+  return d.toISOString();
+};
+const PRESETS: { label: string; days: number }[] = [
+  { label: "Today", days: 0 },
+  { label: "Last 7 days", days: 6 },
+  { label: "Last 30 days", days: 29 },
+];
+
 export function TrashPage() {
   usePageCrumb(null, []);
   const toast = useToast();
   const qc = useQueryClient();
   const { openTable } = useWorkspace();
-  const [table, setTable] = useState("all");
   const [q, setQ] = useState("");
   const search = useDebounced(q, 300);
+  const [filter, setFilterState] = useState<TrashFilter>(NO_FILTER);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterBtn, setFilterBtn] = useState<HTMLButtonElement | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const tables = useQuery({ queryKey: keys.trashTables, queryFn: trashApi.tables, staleTime: 10_000 });
-  const request = { table: table === "all" ? undefined : table, q: search.trim() };
+  const setFilter = (patch: Partial<TrashFilter>) => {
+    setFilterState((f) => ({ ...f, ...patch }));
+    setSelected(new Set());
+  };
+  const badRange = !!filter.from && !!filter.to && filter.from > filter.to;
+  const tables = useQuery({ queryKey: keys.trashTables, queryFn: trashApi.tables, staleTime: 10_000, enabled: filterOpen || !!filter.table });
+  const request = {
+    table: filter.table || undefined,
+    q: search.trim(),
+    deletedAfter: filter.from && !badRange ? dayStart(filter.from) : undefined,
+    deletedBefore: filter.to && !badRange ? dayStart(filter.to, true) : undefined,
+  };
   const list = useInfiniteQuery({
     queryKey: keys.trashList(request),
     queryFn: ({ pageParam }) => trashApi.list({ ...request, after: pageParam }),
@@ -62,16 +91,12 @@ export function TrashPage() {
   const rows = useMemo(() => (list.data?.pages ?? []).flatMap((p) => p.rows), [list.data]);
   const total = list.data?.pages[0]?.total ?? null;
   const retention = list.data?.pages[0]?.retention_days ?? 0;
-  const filtered = table !== "all" || request.q !== "";
-  const groups = useMemo(() => {
-    const m = new Map<string, TrashRow[]>();
-    for (const t of rows) {
-      const b = bucket(t.deleted_at);
-      if (!m.has(b)) m.set(b, []);
-      m.get(b)!.push(t);
-    }
-    return [...m.entries()];
-  }, [rows]);
+  const activeFilters = (filter.table ? 1 : 0) + (filter.from || filter.to ? 1 : 0);
+  const filtered = activeFilters > 0 || request.q !== "";
+  const clearAll = () => {
+    setQ("");
+    setFilter(NO_FILTER);
+  };
 
   /** Restores one by one. A row whose parent comes back in the same batch is refused the first time round,
    *  so what failed is tried again while anything is still getting through. */
@@ -113,55 +138,87 @@ export function TrashPage() {
     }
   };
 
+  const purgeNote = (t: TrashRow) => (retention > 0 ? `Removed for good ${formatDateTime(new Date(new Date(t.deleted_at).getTime() + retention * DAY).toISOString())}` : undefined);
+  const cols: Col<TrashRow>[] = [
+    { key: "id", header: "id", cell: (t) => <span title={t.id}><Mono className="text-[12.5px]">{t.id}</Mono></span> },
+    { key: "table", header: "table", cell: (t) => <Mono className="text-[12.5px]">{t.table}</Mono> },
+    { key: "drop_type", header: "drop_type", cell: (t) => <Badge>{t.drop_type}</Badge> },
+    { key: "deleted_by", header: "deleted_by", hide: "md", cell: (t) => <span className="text-text-muted">{t.deleted_by ?? "unknown"}</span> },
+    { key: "deleted_at", header: "deleted_at", cell: (t) => <span className="tnum text-text-muted" title={purgeNote(t)}>{formatDateTime(t.deleted_at)}</span> },
+  ];
+
+  const emptyState = (
+    <EmptyState icon={<Trash2 size={20} />} title={filtered ? "Nothing matches" : "Trash is empty"} action={filtered ? <Button onClick={clearAll}>Clear search and filters</Button> : undefined}>
+      {filtered ? "Try another search, table or date range." : retention > 0 ? `Deleted rows land here and can be restored for ${plural(retention, "day")}.` : "Deleted rows land here and can be restored."}
+    </EmptyState>
+  );
+
   return (
     <PageFrame
       title="Trash"
       description={retention > 0 ? <>Rows deleted from any table stay here for {plural(retention, "day")}, then they are removed for good.</> : "Rows deleted from any table stay here until they are removed."}
     >
       <Toolbar right={total === null ? undefined : plural(total, "row")}>
-        <SearchInput value={q} onChange={setQ} placeholder="Search table, ID, deleted by or date…" className="w-full sm:w-64" />
-        <FilterPills label="Table" value={table} onChange={(t) => { setTable(t); setSelected(new Set()); }} items={[{ value: "all", label: "All tables" }, ...(tables.data ?? []).map((t) => ({ value: t, label: <span className="font-mono text-[12.5px]">{t}</span> }))]} />
+        <SearchInput value={q} onChange={setQ} placeholder="Search table, ID, deleted by or date…" className="w-full sm:w-72" />
+        <Button ref={setFilterBtn} icon={<ListFilter size={14} />} onClick={() => setFilterOpen((v) => !v)} aria-expanded={filterOpen} className={cn(activeFilters > 0 && "border-accent-500")}>
+          Filter
+          {activeFilters > 0 && <span className="rounded bg-accent-action px-1.5 text-[11.5px] font-semibold text-white tnum">{activeFilters}</span>}
+        </Button>
+        {activeFilters > 0 && <Button variant="ghost" size="sm" onClick={() => setFilter(NO_FILTER)}>Clear filters</Button>}
       </Toolbar>
+      <Popover anchor={filterBtn} open={filterOpen} onClose={() => setFilterOpen(false)} width={320} title="Filter trash" className="p-4">
+        <div className="flex flex-col gap-4">
+          <Field label="Table" htmlFor="trash-table">
+            <Select id="trash-table" value={filter.table} onChange={(e) => setFilter({ table: e.target.value })}>
+              <option value="">Any table</option>
+              {filter.table && !(tables.data ?? []).includes(filter.table) && <option value={filter.table}>{filter.table}</option>}
+              {(tables.data ?? []).map((t) => <option key={t} value={t}>{t}</option>)}
+            </Select>
+          </Field>
+          <Field label="Deleted between" error={badRange ? "The start date is after the end date." : null}>
+            <div className="grid grid-cols-2 gap-2">
+              <Input type="date" aria-label="From" value={filter.from} max={filter.to || undefined} onChange={(e) => setFilter({ from: e.target.value })} invalid={badRange} className="tnum" />
+              <Input type="date" aria-label="To" value={filter.to} min={filter.from || undefined} onChange={(e) => setFilter({ to: e.target.value })} invalid={badRange} className="tnum" />
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {PRESETS.map((p) => {
+                const from = new Date();
+                from.setDate(from.getDate() - p.days);
+                return <Button key={p.label} size="xs" variant="secondary" onClick={() => setFilter({ from: ymd(from), to: ymd(new Date()) })}>{p.label}</Button>;
+              })}
+            </div>
+          </Field>
+          <div className="flex items-center justify-between border-t border-border pt-3">
+            <Button variant="ghost" size="sm" disabled={!activeFilters} onClick={() => setFilter(NO_FILTER)}>Clear</Button>
+            <Button size="sm" variant="primary" onClick={() => setFilterOpen(false)}>Done</Button>
+          </div>
+        </div>
+      </Popover>
 
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the trash" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
       ) : list.isPending ? (
         <p className="flex items-center gap-2 text-[13px] text-text-faint"><Loader2 size={14} className="animate-spin" /> Loading the trash…</p>
-      ) : rows.length === 0 ? (
-        <EmptyState icon={<Trash2 size={20} />} title={filtered ? "Nothing matches" : "Trash is empty"}>{filtered ? "Try another table or search." : retention > 0 ? `Deleted rows land here and can be restored for ${plural(retention, "day")}.` : "Deleted rows land here and can be restored."}</EmptyState>
       ) : (
         <>
-          {groups.map(([g, items]) => {
-            const all = items.every((t) => selected.has(t.id));
-            return (
-              <section key={g} className="flex flex-col gap-2">
-                <div className="flex items-center gap-2.5 px-1">
-                  <Checkbox checked={all} indeterminate={!all && items.some((t) => selected.has(t.id))} onChange={() => setSelected((s) => { const n = new Set(s); items.forEach((t) => (all ? n.delete(t.id) : n.add(t.id))); return n; })} label={`Select ${g}`} />
-                  <h2 className="text-[13px] font-semibold">{g}</h2>
-                  <span className="text-[12.5px] text-text-faint">{items.length}</span>
-                </div>
-                <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface shadow-card">
-                  {items.map((t) => {
-                    const days = daysLeft(t.deleted_at, retention);
-                    return (
-                      <li key={t.id} className={cn("flex items-center gap-3 px-3.5 py-2.5", selected.has(t.id) && "bg-selected/60")}>
-                        <Checkbox checked={selected.has(t.id)} onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })} label={`Select ${titleOf(t)}`} />
-                        <button type="button" onClick={() => setOpen(t.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sunken text-text-faint"><Table2 size={15} /></span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-2"><span className="truncate text-[13.5px] font-medium">{titleOf(t)}</span><span className="shrink-0 font-mono text-[12px] text-text-faint">{t.table}</span></span>
-                            <span className="block truncate text-[12.5px] text-text-faint">deleted by {t.deleted_by ?? "unknown"} {rel(t.deleted_at)}</span>
-                          </span>
-                          {days !== null && <span className={cn("hidden shrink-0 items-center gap-1 text-[12px] sm:flex", days <= 3 ? "font-medium text-danger" : "text-text-faint")} title={`Removed ${formatDateTime(new Date(new Date(t.deleted_at).getTime() + retention * DAY).toISOString())}`}><Clock size={12} />{days === 0 ? "today" : `${days}d left`}</span>}
-                        </button>
-                        <Button size="xs" variant="secondary" icon={<ArchiveRestore size={13} />} disabled={busy} onClick={() => void restoreFromList([t.id])}><span className="max-sm:hidden">Restore</span></Button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          })}
+          <DataTable
+            label="Deleted rows"
+            rows={rows}
+            cols={cols}
+            rowKey={(t) => t.id}
+            onOpen={(t) => setOpen(t.id)}
+            active={open}
+            selected={selected}
+            onSelected={setSelected}
+            empty={emptyState}
+            card={(t) => (
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center justify-between gap-2"><Mono className="truncate text-[12.5px]">{t.table}</Mono><Badge>{t.drop_type}</Badge></span>
+                <Mono className="truncate text-[12px] text-text-faint">{t.id}</Mono>
+                <span className="text-[12.5px] text-text-faint">{t.deleted_by ?? "unknown"} · {formatDateTime(t.deleted_at)}</span>
+              </span>
+            )}
+          />
           {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
         </>
       )}
