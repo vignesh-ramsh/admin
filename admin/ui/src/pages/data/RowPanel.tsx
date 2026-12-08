@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, MoreVertical, Pencil, Rows3, Trash2, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, Link2, MoreVertical, Pencil, Rows3, Trash2, X } from "lucide-react";
 import type { AuditEntry, Row, SchemaField, TableMeta } from "@/api/types";
 import { audit, rows as rowsApi } from "@/api/endpoints";
 import { cn } from "../../lib/cn";
@@ -25,6 +25,48 @@ import { useRef } from "react";
 type Tab = `l${number}` | "related" | "history";
 
 const SYSTEM_COLUMNS = new Set(["parent", "idx", "id", "created_at", "created_by", "updated_at", "updated_by"]);
+
+/** Under the title: who created and last changed the row, when (exact time on hover). The id sits above
+ *  the title, so the server-set fields are never shown twice. */
+function SystemInfo({ row }: { row: DataRow }) {
+  const part = (verb: string, at: unknown, by: unknown) =>
+    at ? (
+      <span title={formatDateTime(String(at))}>
+        {verb} {relativeTime(String(at))}
+        {by ? <> by <span className="text-text-muted">{String(by)}</span></> : null}
+      </span>
+    ) : null;
+  const created = part("Created", row.created_at, row.created_by);
+  const changed = String(row.updated_at ?? "") !== String(row.created_at ?? "") || row.updated_by !== row.created_by ? part("updated", row.updated_at, row.updated_by) : null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-text-faint">
+      {created ?? <span>Created —</span>}
+      {changed && <><span aria-hidden="true">·</span>{changed}</>}
+    </p>
+  );
+}
+
+/** Related / History: icon tabs at the right end of the tab bar. Clicking the open one goes back to the first tab. */
+function ExtraTab({ icon, label, count, active, onClick }: { icon: React.ReactNode; label: string; count?: number; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      aria-label={count !== undefined ? `${label} (${count})` : label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        "relative flex h-9 items-center gap-1 rounded-md px-2 text-[12px] font-medium tnum transition-colors max-sm:h-11",
+        active ? "text-accent-600 dark:text-accent-300" : "text-text-faint hover:bg-hover hover:text-text",
+      )}
+    >
+      {icon}
+      {count !== undefined && count > 0 && <span>{count}</span>}
+      {active && <span className="absolute inset-x-1.5 -bottom-[5px] h-0.5 rounded-full bg-accent-action" />}
+    </button>
+  );
+}
 
 /** One audit entry as a created/changed line with its field-by-field diff. */
 function describeAudit(e: AuditEntry) {
@@ -275,30 +317,32 @@ export function RowPanel({
             <IconButton label="Close (Esc)" icon={<X size={16} />} onClick={onClose} />
           </div>
         </div>
-        {!isNew && row && (
-          <p className="mt-1 text-[12.5px] text-text-faint">
-            {row.updated_at ? `Updated ${relativeTime(String(row.updated_at))}${row.updated_by ? ` by ${String(row.updated_by)}` : ""}` : "Not updated yet"}
-            {row.created_at ? ` · created ${relativeTime(String(row.created_at))}` : ""}
-          </p>
-        )}
-        <Tabs
-          className="-mx-1 mt-2"
-          value={tab}
-          onChange={setTab}
-          items={[
-            ...laid.map((t, ti) => {
-              const names = t.sections.flatMap((x) => x.columns.flat());
-              const bad = tried && names.filter((n) => errors[n]).length;
-              const edited = editing && names.some((n) => dirty.some((f) => f.name === n));
-              return {
-                value: `l${ti}` as Tab,
-                label: <span className="flex items-center gap-1.5">{t.label}{bad ? <span className="h-1.5 w-1.5 rounded-full bg-danger" title="Needs attention" /> : edited ? <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" /> : null}</span>,
-                count: bad ? `${bad} !` : undefined,
-              };
-            }),
-            ...(!isNew && !editing ? [{ value: "related" as Tab, label: "Related", count: relatedCount }, { value: "history" as Tab, label: "History", count: table.audit ? trail.length : undefined }] : []),
-          ]}
-        />
+        {!isNew && row && <SystemInfo row={row} />}
+        <div className="-mx-1 mt-2 flex items-end gap-2">
+          <Tabs
+            className="min-w-0 flex-1"
+            value={tab}
+            onChange={setTab}
+            items={[
+              ...laid.map((t, ti) => {
+                const names = t.sections.flatMap((x) => x.columns.flat());
+                const bad = tried && names.filter((n) => errors[n]).length;
+                const edited = editing && names.some((n) => dirty.some((f) => f.name === n));
+                return {
+                  value: `l${ti}` as Tab,
+                  label: <span className="flex items-center gap-1.5">{t.label}{bad ? <span className="h-1.5 w-1.5 rounded-full bg-danger" title="Needs attention" /> : edited ? <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" /> : null}</span>,
+                  count: bad ? `${bad} !` : undefined,
+                };
+              }),
+            ]}
+          />
+          {!isNew && !editing && (
+            <div role="tablist" aria-label="Related rows and history" className="flex shrink-0 items-center gap-0.5 pb-px">
+              <ExtraTab icon={<Link2 size={15} />} label="Related" count={relatedCount} active={tab === "related"} onClick={() => setTab(tab === "related" ? "l0" : "related")} />
+              <ExtraTab icon={<History size={15} />} label="History" count={table.audit ? trail.length : undefined} active={tab === "history"} onClick={() => setTab(tab === "history" ? "l0" : "history")} />
+            </div>
+          )}
+        </div>
       </header>
 
       <div className="scrollbar-thin @container min-h-0 flex-1 overflow-y-auto">
@@ -341,19 +385,6 @@ export function RowPanel({
                 </section>
               );
             })}
-            {!isNew && row && !editing && tab === "l0" && (
-              <section className="px-1 pt-1">
-                <p className="mb-2 text-[12px] font-medium text-text-faint">System fields, set by the server</p>
-                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
-                  {(["id", "created_at", "created_by", "updated_at", "updated_by"] as const).map((k) => (
-                    <div key={k} className="contents">
-                      <dt className="font-mono text-text-faint">{k}</dt>
-                      <dd className="truncate font-mono text-text-muted">{k.endsWith("_at") ? formatDateTime(String(row[k])) : String(row[k])}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            )}
           </div>
         )}
 
