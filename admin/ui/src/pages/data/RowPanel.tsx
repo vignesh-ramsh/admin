@@ -14,14 +14,15 @@ import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Tabs } from "../../ui/Tabs";
-import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
 import { CellView, coerce, FieldControl, TypeGlyph, validateValue } from "./cells";
 import { MaximizeButton, useDetailModal } from "../../ui/Dialog";
 import { inboundRefs, titleField } from "./model";
+import { rowLayout } from "../../lib/layout";
 import { useRef } from "react";
 
-type Tab = "details" | "related" | "history" | "json";
+/** "l0", "l1", ...: the table's own layout tabs (lib/layout); then Related and History. */
+type Tab = `l${number}` | "related" | "history";
 
 const SYSTEM_COLUMNS = new Set(["parent", "idx", "id", "created_at", "created_by", "updated_at", "updated_by"]);
 
@@ -71,8 +72,10 @@ export function RowPanel({
   onEditSchema: () => void;
 }) {
   const toast = useToast();
-  const fields = table.fields.filter((f) => f.type !== "TABLE" && f.type !== "UUID");
+  const fields = useMemo(() => table.fields.filter((f) => f.type !== "TABLE" && f.type !== "UUID"), [table.fields]);
   const childFields = table.fields.filter((f) => f.type === "TABLE");
+  // Tabs → cards → columns, from the schema file's layout breaks (or its older groups).
+  const laid = useMemo(() => rowLayout(fields, table.layout), [fields, table.layout]);
   const initial = useMemo<Record<string, unknown>>(() => {
     if (row) return { ...row };
     return { ...Object.fromEntries(fields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)])), ...(seed ?? {}) };
@@ -80,7 +83,7 @@ export function RowPanel({
   }, [row?.id, row?.updated_at, isNew, table.table, seed]);
   const [values, setValues] = useState<Record<string, unknown>>(initial);
   const [tried, setTried] = useState(false);
-  const [tab, setTab] = useState<Tab>("details");
+  const [tab, setTab] = useState<Tab>("l0");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
@@ -94,12 +97,13 @@ export function RowPanel({
   useEffect(() => {
     setValues(initial);
     setTried(false);
-    if (isNew) setTab("details");
+    if (isNew) setTab("l0");
     setMode(isNew ? "edit" : "view");
   }, [initial, isNew]);
 
   const norm = (v: unknown) => JSON.stringify(v === "" || v === undefined ? null : v);
-  const dirty = fields.filter((f) => norm(coerce(f, values[f.name])) !== norm(initial[f.name]));
+  // Both sides go through coerce: a DECIMAL can arrive as "250000.00" and must not count as edited.
+  const dirty = fields.filter((f) => norm(coerce(f, values[f.name])) !== norm(coerce(f, initial[f.name])));
   const errors = useMemo(() => {
     const out: Record<string, string> = {};
     for (const f of fields) {
@@ -118,8 +122,15 @@ export function RowPanel({
     setTried(true);
     if (errorCount) {
       setShake((n) => n + 1);
-      setTab("details");
-      requestAnimationFrame(() => document.getElementById(`rp-${Object.keys(errors)[0]}`)?.focus());
+      // Open the tab and the card that hold the first problem, then put the cursor in it.
+      const first = Object.keys(errors)[0];
+      const ti = laid.findIndex((t) => t.sections.some((x) => x.columns.flat().includes(first)));
+      if (ti >= 0) {
+        setTab(`l${ti}`);
+        const si = laid[ti].sections.findIndex((x) => x.columns.flat().includes(first));
+        setCollapsed((c) => { const n = new Set(c); n.delete(`${ti}-${si}`); n.add(`open:${ti}-${si}`); return n; });
+      }
+      requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById(`rp-${first}`); el?.scrollIntoView({ block: "center" }); el?.focus(); }));
       return;
     }
     // Only the columns the form edits go back; the server keeps the rest.
@@ -146,7 +157,7 @@ export function RowPanel({
         return;
       }
       if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "e" && !editing && canEdit && !isNew) { e.preventDefault(); setTab("details"); setMode("edit"); }
+      if (e.key === "e" && !editing && canEdit && !isNew) { e.preventDefault(); if (!tab.startsWith("l")) setTab("l0"); setMode("edit"); }
       if (e.key === "j" && next && !editing) onNavigate(next);
       if (e.key === "k" && prev && !editing) onNavigate(prev);
     };
@@ -156,15 +167,7 @@ export function RowPanel({
 
   const tf = titleField(table);
   const title = isNew ? `New ${table.stem}` : String((tf && plainValue(tf, row?.[tf.name])) || shortId(row?.id));
-  const groups = useMemo(() => {
-    const m = new Map<string, SchemaField[]>();
-    for (const f of fields) {
-      const g = f.group || "General";
-      if (!m.has(g)) m.set(g, []);
-      m.get(g)!.push(f);
-    }
-    return [...m.entries()];
-  }, [fields]);
+  const byName = useMemo(() => new Map(fields.map((f) => [f.name, f])), [fields]);
 
   const rowId = row?.id;
   const inbound = useMemo(() => (rowId ? inboundRefs(table.stem, tables) : []), [rowId, table.stem, tables]);
@@ -203,6 +206,43 @@ export function RowPanel({
   });
   const trail = useMemo(() => (auditQuery.data?.rows ?? []).map(describeAudit), [auditQuery.data]);
 
+  /** One field read-only; `flow` lets a long text take the whole row of a flowing grid. */
+  const viewCell = (f: SchemaField, flow: boolean) => {
+    if (!row) return null;
+    const wide = f.type === "TEXT" || f.type === "JSON";
+    const empty = f.type !== "BOOLEAN" && (row[f.name] === null || row[f.name] === undefined || row[f.name] === "");
+    return (
+      <div key={f.name} className={cn("flex min-w-0 flex-col gap-1", flow && wide && "@[500px]:col-span-2", flow && wide && maximized && "@[900px]:col-span-3")}>
+        <dt className="flex items-center gap-1.5 text-[12px] text-text-faint">
+          <TypeGlyph type={f.type} size={11} />
+          <span className="font-mono">{f.name}</span>
+        </dt>
+        <dd className={cn("min-w-0 text-left text-[13.5px]", wide ? "whitespace-pre-wrap break-words" : "truncate", empty && "text-text-faint")}>
+          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} />}
+        </dd>
+      </div>
+    );
+  };
+  /** One field as a form control, with its error once the user has tried to save or touched it. */
+  const editCell = (f: SchemaField, flow: boolean) => {
+    const err = tried || dirty.includes(f) ? errors[f.name] : undefined;
+    const wide = f.type === "TEXT" || f.type === "JSON";
+    const changed = dirty.includes(f);
+    return (
+      <div key={f.name} className={cn("flex min-w-0 flex-col gap-1.5", flow && wide && "@[500px]:col-span-2", flow && wide && maximized && "@[900px]:col-span-3")}>
+        <label htmlFor={`rp-${f.name}`} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
+          <TypeGlyph type={f.type} size={12} />
+          <span className="font-mono text-text">{f.name}</span>
+          {f.required && <span className="text-danger" aria-label="required">*</span>}
+          {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
+          <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : typeMeta(f.type).label}</span>
+        </label>
+        <FieldControl id={`rp-${f.name}`} field={f} value={values[f.name]} invalid={!!err} onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))} />
+        {err && <p className="text-[12px] text-danger">{err}</p>}
+      </div>
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       <header className="shrink-0 border-b border-border px-4 pt-3">
@@ -224,7 +264,7 @@ export function RowPanel({
           <div className="-mr-1.5 flex items-center">
             {!isNew && !editing && (
               <>
-                {canEdit && <Button size="sm" icon={<Pencil size={13} />} onClick={() => { setTab("details"); setMode("edit"); }} className="mr-1" kbd="E">Edit</Button>}
+                {canEdit && <Button size="sm" icon={<Pencil size={13} />} onClick={() => { if (!tab.startsWith("l")) setTab("l0"); setMode("edit"); }} className="mr-1" kbd="E">Edit</Button>}
                 <IconButton label="Previous row (K)" icon={<ChevronUp size={16} />} disabled={!prev} onClick={() => prev && onNavigate(prev)} />
                 <IconButton label="Next row (J)" icon={<ChevronDown size={16} />} disabled={!next} onClick={() => next && onNavigate(next)} />
                 <IconButton ref={moreBtn} label="Row actions" icon={<MoreVertical size={16} />} onClick={() => setMenu((v) => !v)} />
@@ -246,77 +286,63 @@ export function RowPanel({
           value={tab}
           onChange={setTab}
           items={[
-            { value: "details" as Tab, label: "Details", count: errorCount && tried ? `${errorCount} !` : undefined },
-            ...(!isNew && !editing ? [{ value: "related" as Tab, label: "Related", count: relatedCount }, { value: "history" as Tab, label: "History", count: table.audit ? trail.length : undefined }, { value: "json" as Tab, label: "JSON" }] : []),
+            ...laid.map((t, ti) => {
+              const names = t.sections.flatMap((x) => x.columns.flat());
+              const bad = tried && names.filter((n) => errors[n]).length;
+              const edited = editing && names.some((n) => dirty.some((f) => f.name === n));
+              return {
+                value: `l${ti}` as Tab,
+                label: <span className="flex items-center gap-1.5">{t.label}{bad ? <span className="h-1.5 w-1.5 rounded-full bg-danger" title="Needs attention" /> : edited ? <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" /> : null}</span>,
+                count: bad ? `${bad} !` : undefined,
+              };
+            }),
+            ...(!isNew && !editing ? [{ value: "related" as Tab, label: "Related", count: relatedCount }, { value: "history" as Tab, label: "History", count: table.audit ? trail.length : undefined }] : []),
           ]}
         />
       </header>
 
       <div className="scrollbar-thin @container min-h-0 flex-1 overflow-y-auto">
-        {tab === "details" && (
-          <div className="flex flex-col">
-            {groups.map(([g, fs]) => {
-              const isCol = collapsed.has(g);
-              const groupDirty = fs.filter((f) => dirty.includes(f)).length;
+        {tab.startsWith("l") && (
+          <div className="flex flex-col gap-3 bg-canvas p-3 @[500px]:p-4">
+            {(laid[Number(tab.slice(1))] ?? laid[0])?.sections.map((sec, si) => {
+              const ti = laid[Number(tab.slice(1))] ? Number(tab.slice(1)) : 0;
+              const key = `${ti}-${si}`;
+              const isCol = !!sec.label && (collapsed.has(key) || (sec.collapsed && !collapsed.has(`open:${key}`)));
+              const toggle = () => setCollapsed((c) => { const n = new Set(c); if (isCol) { n.delete(key); n.add(`open:${key}`); } else { n.add(key); n.delete(`open:${key}`); } return n; });
+              const secFields = sec.columns.flat().map((n) => byName.get(n)).filter((f): f is SchemaField => !!f);
+              const secDirty = editing ? secFields.filter((f) => dirty.includes(f)).length : 0;
+              const explicit = sec.columns.length > 1;
+              // One column of fields flows into 1-3 columns by width, as before; column breaks set them exactly.
+              const flow = cn("grid grid-cols-1 gap-x-6 gap-y-3.5 @[500px]:grid-cols-2", maximized && "@[900px]:grid-cols-3");
+              const cell = (f: SchemaField) => (editing ? editCell(f, !explicit) : row ? viewCell(f, !explicit) : null);
               return (
-                <section key={g} className="border-b border-border last:border-0">
-                  <button
-                    type="button"
-                    onClick={() => setCollapsed((s) => { const n = new Set(s); if (n.has(g)) n.delete(g); else n.add(g); return n; })}
-                    aria-expanded={!isCol}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] font-semibold text-text hover:bg-hover"
-                  >
-                    <ChevronDown size={14} className={cn("text-text-faint transition-transform", isCol && "-rotate-90")} />
-                    {g}
-                    <span className="font-normal text-text-faint">{fs.length}</span>
-                    {groupDirty > 0 && <Badge tone="warning" className="ml-auto">{groupDirty} edited</Badge>}
-                  </button>
-                  {!isCol && !editing && row && (
-                    <dl className={cn("grid grid-cols-1 gap-x-6 gap-y-3 px-4 pb-4 @[500px]:grid-cols-2", maximized && "@[900px]:grid-cols-3")}>
-                      {fs.map((f) => {
-                        const wide = f.type === "TEXT" || f.type === "JSON";
-                        const empty = f.type !== "BOOLEAN" && (row[f.name] === null || row[f.name] === undefined || row[f.name] === "");
-                        return (
-                          <div key={f.name} className={cn("flex min-w-0 flex-col gap-1", wide && "@[500px]:col-span-2", wide && maximized && "@[900px]:col-span-3")}>
-                            <dt className="flex items-center gap-1.5 text-[12px] text-text-faint">
-                              <TypeGlyph type={f.type} size={11} />
-                              <span className="font-mono">{f.name}</span>
-                            </dt>
-                            <dd className={cn("min-w-0 text-[13.5px]", wide ? "whitespace-pre-wrap break-words" : "truncate", empty && "text-text-faint")}>
-                              {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} />}
-                            </dd>
-                          </div>
-                        );
-                      })}
-                    </dl>
+                <section key={key} className="rounded-xl border border-border bg-surface shadow-[var(--shadow-card)]">
+                  {sec.label && (
+                    <button type="button" onClick={toggle} aria-expanded={!isCol} className="flex w-full items-center gap-2 rounded-xl px-4 py-2.5 text-left text-[13px] font-semibold text-text hover:bg-hover">
+                      <ChevronDown size={14} className={cn("text-text-faint transition-transform", isCol && "-rotate-90")} />
+                      {sec.label}
+                      <span className="font-normal text-text-faint">{secFields.length}</span>
+                      {secDirty > 0 && <Badge tone="warning" className="ml-auto">{secDirty} edited</Badge>}
+                    </button>
                   )}
-                  {!isCol && editing && (
-                    <div className={cn("grid grid-cols-1 gap-x-4 gap-y-3.5 px-4 pb-4 @[500px]:grid-cols-2", maximized && "@[900px]:grid-cols-3")}>
-                      {fs.map((f) => {
-                        const err = tried || dirty.includes(f) ? errors[f.name] : undefined;
-                        const wide = f.type === "TEXT" || f.type === "JSON";
-                        const changed = dirty.includes(f);
-                        return (
-                          <div key={f.name} className={cn("flex flex-col gap-1.5", wide && "@[500px]:col-span-2", wide && maximized && "@[900px]:col-span-3")}>
-                            <label htmlFor={`rp-${f.name}`} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
-                              <TypeGlyph type={f.type} size={12} />
-                              <span className="font-mono text-text">{f.name}</span>
-                              {f.required && <span className="text-danger" aria-label="required">*</span>}
-                              {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-                              <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : typeMeta(f.type).label}</span>
-                            </label>
-                            <FieldControl id={`rp-${f.name}`} field={f} value={values[f.name]} invalid={!!err} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} />
-                            {err && <p className="text-[12px] text-danger">{err}</p>}
+                  {!isCol && (editing || row) && (
+                    explicit ? (
+                      <div className={cn("grid grid-cols-1 gap-x-6 gap-y-3.5 px-4 pb-4 @[500px]:grid-cols-(--cols)", !sec.label && "pt-4")} style={{ "--cols": `repeat(${sec.columns.length}, minmax(0, 1fr))` } as React.CSSProperties}>
+                        {sec.columns.map((col, ci) => (
+                          <div key={ci} className="flex min-w-0 flex-col gap-3.5">
+                            {col.map((n) => byName.get(n)).filter((f): f is SchemaField => !!f).map(cell)}
                           </div>
-                        );
-                      })}
-                    </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className={cn(flow, "px-4 pb-4", !sec.label && "pt-4")}>{secFields.map(cell)}</div>
+                    )
                   )}
                 </section>
               );
             })}
-            {!isNew && row && !editing && (
-              <section className="px-4 py-3">
+            {!isNew && row && !editing && tab === "l0" && (
+              <section className="px-1 pt-1">
                 <p className="mb-2 text-[12px] font-medium text-text-faint">System fields, set by the server</p>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
                   {(["id", "created_at", "created_by", "updated_at", "updated_by"] as const).map((k) => (
@@ -429,11 +455,6 @@ export function RowPanel({
           </div>
         )}
 
-        {tab === "json" && row && (
-          <div className="flex flex-col gap-3 p-4">
-            <CodeBlock code={JSON.stringify(cleanRow(row), null, 2)} maxH={maximized ? "none" : "60vh"} />
-          </div>
-        )}
       </div>
 
       {editing && (

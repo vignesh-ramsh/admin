@@ -50,6 +50,7 @@ import type {
   ViewList,
   ViewQuery,
 } from "./types";
+import { fromFile, toFile } from "./schemaFile";
 
 /* Typed wrappers over the whitelisted admin functions (admin/api/*.py).
    Reads go as GET or QUERY (QUERY carries a body, so large filters fit);
@@ -109,24 +110,25 @@ export const views = {
 
 export const schemaFiles = {
   list: (plugin: string) => call<SchemaFileList>("list_schema_files", { plugin }, { method: "GET" }),
-  getSchema: (plugin: string, name: string) => call<SchemaFileContent>("get_schema_file", { plugin, name }, { method: "GET" }),
-  getPatch: (plugin: string, name: string) => call<SchemaFileContent>("get_patch_file", { plugin, name }, { method: "GET" }),
-  saveSchema: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_schema_file", { plugin, name, content }),
-  savePatch: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_patch_file", { plugin, name, content }),
+  getSchema: (plugin: string, name: string) => call<SchemaFileContent>("get_schema_file", { plugin, name }, { method: "GET" }).then(fromFile),
+  getPatch: (plugin: string, name: string) => call<SchemaFileContent>("get_patch_file", { plugin, name }, { method: "GET" }).then(fromFile),
+  saveSchema: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_schema_file", { plugin, name, content: toFile(content) }),
+  savePatch: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_patch_file", { plugin, name, content: toFile(content) }),
   deleteSchema: (plugin: string, name: string) => call<{ ok: true }>("delete_schema_file", { plugin, name }),
   deletePatch: (plugin: string, name: string) => call<{ ok: true }>("delete_patch_file", { plugin, name }),
   rename: (plugin: string, name: string, newName: string, confirm = false) =>
     call<RenameResult>("rename_schema_file", { plugin, name, new_name: newName, confirm }),
-  workspace: () => call<SchemaWorkspaceResponse>("list_schema_workspace", {}, { method: "GET" }),
+  workspace: () =>
+    call<SchemaWorkspaceResponse>("list_schema_workspace", {}, { method: "GET" }).then((r) => ({ ...r, files: r.files.map((f) => ({ ...f, content: fromFile(f.content) })) })),
   previewPlan: (plugin: string, name: string, kind: "schemas" | "patches", content: SchemaFileContent) =>
-    call<SchemaPlanPreview>("preview_schema_plan", { plugin, name, kind, content }, { method: "QUERY" }),
+    call<SchemaPlanPreview>("preview_schema_plan", { plugin, name, kind, content: toFile(content) }, { method: "QUERY" }),
   plan: (plugin?: string, table?: string) => call<MigrationPlan>("preview_migration_plan", { plugin: plugin ?? null, table: table ?? null }, { method: "GET" }),
   applySchema: (plugin: string, name: string, confirm: boolean) => call<ApplySchemaResult>("apply_schema_file", { plugin, name, confirm }),
   applyPatch: (plugin: string, name: string, confirm: boolean) => call<ApplySchemaResult>("apply_patch_file", { plugin, name, confirm }),
   migrateCommand: (plugin?: string, table?: string) => call<{ command: string }>("get_migrate_command", { plugin: plugin ?? null, table: table ?? null }, { method: "GET" }),
   /** `patchRemoved` (a patch draft only): the ids of the patch's fields the draft drops. It limits the facts to the patch's own fields. */
   impact: (table: string, content: SchemaFileContent, patchRemoved?: string[]) =>
-    call<SchemaImpact>("preview_schema_impact", { table, content, patch_removed: patchRemoved ?? null }, { method: "QUERY" }),
+    call<SchemaImpact>("preview_schema_impact", { table, content: toFile(content), patch_removed: patchRemoved ?? null }, { method: "QUERY" }),
 };
 
 export const dataJobs = {

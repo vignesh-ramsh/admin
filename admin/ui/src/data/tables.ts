@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { tables } from "@/api/endpoints";
 import { keys } from "@/api/query";
-import type { FieldMeta, SchemaField, TableMeta, TableSchema } from "@/api/types";
+import type { FieldMeta, LayoutEntry, SchemaField, TableMeta, TableSchema } from "@/api/types";
 
 /* Tables as the Data Browser sees them: the list from list_table_meta, and, for
    the one that is open, its fields from get_table_schema. */
@@ -28,6 +28,8 @@ export interface TableInfo extends TableListItem {
   fields: SchemaField[];
   /** id, created_at, ... — real columns, offered but hidden by default. */
   systemFields: SchemaField[];
+  /** Row Details layout from the schema file's breaks; empty = none (legacy groups apply). */
+  layout: LayoutEntry[];
 }
 
 export function listItemOf(m: TableMeta): TableListItem {
@@ -72,6 +74,7 @@ export function tableInfoOf(meta: TableListItem, schema: TableSchema): TableInfo
     // A TABLE field is a link to child rows, not a column of this table.
     fields: schema.fields.map(fieldOf),
     systemFields: schema.system_fields.filter((f) => f.name !== "id" && f.name !== "_state").map((f) => ({ ...fieldOf(f), list: false })),
+    layout: schema.layout ?? [],
   };
 }
 

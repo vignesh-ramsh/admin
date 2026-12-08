@@ -156,7 +156,7 @@ export function CellEditor({ field: f, initial, onCommit, onCancel }: { field: S
     else if (e.key === "Tab") { e.preventDefault(); commit(e.shiftKey ? "left" : "right"); }
     else if (e.key === "Escape") { e.preventDefault(); onCancel(); }
   };
-  const cls = cn("absolute inset-0 z-10 h-full w-full rounded-none border-0 bg-surface px-3 text-[13px] text-text shadow-[inset_0_0_0_2px_var(--accent-action)] outline-none", err && "animate-shake shadow-[inset_0_0_0_2px_var(--danger)]", isNumeric(f.type) && "text-right tnum");
+  const cls = cn("absolute inset-0 z-10 h-full w-full rounded-none border-0 bg-surface px-3 text-[13px] text-text shadow-[inset_0_0_0_2px_var(--accent-action)] outline-none", err && "animate-shake shadow-[inset_0_0_0_2px_var(--danger)]", isNumeric(f.type) && "tnum");
   return (
     <>
       {f.type === "SELECT" ? (
@@ -233,7 +233,7 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
             type={f.type === "EMAIL" ? "email" : f.type === "PHONE" ? "tel" : "text"}
             inputMode={isNumeric(f.type) ? "decimal" : undefined}
             onChange={(e) => onChange(e.target.value)}
-            className={cn(isNumeric(f.type) && "text-right tnum", counter && "pr-14")}
+            className={cn(isNumeric(f.type) && "tnum", counter && "pr-14")}
           />
           {counter && s.length > (f.length ?? 0) * 0.6 && (
             <span className={cn("pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11.5px] tnum", s.length > (f.length ?? 0) ? "text-danger" : "text-text-faint")}>

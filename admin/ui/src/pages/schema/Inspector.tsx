@@ -83,7 +83,6 @@ export function Inspector({
   file,
   files,
   issues,
-  groups,
   optionUsage,
   onChange,
   onRemove,
@@ -96,7 +95,6 @@ export function Inspector({
   file: SchemaFile;
   files: SchemaFile[];
   issues: Issue[];
-  groups: string[];
   /** Rows per stored value of this field, from the live table (empty until it is migrated). */
   optionUsage: Map<string, number>;
   onChange: (patch: Partial<SchemaField>) => void;
@@ -250,12 +248,10 @@ export function Inspector({
             ))}
           </div>
 
-          <Field label="Group" hint="Sections in the row editor. Drag the field to move it between groups.">
-            <Select value={f.group ?? ""} onChange={(e) => onChange({ group: e.target.value || undefined })}>
-              <option value="">No group</option>
-              {groups.map((g) => <option key={g}>{g}</option>)}
-            </Select>
-          </Field>
+          <p className="flex items-start gap-2 text-[12px] leading-snug text-text-faint">
+            <Info size={13} className="mt-0.5 shrink-0" />
+            Where it shows in Row Details comes from the tab, section and column breaks above it: drag the field, or add a break, to move it.
+          </p>
 
           <p className="flex items-start gap-2 text-[12px] leading-snug text-text-faint">
             <Info size={13} className="mt-0.5 shrink-0" />

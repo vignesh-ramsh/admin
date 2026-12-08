@@ -72,6 +72,13 @@
   /* Additions (derived in CSS from engine tokens — the engine contract
      itself is unchanged). `hover`/`active` are a tint of text over
      surface so they read on every preset, light or dark, tinted or not. */
+  /* Layout breaks (Schema Builder): one colour per kind, from the theme's own tokens so every preset and dark mode follow. */
+  --color-layout-tab: var(--info);
+  --color-layout-tab-bg: var(--info-bg);
+  --color-layout-section: var(--accent-action);
+  --color-layout-section-bg: color-mix(in oklab, var(--accent-action) 10%, transparent);
+  --color-layout-column: var(--warning);
+  --color-layout-column-bg: var(--warning-bg);
   --color-hover: color-mix(in oklab, var(--text) 5%, transparent);
   --color-active: color-mix(in oklab, var(--text) 9%, transparent);
   --color-selected: color-mix(in oklab, var(--accent-action) 12%, transparent);

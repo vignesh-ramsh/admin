@@ -65,6 +65,17 @@ export interface FieldMeta {
   group: string | null;
 }
 
+/** A layout break in a schema file's `fields` list: not a field (no id, no name), UI-only. */
+export interface LayoutBreak {
+  break: "tab" | "section" | "column";
+  /** Tab label (required) or section title (optional); a column break has none. */
+  label?: string;
+  /** Section only: starts collapsed in Row Details. */
+  collapsed?: boolean;
+}
+/** One step of a table's layout, in file order: a break, or the field placed there. */
+export type LayoutEntry = LayoutBreak | { field: string };
+
 export interface TableSchema {
   table: string;
   plugin: string;
@@ -76,6 +87,8 @@ export interface TableSchema {
   parent_table: string | null;
   fields: FieldMeta[];
   system_fields: FieldMeta[];
+  /** How Row Details lays the table out; empty when the schema file has no layout breaks. */
+  layout?: LayoutEntry[];
   indexes: Array<Record<string, unknown>>;
 }
 
@@ -191,10 +204,12 @@ export interface SchemaField {
   target?: string;
   target_field?: string;
   list?: boolean;
-  /** UI-only section hint (same field Data Browser's Row Editor groups
-   *  by) — Schema Builder's field editor derives its separator rows from
-   *  contiguous runs of this value, never stores separators separately. */
+  /** Legacy UI-only section hint. Still read (as a section break) when a file has no breaks;
+   *  the Schema Builder writes section breaks instead. */
   group?: string;
+  /** Editor-only, never sent: the layout breaks just above this field in the file
+   *  (api/schemaFile.ts turns them into `{"break": ...}` entries and back). */
+  breaks?: LayoutBreak[];
 }
 
 export interface SchemaIndex {

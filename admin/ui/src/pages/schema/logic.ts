@@ -1,4 +1,6 @@
-import type { SchemaField, SchemaFileContent } from "@/api/types";
+import type { LayoutEntry, SchemaField, SchemaFileContent } from "@/api/types";
+import { toFile } from "@/api/schemaFile";
+import { computeLayout, isBreak } from "../../lib/layout";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
 import { DEFAULT_LENGTH, isNumeric, nextFieldId, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
 
@@ -157,19 +159,27 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
   diffGroups(s.unique_together, c.unique_together, "add_unique", "drop_unique", "unique constraint");
 
   const uiOnly =
-    JSON.stringify(s.fields.map((f) => [f.id, f.group ?? null, f.list ?? true])) !== JSON.stringify(c.fields.filter((f) => before.has(f.id)).map((f) => [f.id, f.group ?? null, f.list ?? true])) ||
+    JSON.stringify(s.fields.map((f) => [f.id, f.breaks ?? null, f.list ?? true])) !== JSON.stringify(c.fields.filter((f) => before.has(f.id)).map((f) => [f.id, f.breaks ?? null, f.list ?? true])) ||
     s.fields.filter((f) => after.has(f.id)).map((f) => f.id).join() !== c.fields.filter((f) => before.has(f.id)).map((f) => f.id).join() ||
     !!s.child !== !!c.child;
-  if (uiOnly) ops.push({ kind: "metadata", description: "Field order, groups or list visibility", destructive: false });
+  if (uiOnly) ops.push({ kind: "metadata", description: "Field order, layout breaks or list visibility", destructive: false });
   void all;
   return ops;
 }
 
+/** The layout rules (lib/layout) as builder issues. `items` is the editor's list in order: a break or a
+ *  field, with the id the list selects it by (a field's id, a break's key). */
+export function layoutIssues(items: { entry: LayoutEntry; id: string }[], isPatch: boolean): Issue[] {
+  if (!items.some((x) => isBreak(x.entry))) return [];
+  if (isPatch) return [{ level: "error", message: "A patch can't hold layout breaks: the table's own schema lays it out.", area: "fields" }];
+  return computeLayout(items.map((x) => x.entry)).problems.map((p) => ({ level: p.level, message: p.message, fieldId: p.at >= 0 ? items[p.at].id : undefined, area: "fields" as const }));
+}
+
 /* ================= serialisation & diff ================= */
 
-/** The file exactly as save_schema_file writes it. */
+/** The file exactly as save_schema_file writes it: layout breaks back in `fields` (api/schemaFile). */
 export function toDisk(file: SchemaFile): SchemaFileContent {
-  const c = file.content;
+  const c = { ...file.content, fields: toFile(file.content).fields };
   if (file.kind === "patches") return { fields: c.fields, ...(c.index?.length ? { index: c.index } : {}) };
   return {
     system: !!c.system,

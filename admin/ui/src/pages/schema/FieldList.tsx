@@ -1,12 +1,12 @@
 import { useRef, useState, type DragEvent } from "react";
-import { AlertCircle, ChevronDown, EyeOff, GripVertical, RotateCcw, Trash2 } from "lucide-react";
+import { AlertCircle, Columns2, EyeOff, Folder, GripVertical, Heading, RotateCcw, Trash2 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { CATEGORY_TONE, typeMeta, typeSummary } from "../../lib/fieldTypes";
 import { Badge } from "../../ui/Badge";
 import { IconButton } from "../../ui/Button";
 import type { Issue } from "./logic";
-import type { Row } from "./rows";
+import { rowId, type Row } from "./rows";
 
 export function TypeTile({ type, size = "md" }: { type: string; size?: "sm" | "md" }) {
   const m = typeMeta(type);
@@ -48,11 +48,9 @@ export function FieldList({
 }) {
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<{ i: number; after: boolean } | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [editingGroup, setEditingGroup] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
-  const fieldIdx = (id: string) => rows.findIndex((r) => r.kind === "field" && r.field.id === id);
+  const rowIdx = (id: string) => rows.findIndex((r) => rowId(r) === id);
   const issueFor = (id: string) => issues.find((x) => x.fieldId === id && x.level === "error");
 
   const move = (from: number, to: number) => {
@@ -65,21 +63,20 @@ export function FieldList({
 
   const onKey = (e: React.KeyboardEvent) => {
     if (readOnly || !selectedId) return;
-    const fields = rows.map((r, i) => ({ r, i })).filter((x) => x.r.kind === "field");
-    const pos = fields.findIndex((x) => x.r.kind === "field" && x.r.field.id === selectedId);
+    const i = rowIdx(selectedId);
+    const isField = rows[i]?.kind === "field";
     const mod = e.metaKey || e.ctrlKey;
     if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
-      const i = fieldIdx(selectedId);
       const j = e.key === "ArrowUp" ? i - 1 : i + 2;
-      if (j >= 0 && j <= rows.length) move(i, j);
+      if (i >= 0 && j >= 0 && j <= rows.length) move(i, j);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const nx = fields[Math.max(0, Math.min(fields.length - 1, pos + (e.key === "ArrowDown" ? 1 : -1)))];
-      if (nx && nx.r.kind === "field") onSelect(nx.r.field.id);
+      const nx = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+      if (nx) onSelect(rowId(nx));
     } else if (mod && e.key.toLowerCase() === "d") {
       e.preventDefault();
-      onDuplicate(selectedId);
+      if (isField) onDuplicate(selectedId);
     } else if (e.key === "Backspace" || e.key === "Delete") {
       e.preventDefault();
       onRemove(selectedId);
@@ -117,43 +114,71 @@ export function FieldList({
           },
         };
 
-  let hiddenUnder: string | null = null;
+  // Fields sit indented under the tab and section breaks above them, as Row Details will group them.
+  const depths: number[] = [];
+  rows.reduce((d, r) => {
+    const next = r.kind === "break" ? (r.brk.break === "tab" ? 1 : r.brk.break === "section" ? Math.min(d, 1) + 1 : d) : d;
+    depths.push(next);
+    return next;
+  }, 0);
 
   return (
     <ul ref={listRef} role="listbox" aria-label="Fields" tabIndex={-1} onKeyDown={onKey} className="flex flex-col outline-none">
       {rows.map((r, i) => {
         const indicator = over && over.i === i && drag !== null && drag !== i ? (over.after ? "after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded after:bg-accent-action" : "before:absolute before:inset-x-2 before:-top-px before:h-0.5 before:rounded before:bg-accent-action") : "";
-        if (r.kind === "group") {
-          hiddenUnder = collapsed.has(r.key) ? r.key : null;
-          const count = (() => { let c = 0; for (let k = i + 1; k < rows.length && rows[k].kind === "field"; k++) c++; return c; })();
+        if (r.kind === "break") {
+          const b = r.brk;
+          const sel = r.key === selectedId;
+          const issue = issueFor(r.key);
+          const depth = depths[i];
+          const common = {
+            role: "option" as const,
+            "aria-selected": sel,
+            tabIndex: sel ? 0 : -1,
+            "data-field": r.key,
+            ...dnd(i),
+            onClick: () => onSelect(r.key),
+            onFocus: () => !sel && onSelect(r.key),
+          };
+          const grip = !readOnly && <GripVertical size={13} className="shrink-0 cursor-grab opacity-40 group-hover:opacity-100" aria-hidden="true" />;
+          const rm = !readOnly && <IconButton size="xs" label="Remove break" icon={<Trash2 size={12} />} onClick={(e) => { e.stopPropagation(); onRemove(r.key); }} className="opacity-0 group-hover:opacity-100 max-md:opacity-100" />;
+          const flag = issue && <span title={issue.message}><AlertCircle size={14} className="text-danger" /></span>;
+          if (b.break === "column")
+            return (
+              <li key={r.key} {...common} style={{ marginLeft: depth * 14 + 24 }} className={cn("group relative flex h-8 cursor-pointer items-center gap-2 rounded-lg border px-2 text-layout-column outline-none", sel ? "border-layout-column bg-layout-column-bg" : "border-transparent hover:bg-hover", drag === i && "opacity-40", indicator)}>
+                {grip}
+                <span className="h-px flex-1 border-t border-dashed border-layout-column/60" />
+                <span className="flex items-center gap-1 rounded-full border border-dashed border-layout-column/60 bg-surface px-2 text-[12px] font-semibold leading-5"><Columns2 size={12} /> Column break</span>
+                <span className="h-px flex-1 border-t border-dashed border-layout-column/60" />
+                {flag}
+                {rm}
+              </li>
+            );
+          const isTab = b.break === "tab";
           return (
-            <li key={r.key} {...dnd(i)} className={cn("group relative mt-3 flex h-9 items-center gap-1.5 px-2 first:mt-0", drag === i && "opacity-40", indicator)}>
-              {!readOnly && <GripVertical size={13} className="shrink-0 cursor-grab text-text-faint opacity-0 group-hover:opacity-100" />}
-              <button type="button" aria-label={collapsed.has(r.key) ? "Expand group" : "Collapse group"} onClick={() => setCollapsed((s) => { const nx = new Set(s); if (nx.has(r.key)) nx.delete(r.key); else nx.add(r.key); return nx; })} className="flex h-6 w-6 items-center justify-center rounded text-text-faint hover:bg-hover">
-                <ChevronDown size={14} className={cn("transition-transform", collapsed.has(r.key) && "-rotate-90")} />
-              </button>
-              {editingGroup === r.key ? (
-                <input
-                  autoFocus
-                  defaultValue={r.name}
-                  aria-label="Group name"
-                  onFocus={(e) => e.target.select()}
-                  onBlur={(e) => { setEditingGroup(null); const v = e.target.value.trim(); if (v && v !== r.name) onRows(rows.map((x) => (x.kind === "group" && x.key === r.key ? { ...x, name: v } : x))); }}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }}
-                  className="h-7 min-w-0 flex-1 rounded border border-accent-500 bg-surface px-1.5 text-[13px] font-semibold outline-none"
-                />
-              ) : (
-                <button type="button" onDoubleClick={() => !readOnly && setEditingGroup(r.key)} title="Double-click to rename" className="min-w-0 truncate text-left text-[13px] font-semibold text-text">
-                  {r.name}
-                </button>
+            <li
+              key={r.key}
+              {...common}
+              style={isTab ? undefined : { marginLeft: (depth - 1) * 14 }}
+              className={cn(
+                "group relative flex cursor-pointer items-center gap-2 rounded-lg border px-2 outline-none",
+                isTab ? "mt-3 h-10 border-layout-tab/25 bg-layout-tab-bg text-layout-tab first:mt-0" : "mt-2 h-9 text-layout-section",
+                sel ? (isTab ? "border-layout-tab shadow-[0_0_0_1px_var(--color-layout-tab)]" : "border-layout-section bg-layout-section-bg") : !isTab && "border-transparent border-b-layout-section/30 hover:bg-hover",
+                drag === i && "opacity-40",
+                indicator,
               )}
-              <span className="text-[12px] text-text-faint">{count}</span>
-              <span className="mx-2 h-px flex-1 bg-border" />
-              {!readOnly && <IconButton size="xs" label={`Ungroup ${r.name}`} icon={<Trash2 size={12} />} onClick={() => onRows(rows.filter((_, k) => k !== i))} className="opacity-0 group-hover:opacity-100 max-md:opacity-100" />}
+            >
+              {grip}
+              {isTab ? <Folder size={14} /> : <Heading size={14} />}
+              <span className="text-[12.5px] font-semibold">{isTab ? "Tab" : "Section"}</span>
+              <span className={cn("min-w-0 truncate text-[13.5px] font-semibold", b.label ? "text-text" : "font-normal italic text-text-faint")}>{b.label || (isTab ? "no label" : "untitled")}</span>
+              {b.collapsed && <Badge tone="neutral">starts collapsed</Badge>}
+              <span className="flex-1" />
+              {flag}
+              {rm}
             </li>
           );
         }
-        if (hiddenUnder) return null;
         const f = r.field;
         const sel = f.id === selectedId;
         const st = statusOf(f);
@@ -168,6 +193,7 @@ export function FieldList({
             {...dnd(i)}
             onClick={() => onSelect(f.id)}
             onFocus={() => !sel && onSelect(f.id)}
+            style={depths[i] ? { marginLeft: depths[i] * 14 } : undefined}
             className={cn(
               "group relative flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-lg border px-2 py-1.5 outline-none transition-colors max-sm:min-h-[56px]",
               sel ? "border-accent-500 bg-selected shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-action)_14%,transparent)]" : "border-transparent hover:bg-hover",

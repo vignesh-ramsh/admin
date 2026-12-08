@@ -11,7 +11,8 @@ import { copyText, isEditableTarget, useBelowLg, useBelowXl, useDebounced, useLo
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { schemaFiles as schemaApi, tables as tablesApi } from "@/api/endpoints";
 import { keys } from "@/api/query";
-import type { SchemaWorkspaceResponse } from "@/api/types";
+import type { LayoutBreak, SchemaWorkspaceResponse } from "@/api/types";
+import { fromFile } from "@/api/schemaFile";
 import { fileKey, tableName, useSchemaWorkspace, type SchemaFile } from "../../data/schemaFiles";
 import { useWorkspace } from "../../data/workspace";
 import { optionUsage as usageOf } from "./impact";
@@ -27,8 +28,9 @@ import { FieldList, TypeTile } from "./FieldList";
 import { Inspector } from "./Inspector";
 import { FileExplorer, NewFileDialog, type FileEntry } from "./Files";
 import { IndexesPanel, JsonPanel, RelationsPanel, ReviewDialog } from "./Panels";
-import { parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
-import { deriveRows, extractFields, type Row } from "./rows";
+import { layoutIssues, parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
+import { breakKey, deriveRows, extractFields, isBreakId, rowId, type Row } from "./rows";
+import { BreakBar, BreakInspector, LayoutPanel } from "./Layout";
 import { actionError, loadError } from "@/api/errors";
 
 /* Drafts live in localStorage per file, so a half-finished schema
@@ -239,7 +241,7 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
           onApplied={(f) => {
             // show the applied file at once; the refetch below confirms it
             qc.setQueryData<SchemaWorkspaceResponse>(keys.schemaWorkspace, (old) => {
-              const entry = { plugin: f.plugin, kind: f.kind, name: f.name, content: toDisk(f), applied: true, read_only: false };
+              const entry = { plugin: f.plugin, kind: f.kind, name: f.name, content: fromFile(toDisk(f)), applied: true, read_only: false };
               const rest = (old?.files ?? []).filter((x) => !(x.plugin === f.plugin && x.kind === f.kind && x.name === f.name));
               return { files: [...rest, entry] };
             });
@@ -273,7 +275,7 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
 
 /* ================= editor ================= */
 
-type Tab = "fields" | "indexes" | "relations" | "json";
+type Tab = "fields" | "indexes" | "relations" | "layout" | "json";
 
 function SchemaEditor({
   fileKeyStr, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onRequest, onOpenStem,
@@ -336,7 +338,10 @@ function SchemaEditor({
 
   const all = useMemo(() => world.map((f) => (fileKey(f) === fileKeyStr ? file : f)).concat(world.some((f) => fileKey(f) === fileKeyStr) ? [] : [file]), [world, file, fileKeyStr]);
   const base = saved?.applied ? saved : null;
-  const issues = useMemo(() => validate(file, all), [file, all]);
+  const issues = useMemo(
+    () => [...validate(file, all), ...layoutIssues(doc.rows.map((r) => ({ entry: r.kind === "break" ? r.brk : { field: r.field.name || r.field.id }, id: rowId(r) })), isPatch)],
+    [file, all, doc.rows, isPatch],
+  );
   const ops = useMemo(() => plan(base, file, all), [base, file, all]);
   const errors = issues.filter((x) => x.level === "error");
   const destructive = ops.filter((o) => o.destructive).length;
@@ -363,46 +368,51 @@ function SchemaEditor({
     if (!base) return null;
     const s = savedById.get(f.id);
     if (!s) return "new" as const;
-    return JSON.stringify(s) !== JSON.stringify(f) ? ("edited" as const) : null;
+    // Moving a break above a field is a layout change, not an edit of the field.
+    const bare = (x: SchemaField) => JSON.stringify({ ...x, breaks: undefined });
+    return bare(s) !== bare(f) ? ("edited" as const) : null;
   }, [base, savedById]);
-  const groups = [...new Set(doc.rows.filter((r): r is Extract<Row, { kind: "group" }> => r.kind === "group").map((r) => r.name))];
   const field = c.fields.find((f) => f.id === selected) ?? null;
+  const selectedBreak = isBreakId(selected) ? (doc.rows.find((r): r is Extract<Row, { kind: "break" }> => r.kind === "break" && r.key === selected) ?? null) : null;
 
   /* ---- mutations ---- */
   const setRows = (rows: Row[], tag = "") => commit((d) => ({ rows, file: withFields(d.file, extractFields(rows)) }), tag);
   const patchContent = (patch: Partial<SchemaFile["content"]>) => commit((d) => ({ ...d, file: { ...d.file, content: { ...d.file.content, ...patch } } }));
   const patchField = (id: string, patch: Partial<SchemaField>) => {
-    if ("group" in patch) {
-      commit((d) => {
-        const rows = d.rows.slice();
-        const i = rows.findIndex((r) => r.kind === "field" && r.field.id === id);
-        const [r] = rows.splice(i, 1);
-        const g = patch.group;
-        if (!g) {
-          const firstGroup = rows.findIndex((x) => x.kind === "group");
-          rows.splice(firstGroup === -1 ? rows.length : firstGroup, 0, r);
-        } else {
-          const h = rows.findIndex((x) => x.kind === "group" && x.name === g);
-          if (h === -1) rows.push({ kind: "group", key: `g-${Date.now()}`, name: g }, r);
-          else {
-            let end = h + 1;
-            while (end < rows.length && rows[end].kind === "field") end++;
-            rows.splice(end, 0, r);
-          }
-        }
-        return { rows, file: withFields(d.file, extractFields(rows)) };
-      });
-      return;
-    }
     commit((d) => {
       const rows = d.rows.map((r) => (r.kind === "field" && r.field.id === id ? { ...r, field: { ...r.field, ...patch } } : r));
       return { rows, file: withFields(d.file, extractFields(rows)) };
     }, `f:${id}:${Object.keys(patch).sort().join(",")}`);
   };
   const allIds = () => [...c.fields, ...removed, ...(baseTable?.content.fields ?? [])];
+  const patchBreak = (key: string, patch: Partial<LayoutBreak>) =>
+    commit((d) => {
+      const rows = d.rows.map((r) => (r.kind === "break" && r.key === key ? { ...r, brk: { ...r.brk, ...patch } } : r));
+      return { rows, file: withFields(d.file, extractFields(rows)) };
+    }, `b:${key}:${Object.keys(patch).sort().join(",")}`);
+  const addBreak = (kind: LayoutBreak["break"]) => {
+    const rows = doc.rows.slice();
+    const i = selected ? rows.findIndex((r) => rowId(r) === selected) : -1;
+    const row: Row = { kind: "break", key: breakKey(), brk: kind === "column" ? { break: "column" } : { break: kind, label: kind === "tab" ? "New tab" : "New section" } };
+    rows.splice(i === -1 ? rows.length : i + 1, 0, row);
+    setRows(rows);
+    setSelected(row.key);
+    setTab("fields");
+    if (belowXl) setSheet(true);
+    if (kind !== "column") requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById("brk-label") as HTMLInputElement | null; el?.focus(); el?.select(); }));
+  };
+  const moveRow = (key: string, by: -1 | 1) => {
+    const rows = doc.rows.slice();
+    const i = rows.findIndex((r) => rowId(r) === key);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= rows.length) return;
+    const [r] = rows.splice(i, 1);
+    rows.splice(j, 0, r);
+    setRows(rows);
+  };
   const insertAfter = (fields: SchemaField[], afterId: string | null) => {
     const rows = doc.rows.slice();
-    const i = afterId ? rows.findIndex((r) => r.kind === "field" && r.field.id === afterId) : -1;
+    const i = afterId ? rows.findIndex((r) => rowId(r) === afterId) : -1;
     rows.splice(i === -1 ? rows.length : i + 1, 0, ...fields.map((f) => ({ kind: "field" as const, field: f })));
     setRows(rows);
   };
@@ -425,6 +435,15 @@ function SchemaEditor({
     setSelected(f.id);
   };
   const removeField = (id: string) => {
+    if (isBreakId(id)) {
+      const i = doc.rows.findIndex((r) => rowId(r) === id);
+      setRows(doc.rows.filter((r) => rowId(r) !== id));
+      const nx = doc.rows[i + 1] ?? doc.rows[i - 1];
+      setSelected(nx ? rowId(nx) : null);
+      setSheet(false);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-field][aria-selected="true"]`)?.focus());
+      return;
+    }
     const fields = doc.rows.filter((r) => r.kind === "field");
     const pos = fields.findIndex((r) => r.kind === "field" && r.field.id === id);
     const f = c.fields.find((x) => x.id === id);
@@ -491,7 +510,17 @@ function SchemaEditor({
     }
   };
 
-  const inspector = field && !readOnly && (
+  const inspector = selectedBreak && !readOnly ? (
+    <BreakInspector
+      key={selectedBreak.key}
+      brk={selectedBreak.brk}
+      issues={issues.filter((x) => x.fieldId === selectedBreak.key)}
+      onChange={(p) => patchBreak(selectedBreak.key, p)}
+      onMove={(by) => moveRow(selectedBreak.key, by)}
+      onRemove={() => removeField(selectedBreak.key)}
+      onClose={belowXl ? () => setSheet(false) : () => setSelected(null)}
+    />
+  ) : field && !readOnly && (
     <Inspector
       key={field.id}
       field={field}
@@ -499,7 +528,6 @@ function SchemaEditor({
       file={file}
       files={all}
       issues={issues}
-      groups={groups}
       optionUsage={usageOf(impact, field.id)}
       onChange={(p) => patchField(field.id, p)}
       onRemove={() => removeField(field.id)}
@@ -512,6 +540,7 @@ function SchemaEditor({
   const relCount = c.fields.filter((f) => f.type === "REFERENCE" || f.type === "TABLE").length + world.filter((x) => x.kind === "schemas").reduce((n, x) => n + x.content.fields.filter((f) => f.target === file.name).length, 0);
   const ixCount = (c.index?.length ?? 0) + (c.unique_together?.length ?? 0);
   const ixIssues = issues.some((x) => x.area === "indexes" && x.level === "error");
+  const layoutErrors = issues.some((x) => isBreakId(x.fieldId) && x.level === "error");
 
   return (
     <section className="flex min-w-0 flex-1 flex-col">
@@ -566,6 +595,7 @@ function SchemaEditor({
             { value: "fields", label: "Fields", count: c.fields.length },
             { value: "indexes", label: <span className="flex items-center gap-1.5">{phone ? "Indexes" : "Indexes & constraints"}{ixIssues && <AlertCircle size={12} className="text-danger" />}</span>, count: ixCount },
             { value: "relations", label: "Relations", count: relCount },
+            ...(isPatch ? [] : [{ value: "layout" as Tab, label: <span className="flex items-center gap-1.5">Layout{layoutErrors && <AlertCircle size={12} className="text-danger" />}</span> }]),
             { value: "json", label: "JSON" },
           ]}
         />
@@ -603,9 +633,10 @@ function SchemaEditor({
                     />
                   </div>
                 )}
+                {!readOnly && !isPatch && c.fields.length > 0 && <BreakBar onAdd={addBreak} />}
                 {!readOnly && c.fields.length > 0 && (
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-text-faint max-sm:hidden">
-                    <span><Kbd>N</Kbd> add</span><span><Kbd>↑</Kbd><Kbd>↓</Kbd> select</span><span><Kbd>⌥</Kbd><Kbd>↑↓</Kbd> move</span><span><Kbd>⌘</Kbd><Kbd>D</Kbd> duplicate</span><span><Kbd>⌫</Kbd> remove</span><span>drag to reorder or regroup</span>
+                    <span><Kbd>N</Kbd> add</span><span><Kbd>↑</Kbd><Kbd>↓</Kbd> select</span><span><Kbd>⌥</Kbd><Kbd>↑↓</Kbd> move</span><span><Kbd>⌘</Kbd><Kbd>D</Kbd> duplicate</span><span><Kbd>⌫</Kbd> remove</span><span>drag to reorder</span>
                   </p>
                 )}
               </div>
@@ -618,6 +649,7 @@ function SchemaEditor({
           </>
         )}
         {tab === "indexes" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">{readOnly ? <ReadOnlyNote /> : <IndexesPanel file={file} fields={[...(baseTable?.content.fields ?? []), ...c.fields]} onChange={patchContent} issues={issues} />}</div>}
+        {tab === "layout" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><LayoutPanel rows={doc.rows} issues={issues} onPick={(id) => { setTab("fields"); setSelected(id); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-field="${id}"]`)?.scrollIntoView({ block: "nearest" })); }} /></div>}
         {tab === "relations" && <div className="min-w-0 flex-1"><RelationsPanel file={file} fields={c.fields} files={all} onOpen={onOpenStem} /></div>}
         {tab === "json" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><JsonPanel file={file} saved={saved} /></div>}
       </div>

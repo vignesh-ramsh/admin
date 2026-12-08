@@ -138,6 +138,9 @@ async def get_table_schema(table: str) -> dict:
         "child": schema.child,
         "parent_table": parent_table,
         "fields": [_field_to_dict(f) for f in schema.fields],
+        # UI-only: how Row Details lays the table out (tabs, sections, columns), in file order;
+        # [] when the schema file has no layout breaks. See pgdb.model._split_layout.
+        "layout": list(getattr(schema, "layout", ())),
         "system_fields": [_field_to_dict(f) for f in schema.system_fields],
         "indexes": schema.indexes,
     }
