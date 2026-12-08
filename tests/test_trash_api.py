@@ -80,21 +80,35 @@ def test_trash_reads_and_restore(monkeypatch):
             t_taken = await trashed("t_emp", {"id": e1, "email": "taken@x.io", "dept": None})
             t_orphan = await trashed("t_emp", {"id": e2, "email": "orphan@x.io", "dept": d2})
             t_ok = await trashed("t_emp", {"id": e3, "email": "50%_off@x.io", "dept": None}, by="bob@x.io")
-            await trashed("t_emp", {"id": e3}, drop="Column")
+            t_col = await trashed("t_emp", [{"_row_id": f"r{i}", "nickname": f"n{i}"} for i in range(150)], drop="Column", by=None)
             await conn.execute("INSERT INTO t_emp (id, email) VALUES (gen_random_uuid(), 'taken@x.io')")
 
-            # --- reads: only restorable rows, the tables they came from, search, retention
+            # --- reads: every drop type, the tables they came from, search, retention
             assert await trash.list_trash_tables() == ["t_dept", "t_emp"]
             page = await trash.list_trash_rows()
-            assert page["total"] == 4 and page["retention_days"] == 45
+            assert page["total"] == 5 and page["retention_days"] == 45
+            assert {r["id"]: r["drop_type"] for r in page["rows"]}[t_col] == "Column"
+            assert (await trash.list_trash_rows(drop_type="Row"))["total"] == 4
+            assert [r["id"] for r in (await trash.list_trash_rows(drop_type="Column"))["rows"]] == [t_col]
+            with pytest.raises(Thrown) as bad_type:
+                await trash.list_trash_rows(drop_type="Index")
+            assert bad_type.value.status == 400 and bad_type.value.code == "bad_drop_type"
+            # a column entry comes back trimmed: its name, how many values it holds, the first 100
+            col = await trash.get_trash_row(t_col)
+            assert col["column"] == "nickname" and col["value_count"] == 150 and len(col["snapshot"]) == 100
+            assert col["snapshot"][0] == {"_row_id": "r0", "nickname": "n0"}
+            assert (await trash.get_trash_row(t_dept))["snapshot"]["name"] == "Operations"
+            with pytest.raises(Thrown) as not_row:
+                await trash.restore_trash_row(t_col)
+            assert not_row.value.status == 409 and "arc pgdb trash recover" in str(not_row.value)
             assert {r["id"]: r["label"] for r in page["rows"]}[t_dept] == "Operations"  # named by its snapshot (email when it has no name)
             assert (await trash.list_trash_rows(q="t%"))["rows"] == []  # % is literal, not a wildcard
             assert (await trash.list_trash_rows(q="ann_x"))["rows"] == []  # nor is _ ("ann@x.io" would match)
             assert [r["id"] for r in (await trash.list_trash_rows(q="BOB"))["rows"]] == [t_ok]  # who deleted it, any case
-            assert (await trash.list_trash_rows(q="t_dept"))["total"] == 1 and (await trash.list_trash_rows(q="T_EMP"))["total"] == 3  # the table
+            assert (await trash.list_trash_rows(q="t_dept"))["total"] == 1 and (await trash.list_trash_rows(q="T_EMP"))["total"] == 4  # the table
             assert [r["id"] for r in (await trash.list_trash_rows(q=t_orphan[:13]))["rows"]] == [t_orphan]  # the trash id
             assert [r["id"] for r in (await trash.list_trash_rows(q=d1))["rows"]] == [t_dept]  # the deleted row's own id
-            assert (await trash.list_trash_rows(q=str(datetime.now().year)))["total"] == 4  # when
+            assert (await trash.list_trash_rows(q=str(datetime.now().year)))["total"] == 5  # when
             assert (await trash.list_trash_rows(q="email"))["rows"] == []  # a column name inside the snapshot is not a match
             assert (await trash.list_trash_rows(q="Operations"))["rows"] == []  # nor is a value inside it
             assert (await trash.list_trash_rows(table="t_dept"))["total"] == 1
@@ -104,10 +118,9 @@ def test_trash_reads_and_restore(monkeypatch):
             await conn.execute("UPDATE _trash SET deleted_at = now() - interval '10 days' WHERE id = $1::uuid", t_dept)
             now = datetime.now(timezone.utc)
             week_ago = (now - timedelta(days=7)).isoformat()
-            assert {r["id"] for r in (await trash.list_trash_rows(deleted_after=week_ago))["rows"]} == {t_taken, t_orphan, t_ok}
+            assert {r["id"] for r in (await trash.list_trash_rows(deleted_after=week_ago, drop_type="Row"))["rows"]} == {t_taken, t_orphan, t_ok}
             assert [r["id"] for r in (await trash.list_trash_rows(deleted_before=week_ago))["rows"]] == [t_dept]
             assert (await trash.list_trash_rows(deleted_after=week_ago, deleted_before=week_ago))["total"] == 0
-            assert {r["drop_type"] for r in page["rows"]} == {"Row"}
             for bad in ("yesterday", "2026-12-08T00:00:00"):  # not a timestamp; no time zone
                 with pytest.raises(Thrown) as wrong:
                     await trash.list_trash_rows(deleted_after=bad)

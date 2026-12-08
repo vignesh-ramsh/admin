@@ -153,10 +153,10 @@ export const health = {
 };
 
 export const trash = {
-  list: (p: { table?: string; q?: string; deletedAfter?: string; deletedBefore?: string; after?: string | null; limit?: number }) =>
+  list: (p: { table?: string; dropType?: string; q?: string; deletedAfter?: string; deletedBefore?: string; after?: string | null; limit?: number }) =>
     call<TrashPage>(
       "list_trash_rows",
-      { table: p.table ?? null, q: p.q?.trim() || null, deleted_after: p.deletedAfter ?? null, deleted_before: p.deletedBefore ?? null, after: p.after ?? null, limit: p.limit ?? 50 },
+      { table: p.table ?? null, drop_type: p.dropType ?? null, q: p.q?.trim() || null, deleted_after: p.deletedAfter ?? null, deleted_before: p.deletedBefore ?? null, after: p.after ?? null, limit: p.limit ?? 50 },
       { method: "GET" },
     ),
   tables: () => call<string[]>("list_trash_tables", {}, { method: "GET" }),

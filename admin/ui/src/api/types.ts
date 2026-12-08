@@ -525,14 +525,15 @@ export interface ImportPreview {
   row_count_hint: number | null;
 }
 
-/** admin.list_trash_rows() — one entry per soft-deleted row still sitting
- *  in _trash (drop_type="Row" only; a "Table"/"Column" trash entry from a
- *  schema migration isn't a single restorable document, see trash_api.py). */
+/** What a _trash entry holds: a deleted row, one row of a dropped table, or a chunk of a dropped column's values. */
+export type DropType = "Row" | "Table" | "Column";
+
+/** admin.list_trash_rows() — one entry per un-restored _trash entry, any drop type. Only a "Row" is restored
+ *  from the page; "Table" and "Column" entries are read-only there (the CLI recovers them, see trash_api.py). */
 export interface TrashRow {
   id: string;
   table: string;
-  /** Always "Row" on this page (see above). */
-  drop_type: string;
+  drop_type: DropType;
   deleted_by: string | null;
   deleted_at: string;
   /** What the deleted row was called (its name or title), if the snapshot has one. */
@@ -550,7 +551,11 @@ export interface TrashPage {
 
 /** admin.get_trash_row() — TrashRow plus the full pre-delete row snapshot. */
 export interface TrashRowDetail extends TrashRow {
-  snapshot: Record<string, unknown>;
+  /** The row (Row, Table), or for a Column entry its first 100 {"_row_id", <column>} values. */
+  snapshot: Record<string, unknown> | Record<string, unknown>[];
+  /** Column entries only: the dropped column, and how many values the entry holds in all. */
+  column?: string | null;
+  value_count?: number;
 }
 
 /** admin.list_filer_storages(): one named storage. `built_in` = local. Secrets appear only as the NAMES of

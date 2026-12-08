@@ -8,11 +8,11 @@ docstring for the identical situation. This hand-rolls cursor pagination
 the same way, reusing only the schema-independent encode_cursor/
 decode_cursor halves of admin._pagination.
 
-Scoped to drop_type='Row' only — a 'Table'/'Column' trash entry (written
-by pgdb.migrate on a destructive schema change, not by a row delete)
-doesn't represent a single restorable document the way this page's
-"preview the doc, click Restore" flow assumes; that's `arc pgdb trash
-recover` CLI territory, not this page's.
+Lists every drop type: 'Row' (a row delete), 'Table' (one entry per row of a
+table a schema change dropped) and 'Column' (a chunk of up to
+pgdb.migrate.COLUMN_DROP_CHUNK_SIZE values of a dropped column). Only a 'Row'
+is restored here; the other two are shown read-only and recovered with the
+`arc pgdb trash recover` CLI, which knows how to put them back.
 
 Restore re-inserts the row into its original table AND hard-deletes the
 trash entry in one step (rather than the CLI/test's own softer approach
@@ -21,6 +21,7 @@ restored, it's just gone from Trash, not merely marked recovered."""
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 import arc
@@ -30,6 +31,10 @@ from pgdb.model import SchemaError
 from admin._pagination import PaginationError, decode_cursor, encode_cursor
 
 _DROP_TYPE = "Row"
+#: Every drop_type pgdb writes; the list's filter takes one of these.
+DROP_TYPES = ("Row", "Table", "Column")
+#: How many of a Column entry's values get_trash_row sends (an entry holds up to 10,000).
+COLUMN_SAMPLE = 100
 #: relay's own setting: `_trash` rows deleted longer ago than this are purged, restored or not. 0 keeps them all.
 RETENTION_KEY = "trash_retention_days"
 
@@ -61,12 +66,9 @@ def _escape_like(value: str) -> str:
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_trash_tables() -> list[str]:
-    """Distinct tables actually represented in trash right now — populates
+    """Distinct tables actually represented in trash right now (any drop type) — populates
     the list page's own "table" filter dropdown without guessing at names."""
-    rows = await arc.relay.sql(
-        'SELECT DISTINCT "table" FROM _trash WHERE drop_type = $1 AND restored_at IS NULL ORDER BY "table"',
-        _DROP_TYPE,
-    )
+    rows = await arc.relay.sql('SELECT DISTINCT "table" FROM _trash WHERE restored_at IS NULL ORDER BY "table"')
     return [r["table"] for r in rows]
 
 
@@ -84,20 +86,26 @@ async def list_trash_rows(
     q: str | None = None,
     deleted_after: str | None = None,
     deleted_before: str | None = None,
+    drop_type: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total, retention_days}, same shape every
     other list endpoint in admin returns, plus how long a deleted row is kept (0: forever).
     `q` is free text over the table name, who deleted the row, when (as text, e.g. "2026-12-07"), the trash
     entry's id and the deleted row's own id. `deleted_after` (inclusive) and `deleted_before` (exclusive) bound
-    when it was deleted, as ISO-8601 timestamps with a zone. id DESC alone (UUIDv7 is already
+    when it was deleted, as ISO-8601 timestamps with a zone. `drop_type` is one of DROP_TYPES. id DESC alone (UUIDv7 is already
     chronological — see audit_api.list_audit_entries's own docstring for
     the full reasoning), newest-deleted first."""
     limit = int(limit)
     since = _instant(deleted_after, "deleted_after")
     until = _instant(deleted_before, "deleted_before")
 
-    where = ["drop_type = $1", "restored_at IS NULL"]
-    params: list = [_DROP_TYPE]
+    if drop_type and drop_type not in DROP_TYPES:
+        arc.relay.throw(f"drop_type must be one of {', '.join(DROP_TYPES)}", status=400, code="bad_drop_type")
+    where = ["restored_at IS NULL"]
+    params: list = []
+    if drop_type:
+        params.append(drop_type)
+        where.append(f"drop_type = ${len(params)}")
     if table:
         params.append(table)
         where.append(f'"table" = ${len(params)}')
@@ -154,20 +162,35 @@ async def list_trash_rows(
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def get_trash_row(trash_id: str) -> dict:
+    """One entry with its snapshot. A Column entry's snapshot is an array of {"_row_id", <column>} objects;
+    only its first COLUMN_SAMPLE come back (sliced in the database), with `column` and `value_count`."""
     row = await arc.relay.sql_one(
-        'SELECT id, "table", drop_type, snapshot, deleted_by, deleted_at FROM _trash WHERE id = $1',
+        'SELECT id, "table", drop_type, deleted_by, deleted_at, '
+        "CASE WHEN drop_type = 'Column' AND jsonb_typeof(snapshot) = 'array' "
+        f"THEN jsonb_path_query_array(snapshot, '$[0 to {COLUMN_SAMPLE - 1}]') ELSE snapshot END AS snapshot, "
+        "CASE WHEN jsonb_typeof(snapshot) = 'array' THEN jsonb_array_length(snapshot) END AS value_count "
+        "FROM _trash WHERE id = $1",
         trash_id,
     )
     if row is None:
         arc.relay.throw("no such trash entry", status=404, code="not_found")
-    return {
+    snapshot = row["snapshot"]
+    if isinstance(snapshot, str):  # a connection without a jsonb codec hands back the text
+        snapshot = json.loads(snapshot)
+    out = {
         "id": str(row["id"]),
         "table": row["table"],
         "drop_type": row["drop_type"],
-        "snapshot": row["snapshot"],
+        "snapshot": snapshot,
         "deleted_by": row["deleted_by"],
         "deleted_at": row["deleted_at"].isoformat(),
     }
+    if row["drop_type"] == "Column":
+        sample = snapshot if isinstance(snapshot, list) else []
+        first = sample[0] if sample and isinstance(sample[0], dict) else {}
+        out["column"] = next((k for k in first if k != "_row_id"), None)
+        out["value_count"] = row["value_count"] or 0
+    return out
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -179,7 +202,7 @@ async def restore_trash_row(trash_id: str) -> dict:
         arc.relay.throw("no such trash entry", status=404, code="not_found")
     if trash_row["drop_type"] != _DROP_TYPE:
         arc.relay.throw(
-            f"this trash entry is a '{trash_row['drop_type']}' snapshot, not a single row — cannot restore here",
+            f"a dropped {trash_row['drop_type'].lower()} is not restored here — use `arc pgdb trash recover {trash_id}`",
             status=409,
             code="not_a_row",
         )

@@ -99,7 +99,7 @@ export interface Col<T> {
 const HIDE = { md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" };
 
 export function DataTable<T>({
-  rows, cols, rowKey, onOpen, active, selected, onSelected, card, empty, defaultSort, label, rowClassName,
+  rows, cols, rowKey, onOpen, active, selected, onSelected, selectable, card, empty, defaultSort, label, rowClassName,
 }: {
   rows: T[];
   cols: Col<T>[];
@@ -108,6 +108,8 @@ export function DataTable<T>({
   active?: string | null;
   selected?: Set<string>;
   onSelected?: (s: Set<string>) => void;
+  /** Rows that can be ticked (default: all). The others get no checkbox and "select all" skips them. */
+  selectable?: (r: T) => boolean;
   card: (r: T) => ReactNode;
   empty: ReactNode;
   defaultSort?: { key: string; desc: boolean };
@@ -123,8 +125,10 @@ export function DataTable<T>({
     return sort!.desc ? out.reverse() : out;
   }, [rows, cols, sort]);
   const sel = selected && onSelected;
-  const all = sel && rows.length > 0 && rows.every((r) => selected!.has(rowKey(r)));
-  const some = sel && rows.some((r) => selected!.has(rowKey(r)));
+  const canTick = (r: T) => !selectable || selectable(r);
+  const tickable = sel ? rows.filter(canTick) : [];
+  const all = sel && tickable.length > 0 && tickable.every((r) => selected!.has(rowKey(r)));
+  const some = sel && tickable.some((r) => selected!.has(rowKey(r)));
   const toggle = (k: string) => {
     if (!sel) return;
     const n = new Set(selected);
@@ -142,7 +146,7 @@ export function DataTable<T>({
           const k = rowKey(r);
           return (
             <li key={k} className={cn("flex items-stretch gap-1 rounded-xl border bg-surface shadow-card", active === k ? "border-accent-500" : "border-border")}>
-              {sel && <span className="flex items-start pl-3 pt-3.5"><Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select" /></span>}
+              {sel && canTick(r) && <span className="flex items-start pl-3 pt-3.5"><Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select" /></span>}
               <button type="button" onClick={() => onOpen?.(r)} className="min-w-0 flex-1 p-3 text-left">{card(r)}</button>
             </li>
           );
@@ -158,7 +162,7 @@ export function DataTable<T>({
           <tr className="border-b border-border">
             {sel && (
               <th className="sticky top-0 z-10 w-10 bg-surface pl-3.5">
-                <Checkbox checked={!!all} indeterminate={!all && !!some} onChange={() => onSelected!(all ? new Set() : new Set(rows.map(rowKey)))} label="Select all" />
+                {tickable.length > 0 && <Checkbox checked={!!all} indeterminate={!all && !!some} onChange={() => onSelected!(all ? new Set() : new Set(tickable.map(rowKey)))} label="Select all" />}
               </th>
             )}
             {cols.map((c) => {
@@ -189,7 +193,7 @@ export function DataTable<T>({
                 onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r); }}
                 className={cn("group border-b border-border outline-none last:border-0 focus-visible:bg-hover", onOpen && "cursor-pointer hover:bg-hover", on && "bg-selected hover:bg-selected", selected?.has(k) && !on && "bg-selected/60", rowClassName?.(r))}
               >
-                {sel && <td className="w-10 pl-3.5"><Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select row" /></td>}
+                {sel && <td className="w-10 pl-3.5">{canTick(r) && <Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select row" />}</td>}
                 {cols.map((c) => (
                   <td key={c.key} className={cn("h-[52px] px-3.5 align-middle", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>{c.cell(r)}</td>
                 ))}
