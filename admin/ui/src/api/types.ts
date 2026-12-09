@@ -23,6 +23,8 @@ export interface HealthCard {
   capability: string;
   plugin: string;
   version: string | null;
+  /** The git branch of the plugin's own repository; null when it is not one. */
+  branch: string | null;
   status: HealthStatus | null;
   summary: string;
   checks: HealthCheck[];

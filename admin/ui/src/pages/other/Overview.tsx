@@ -1,6 +1,5 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Boxes, Braces, CircleCheck, CircleX, Clock, Cpu, Database, Globe, Loader2, Puzzle, RefreshCw, Server, TriangleAlert, Zap, type LucideIcon } from "lucide-react";
+import { Activity, CircleCheck, CircleX, Clock, Cpu, Database, Globe, LayoutDashboard, Loader2, Puzzle, RefreshCw, Server, TriangleAlert, Zap, type LucideIcon } from "lucide-react";
 import { health as healthApi } from "@/api/endpoints";
 import { keys } from "@/api/query";
 import type { HealthCard, HealthMetric, HealthStatus } from "@/api/types";
@@ -8,8 +7,7 @@ import { cn } from "../../lib/cn";
 import { formatNumber, plural } from "../../lib/format";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Badge } from "../../ui/Badge";
-import { Button, IconButton } from "../../ui/Button";
-import { CodeBlock } from "../../ui/Code";
+import { Button } from "../../ui/Button";
 import { rel } from "../kit";
 import { loadError } from "@/api/errors";
 
@@ -26,11 +24,12 @@ const LEVEL = {
 
 /** The framework's capabilities by what an administrator calls them. */
 const SYSTEM: Record<string, { title: string; icon: LucideIcon }> = {
-  pgdb: { title: "Database", icon: Database },
-  redix: { title: "Cache and locks", icon: Zap },
-  relay: { title: "API server", icon: Server },
-  lineup: { title: "Background workers", icon: Cpu },
-  gateway: { title: "Web server", icon: Globe },
+  pgdb: { title: "PgDB (Database)", icon: Database },
+  redix: { title: "Redix (Cache and Locks)", icon: Zap },
+  relay: { title: "Relay (API Server)", icon: Server },
+  lineup: { title: "Lineup (Background Workers)", icon: Cpu },
+  admin: { title: "Admin (Admin Console)", icon: LayoutDashboard },
+  gateway: { title: "Gateway (Web Server)", icon: Globe },
 };
 
 const REFRESH_MS = 30_000;
@@ -150,6 +149,17 @@ export function Overview() {
   );
 }
 
+/** "| v0.1.0 (main)": the plugin's version and the git branch of its repository, after a name. */
+function Release({ card }: { card: HealthCard }) {
+  if (!card.version && !card.branch) return null;
+  return (
+    <span className="flex items-center gap-2 font-mono text-[12px] font-normal text-text-faint" title="Plugin version (git branch of its repository)">
+      <span className="text-border-strong">|</span>
+      <span>{[card.version && `v${card.version}`, card.branch && `(${card.branch})`].filter(Boolean).join(" ")}</span>
+    </span>
+  );
+}
+
 function SystemRow({ card }: { card: HealthCard }) {
   const meta = SYSTEM[card.capability];
   const I = meta?.icon ?? Activity;
@@ -157,11 +167,11 @@ function SystemRow({ card }: { card: HealthCard }) {
   const detail = card.checks.length ? card.checks : null;
   return (
     <li className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
-      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sunken text-text-muted"><I size={15} /></span>
+      <span className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", card.reported ? [LEVEL[level].bg, LEVEL[level].text] : "bg-sunken text-text-muted")} title={card.reported ? LEVEL[level].label : "No checks"}><I size={15} /></span>
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium">
           {meta?.title ?? card.capability}
-          {card.reported ? <StatusPill level={level} /> : <Badge>No checks</Badge>}
+          <Release card={card} />
         </p>
         {card.summary && <p className="mt-0.5 text-[12.5px] text-text-faint">{card.summary}</p>}
         {detail && (
@@ -181,12 +191,12 @@ function SystemRow({ card }: { card: HealthCard }) {
         )}
       </div>
       {card.ms !== null && <span className={cn("shrink-0 pt-0.5 text-[12px] tnum", card.ms > 1000 ? "text-warning" : "text-text-faint")} title="How long it took to answer"><Clock size={11} className="mr-1 inline -translate-y-px" />{duration(card.ms)}</span>}
+      {card.reported ? <StatusPill level={level} /> : <Badge>No checks</Badge>}
     </li>
   );
 }
 
 function PluginCard({ card }: { card: HealthCard }) {
-  const [raw, setRaw] = useState(false);
   const level = card.status;
   return (
     <article className={cn("flex flex-col rounded-xl border bg-surface shadow-card", level === "down" ? "border-danger/40" : "border-border")}>
@@ -195,19 +205,17 @@ function PluginCard({ card }: { card: HealthCard }) {
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
             <span className="text-[14px] font-semibold">{card.capability}</span>
-            <span className="font-mono text-[12px] text-text-faint">{[card.plugin !== card.capability ? card.plugin : null, card.version].filter(Boolean).join(" · ")}</span>
+            {card.plugin !== card.capability && <span className="font-mono text-[12px] text-text-faint">{card.plugin}</span>}
+            <Release card={card} />
           </p>
           <p className="mt-0.5 truncate text-[12.5px] text-text-faint">{card.summary || (card.reported ? "" : "Registered. Doesn't report health.")}</p>
         </div>
         {level ? <StatusPill level={level} /> : <Badge>No checks</Badge>}
-        {card.raw && <IconButton size="xs" label={raw ? "Show card" : "Show the report as JSON"} icon={raw ? <Boxes size={14} /> : <Braces size={14} />} onClick={() => setRaw((v) => !v)} />}
       </header>
       {!card.reported ? (
         <div className="mx-4 mb-4 flex items-center gap-2 rounded-lg border border-dashed border-border-strong px-3 py-3 text-[12.5px] text-text-faint">
           <Puzzle size={14} className="shrink-0" /> No health checks declared. The plugin can add a health hook to report its own checks and figures here.
         </div>
-      ) : raw && card.raw ? (
-        <div className="px-4 pb-4"><CodeBlock code={JSON.stringify(card.raw, null, 2)} maxH="260px" /></div>
       ) : (
         <>
           {card.checks.length > 0 && (

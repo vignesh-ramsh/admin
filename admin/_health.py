@@ -38,8 +38,9 @@ import arc
 from admin._paths import plugin_dir
 
 STATUSES = ("ok", "warning", "down")
-#: Capabilities that are the framework itself. They are listed apart from the plugins.
-SYSTEM_CAPABILITIES = ("pgdb", "redix", "relay", "lineup", "gateway")
+#: Capabilities that are the framework itself (the admin console among them), in the order the page lists
+#: them. They are listed apart from the plugins.
+SYSTEM_CAPABILITIES = ("gateway", "lineup", "pgdb", "redix", "admin", "relay")
 #: A capability that has not answered by now is reported as down; the page must not hang on one.
 CHECK_TIMEOUT_SECONDS = 5.0
 
@@ -156,6 +157,22 @@ def _version_of(plugin: str) -> str | None:
         return None
 
 
+def _branch_of(plugin: str) -> str | None:
+    """The git branch the plugin's own repository is on, read from its HEAD file (no git process). A detached
+    HEAD gives the short commit; a folder that is not a repository gives None."""
+    git = plugin_dir(plugin) / ".git"
+    try:
+        if git.is_file():  # a worktree or submodule: ".git" is a file naming the real folder
+            text = git.read_text().strip()
+            git = (git.parent / text.removeprefix("gitdir:").strip()).resolve()
+        head = (git / "HEAD").read_text().strip()
+    except OSError:
+        return None
+    if head.startswith("ref:"):
+        return head.removeprefix("ref:").strip().removeprefix("refs/heads/") or None
+    return head[:7] or None
+
+
 async def _ask(name: str, instance: Any) -> tuple[Any, float]:
     started = time.perf_counter()
     try:
@@ -176,9 +193,12 @@ async def collect(kernel: Any) -> dict:
 
     system: list[dict] = []
     plugins: list[dict] = []
-    for name in sorted(capabilities, key=lambda n: (n not in SYSTEM_CAPABILITIES, n)):
+    def position(name: str) -> tuple[int, int | str]:
+        return (0, SYSTEM_CAPABILITIES.index(name)) if name in SYSTEM_CAPABILITIES else (1, name)
+
+    for name in sorted(capabilities, key=position):
         cap = capabilities[name]
-        card: dict[str, Any] = {"capability": name, "plugin": cap.plugin, "version": _version_of(cap.plugin)}
+        card: dict[str, Any] = {"capability": name, "plugin": cap.plugin, "version": _version_of(cap.plugin), "branch": _branch_of(cap.plugin)}
         if name in by_name:
             raw, ms = by_name[name]
             card.update(normalize(raw), reported=True, ms=round(ms), raw=raw if isinstance(raw, dict) else None)

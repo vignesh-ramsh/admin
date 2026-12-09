@@ -86,3 +86,27 @@ def test_collect_splits_system_from_plugins_and_survives_a_bad_capability(monkey
     assert by_name["mail"]["reported"] is False and by_name["mail"]["status"] is None
     assert report["status"] == "ok"
     assert report["overall"] == "down"
+
+
+def test_the_admin_console_is_listed_with_the_framework_right_after_redix(monkeypatch):
+    kernel = SimpleNamespace(capabilities=lambda: {
+        name: _Cap(name, _Healthy()) for name in ("relay", "admin", "gateway", "redix", "pgdb", "lineup", "authn", "filer")
+    })
+    report = asyncio.run(_health.collect(kernel))
+    assert [c["capability"] for c in report["system"]] == ["gateway", "lineup", "pgdb", "redix", "admin", "relay"]
+    assert [c["capability"] for c in report["plugins"]] == ["authn", "filer"]
+
+
+def test_each_card_names_the_git_branch_of_its_plugin_repo(monkeypatch, tmp_path):
+    (tmp_path / "onbranch" / ".git").mkdir(parents=True)
+    (tmp_path / "onbranch" / ".git" / "HEAD").write_text("ref: refs/heads/feature/x\n")
+    (tmp_path / "detached" / ".git").mkdir(parents=True)
+    (tmp_path / "detached" / ".git" / "HEAD").write_text("0123456789abcdef\n")
+    (tmp_path / "plain").mkdir()
+    monkeypatch.setattr(_health, "plugin_dir", lambda plugin: tmp_path / plugin)
+    assert _health._branch_of("onbranch") == "feature/x"
+    assert _health._branch_of("detached") == "0123456"
+    assert _health._branch_of("plain") is None
+    assert _health._branch_of("missing") is None
+    kernel = SimpleNamespace(capabilities=lambda: {"hr": _Cap("onbranch", _Healthy())})
+    assert asyncio.run(_health.collect(kernel))["plugins"][0]["branch"] == "feature/x"
