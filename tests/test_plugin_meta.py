@@ -72,4 +72,17 @@ def test_a_card_carries_title_description_and_a_logo_version_not_the_picture(plu
     cards = {c["capability"]: c for c in asyncio.run(_health.collect(kernel))["plugins"]}
     assert cards["filer"]["title"] == "Files" and cards["filer"]["description"] == "Stores files"
     assert cards["filer"]["logo"] == (folder / "filer.png").stat().st_mtime_ns
-    assert cards["hr"]["title"] == "Hr" and cards["hr"]["logo"] is None
+    assert cards["filer"]["logo_icon"] is False  # a picture is shown as it is
+    assert cards["hr"]["title"] == "Hr" and cards["hr"]["logo"] is None and cards["hr"]["logo_icon"] is False
+
+
+def test_an_svg_logo_is_flagged_as_an_icon_for_the_page_to_tint(plugins):
+    plugins("pgdb", pgdb__svg=b"<svg/>")
+
+    class Healthy:
+        async def health(self):
+            return {"ok": True}
+
+    kernel = SimpleNamespace(capabilities=lambda: {"pgdb": SimpleNamespace(plugin="pgdb", instance=Healthy())})
+    card = asyncio.run(_health.collect(kernel))["system"][0]
+    assert card["logo"] is not None and card["logo_icon"] is True

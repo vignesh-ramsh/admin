@@ -28,6 +28,8 @@ export interface HealthCard {
   description: string;
   /** Version number of the plugin's logo file, or null when it has none: the picture is get_plugin_logo?plugin=&v=. */
   logo: number | null;
+  /** True when the logo is an SVG, which the page draws as a one-colour icon in the status colour. */
+  logo_icon: boolean;
   version: string | null;
   /** The git branch of the plugin's own repository; null when it is not one. */
   branch: string | null;

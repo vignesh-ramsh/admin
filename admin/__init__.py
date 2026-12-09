@@ -79,7 +79,7 @@ class AdminProvider:
         return await _health.collect(self._kernel)
 
     async def health(self) -> dict:
-        return {"ok": True, "summary": "Admin API and web UI.", "checks": [{"label": "API", "status": "ok", "detail": "Serving requests"}]}
+        return {"ok": True, "checks": [{"label": "API", "status": "ok", "detail": "Serving requests"}]}
 
 
 def register(kernel: Any) -> None:

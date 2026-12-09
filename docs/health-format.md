@@ -7,7 +7,6 @@ The kernel only reads `ok`; everything else is optional and is read by `admin_he
 {
   "ok": true,
   "status": "ok",
-  "summary": "Employees, departments and leave.",
   "checks": [
     {"label": "Leave accrual", "status": "ok", "detail": "Last ran 2 h ago", "ms": 12},
     {"label": "Fiscal year",   "status": "warning", "detail": "Closes in 9 days"}
@@ -22,7 +21,7 @@ The kernel only reads `ok`; everything else is optional and is read by `admin_he
 |---|---|
 | `ok` | `false` means the capability is down. The only key the kernel (`arc.health.all_ok`) reads. |
 | `status` | `ok`, `warning` or `down`. Default: `down` if `ok` is false, otherwise the worst of the checks. |
-| `summary` | One line shown under the plugin's name. |
+| `summary` | Not shown any more: the line under a plugin's name is its `description` in `plugin.toml`, so a plugin says what it is in one place. Leave it out. |
 | `checks[]` | Things that are fine or not. `label`, `status` (`ok`/`warning`/`down`), `detail` (text), optional `ms`. |
 | `metrics[]` | Figures with no verdict. `label`, `value` (text, number, boolean or null), optional `unit` and `hint`. |
 
@@ -62,4 +61,6 @@ counts the plugins. Each card is
 `title` and `description` come from the plugin's own `plugin.toml` (a title made from the plugin's name when it has none,
 at most 20 characters). `logo` is a version number when the plugin has a logo file in its root folder
 (`<name>.svg|png|jpg|jpeg|webp`, else `logo.<same>`, at most 256 KB) and null when it has none; the page loads the
-picture from `get_plugin_logo?plugin=<name>&v=<logo>`.
+picture from `get_plugin_logo?plugin=<name>&v=<logo>`. `logo_icon` is true when that file is an SVG: the page draws an
+SVG as a one-colour icon in the status colour (green, yellow or red), so make it a simple outline on a transparent
+background (the Lucide icons the services use are exactly that); a png, jpg or webp is shown as it is.

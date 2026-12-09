@@ -207,6 +207,8 @@ async def collect(kernel: Any) -> dict:
             "description": meta.description,
             # the page loads the picture itself, from get_plugin_logo; the number only changes when the file does
             "logo": meta.logo.stat().st_mtime_ns if meta.logo else None,
+            # an SVG is an icon: the page draws it in the status colour. A picture (png, jpg, webp) is shown as it is
+            "logo_icon": bool(meta.logo and meta.logo.suffix.lower() == ".svg"),
             "version": _version_of(cap.plugin),
             "branch": _branch_of(cap.plugin),
         }
