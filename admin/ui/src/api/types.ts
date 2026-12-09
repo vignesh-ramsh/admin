@@ -22,6 +22,12 @@ export interface HealthMetric {
 export interface HealthCard {
   capability: string;
   plugin: string;
+  /** What people see instead of the plugin's name (plugin.toml `title`, else made from the name), at most 20 characters. */
+  title: string;
+  /** plugin.toml `description`, one line; empty when there is none. */
+  description: string;
+  /** Version number of the plugin's logo file, or null when it has none: the picture is get_plugin_logo?plugin=&v=. */
+  logo: number | null;
   version: string | null;
   /** The git branch of the plugin's own repository; null when it is not one. */
   branch: string | null;

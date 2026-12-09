@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Activity, CircleCheck, CircleX, Clock, Cpu, Database, Globe, LayoutDashboard, Loader2, Puzzle, RefreshCw, Server, TriangleAlert, Zap, type LucideIcon } from "lucide-react";
 import { health as healthApi } from "@/api/endpoints";
 import { keys } from "@/api/query";
@@ -196,18 +197,32 @@ function SystemRow({ card }: { card: HealthCard }) {
   );
 }
 
+/** The plugin's own logo, or its initials when it has none (or the picture cannot be shown). */
+function PluginLogo({ card }: { card: HealthCard }) {
+  const [broken, setBroken] = useState(false);
+  const initials = card.title.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("") || card.plugin.slice(0, 2);
+  if (card.logo !== null && !broken) {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-sunken">
+        <img src={`/api/v1/admin.get_plugin_logo?plugin=${encodeURIComponent(card.plugin)}&v=${card.logo}`} alt="" className="h-full w-full object-contain" onError={() => setBroken(true)} />
+      </span>
+    );
+  }
+  return <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-selected font-mono text-[12px] font-semibold uppercase text-accent-700 dark:text-accent-300">{initials}</span>;
+}
+
 function PluginCard({ card }: { card: HealthCard }) {
   const level = card.status;
   return (
     <article className={cn("flex flex-col rounded-xl border bg-surface shadow-card", level === "down" ? "border-danger/40" : "border-border")}>
       <header className="flex items-start gap-3 p-4 pb-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-selected font-mono text-[12px] font-semibold uppercase text-accent-700 dark:text-accent-300">{card.capability.slice(0, 2)}</span>
+        <PluginLogo card={card} />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
-            <span className="text-[14px] font-semibold">{card.capability}</span>
-            {card.plugin !== card.capability && <span className="font-mono text-[12px] text-text-faint">{card.plugin}</span>}
+            <span className="text-[14px] font-semibold" title={`${card.plugin} (${card.capability})`}>{card.title}</span>
             <Release card={card} />
           </p>
+          {card.description && <p className="mt-0.5 truncate text-[12.5px] text-text-muted" title={card.description}>{card.description}</p>}
           <p className="mt-0.5 truncate text-[12.5px] text-text-faint">{card.summary || (card.reported ? "" : "Registered. Doesn't report health.")}</p>
         </div>
         {level ? <StatusPill level={level} /> : <Badge>No checks</Badge>}

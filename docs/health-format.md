@@ -53,8 +53,13 @@ other keys become metrics, so a plugin that has not changed still gets a card. A
 
 `status` is the worst status among the framework capabilities (`gateway`, `lineup`, `pgdb`, `redix`, `admin`, `relay`, listed in that order, so the admin console sits next to Redix); `overall` also
 counts the plugins. Each card is
-`{capability, plugin, version, branch, status, summary, checks[], metrics[], standard, reported, ms, raw}`:
+`{capability, plugin, title, description, logo, version, branch, status, summary, checks[], metrics[], standard, reported, ms, raw}`:
 `reported` is false when the capability has no `health()`, `standard` is false when the card was built from a legacy report,
 `ms` is how long the call took, and `raw` is what `health()` returned.
 
 `admin_health` (the old passthrough of `arc.health.check()`) is unchanged; the classic UI still reads it.
+
+`title` and `description` come from the plugin's own `plugin.toml` (a title made from the plugin's name when it has none,
+at most 20 characters). `logo` is a version number when the plugin has a logo file in its root folder
+(`<name>.svg|png|jpg|jpeg|webp`, else `logo.<same>`, at most 256 KB) and null when it has none; the page loads the
+picture from `get_plugin_logo?plugin=<name>&v=<logo>`.

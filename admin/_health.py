@@ -35,6 +35,7 @@ from typing import Any
 
 import arc
 
+from admin import _plugin_meta
 from admin._paths import plugin_dir
 
 STATUSES = ("ok", "warning", "down")
@@ -198,7 +199,17 @@ async def collect(kernel: Any) -> dict:
 
     for name in sorted(capabilities, key=position):
         cap = capabilities[name]
-        card: dict[str, Any] = {"capability": name, "plugin": cap.plugin, "version": _version_of(cap.plugin), "branch": _branch_of(cap.plugin)}
+        meta = _plugin_meta.read(cap.plugin)
+        card: dict[str, Any] = {
+            "capability": name,
+            "plugin": cap.plugin,
+            "title": meta.title,
+            "description": meta.description,
+            # the page loads the picture itself, from get_plugin_logo; the number only changes when the file does
+            "logo": meta.logo.stat().st_mtime_ns if meta.logo else None,
+            "version": _version_of(cap.plugin),
+            "branch": _branch_of(cap.plugin),
+        }
         if name in by_name:
             raw, ms = by_name[name]
             card.update(normalize(raw), reported=True, ms=round(ms), raw=raw if isinstance(raw, dict) else None)
