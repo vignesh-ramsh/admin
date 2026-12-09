@@ -20,17 +20,18 @@ function describeDevice(ua: string | null): string {
   return "Unknown device";
 }
 
+/** The card every sign-in page sits in: the logo, the company name and what the page is for, then the form, all inside it. */
 function Frame({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   const { logoUrl } = useBranding();
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-canvas px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 flex flex-col items-center text-center">
+    <div className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-8">
+      <div className="flex w-full max-w-sm flex-col gap-6 rounded-xl border border-border bg-surface p-6 shadow-card sm:p-8">
+        <div className="flex flex-col items-center text-center">
           <img src={logoUrl ?? ARC_LOGO} alt="" className={logoUrl ? "mb-3 h-11 max-w-[11rem] object-contain" : "mb-3 h-11 w-11 rounded-xl shadow-card"} />
           <h1 className="text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
           {subtitle && <p className="mt-1 text-[13px] text-text-muted">{subtitle}</p>}
         </div>
-        <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-6 shadow-card">{children}</div>
+        <div className="flex flex-col gap-4">{children}</div>
       </div>
     </div>
   );
@@ -72,8 +73,12 @@ export function LoginPage() {
     }
   };
 
+  // Sign in is only offered once both are filled in.
+  const ready = identifier.trim() !== "" && password !== "";
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!ready) return;
     setError(null);
     setBusy(true);
     try {
@@ -152,11 +157,18 @@ export function LoginPage() {
             }
           />
         </Field>
-        <Checkbox checked={remember} onChange={setRemember} label="Keep me signed in" />
+        <label className="flex w-fit cursor-pointer items-center gap-2 text-[13px] text-text-muted">
+          <Checkbox checked={remember} onChange={setRemember} label="Keep me signed in" />
+          Keep me signed in
+        </label>
         {error && <ErrorLine message={error} />}
-        <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
-        </Button>
+        <div className="flex min-h-9 flex-col justify-center">
+          {ready && (
+            <Button type="submit" variant="primary" disabled={busy}>
+              {busy ? "Signing in…" : "Sign in"}
+            </Button>
+          )}
+        </div>
         <Link to="/forgot-password" className={linkClass}>
           Forgot password?
         </Link>
