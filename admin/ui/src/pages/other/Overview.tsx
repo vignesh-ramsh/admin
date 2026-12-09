@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Activity, CircleCheck, CircleX, Clock, Cpu, Database, Globe, LayoutDashboard, Loader2, Puzzle, RefreshCw, Server, TriangleAlert, Zap, type LucideIcon } from "lucide-react";
+import { Activity, CircleCheck, CircleX, Clock, Cpu, Database, FolderOpen, Globe, LayoutDashboard, Loader2, Mail, Puzzle, RefreshCw, Server, ShieldCheck, TriangleAlert, Zap, type LucideIcon } from "lucide-react";
 import { health as healthApi } from "@/api/endpoints";
 import { keys } from "@/api/query";
 import type { HealthCard, HealthMetric, HealthStatus } from "@/api/types";
@@ -31,6 +31,14 @@ const SYSTEM: Record<string, { title: string; icon: LucideIcon }> = {
   lineup: { title: "Lineup (Background Workers)", icon: Cpu },
   admin: { title: "Admin (Admin Console)", icon: LayoutDashboard },
   gateway: { title: "Gateway (Web Server)", icon: Globe },
+};
+
+/** The plugins that ship with ARC, by the same kind of icon the framework's services have. Any other plugin shows
+    its own logo file when it has one, else the generic puzzle piece. */
+const PLUGIN_ICON: Record<string, LucideIcon> = {
+  authn: ShieldCheck,
+  filer: FolderOpen,
+  mail: Mail,
 };
 
 const REFRESH_MS = 30_000;
@@ -200,7 +208,6 @@ function SystemRow({ card }: { card: HealthCard }) {
 /** The plugin's own logo, or its initials when it has none (or the picture cannot be shown). */
 function PluginLogo({ card }: { card: HealthCard }) {
   const [broken, setBroken] = useState(false);
-  const initials = card.title.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("") || card.plugin.slice(0, 2);
   if (card.logo !== null && !broken) {
     return (
       <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-sunken">
@@ -208,7 +215,10 @@ function PluginLogo({ card }: { card: HealthCard }) {
       </span>
     );
   }
-  return <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-selected font-mono text-[12px] font-semibold uppercase text-accent-700 dark:text-accent-300">{initials}</span>;
+  // the same tile the framework's services have: green, yellow or red by status, grey when it reports nothing
+  const I = PLUGIN_ICON[card.capability] ?? Puzzle;
+  const tone = card.status ? [LEVEL[card.status].bg, LEVEL[card.status].text] : "bg-sunken text-text-muted";
+  return <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", tone)} title={card.status ? LEVEL[card.status].label : "No checks"}><I size={16} /></span>;
 }
 
 function PluginCard({ card }: { card: HealthCard }) {
