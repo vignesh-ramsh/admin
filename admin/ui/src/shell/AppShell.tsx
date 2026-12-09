@@ -5,6 +5,7 @@ import { cn } from "../lib/cn";
 import { isEditableTarget, useBelowXl, useLocalState, usePhone, useMediaQuery } from "../lib/hooks";
 import { initials } from "../lib/format";
 import { useAuth } from "../auth/AuthContext";
+import { useBranding } from "../branding/BrandingContext";
 import { useWorkspace, type Page } from "../data/workspace";
 import { IconButton, Kbd } from "../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../ui/Popover";
@@ -172,24 +173,25 @@ function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mo
   const rail = mode === "rail";
   const [menu, setMenu] = useState(false);
   const auth = useAuth();
+  const { companyName, logoUrl } = useBranding();
   const me = { name: auth.fullName || auth.username || auth.email || "Signed in", email: auth.email ?? "" };
   const userBtn = useRef<HTMLButtonElement>(null);
   return (
     <>
       <div className={cn("flex h-[52px] shrink-0 items-center gap-2.5 border-b border-border", rail ? "justify-center px-2" : "px-3")}>
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-action text-accent-fg shadow-[inset_0_1px_0_rgb(255_255_255/.2)]">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 18 L12 5 L20 18" />
-            <path d="M8 13 H16" />
-          </svg>
-        </div>
+        {logoUrl ? (
+          <img src={logoUrl} alt="" className={cn("h-8 shrink-0 object-contain", rail ? "w-8" : "max-w-[7rem]")} />
+        ) : (
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-action text-accent-fg shadow-[inset_0_1px_0_rgb(255_255_255/.2)]">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 18 L12 5 L20 18" />
+              <path d="M8 13 H16" />
+            </svg>
+          </div>
+        )}
         {!rail && (
           <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-[14px] font-semibold text-text">ARC Admin</p>
-            <p className="flex items-center gap-1.5 truncate text-[12px] text-text-faint">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true" />
-              production · acme-hq
-            </p>
+            <p className="truncate text-[14px] font-semibold text-text" title={companyName}>{companyName}</p>
           </div>
         )}
         {!rail && <IconButton label={closeLabel ?? "Collapse sidebar (⌘B)"} icon={closeLabel ? <X size={16} /> : <ChevronsLeft size={16} />} onClick={onToggle} size="xs" />}

@@ -5,8 +5,8 @@ import { useAuth } from "./AuthContext";
 import { ApiError, requestPasswordReset, resetPassword, type ActiveSessionSummary } from "@/api/client";
 import { Button } from "../ui/Button";
 import { Checkbox, Field, Input } from "../ui/Inputs";
+import { ARC_LOGO, useBranding } from "../branding/BrandingContext";
 
-const LOGO = `${import.meta.env.BASE_URL}arc.svg`;
 
 /* Just enough to tell a person's own devices apart in the session picker. */
 function describeDevice(ua: string | null): string {
@@ -21,11 +21,12 @@ function describeDevice(ua: string | null): string {
 }
 
 function Frame({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
+  const { logoUrl } = useBranding();
   return (
     <div className="flex min-h-dvh items-center justify-center bg-canvas px-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center text-center">
-          <img src={LOGO} alt="" className="mb-3 h-11 w-11 rounded-xl shadow-card" />
+          <img src={logoUrl ?? ARC_LOGO} alt="" className={logoUrl ? "mb-3 h-11 max-w-[11rem] object-contain" : "mb-3 h-11 w-11 rounded-xl shadow-card"} />
           <h1 className="text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
           {subtitle && <p className="mt-1 text-[13px] text-text-muted">{subtitle}</p>}
         </div>
@@ -48,6 +49,7 @@ const linkClass = "text-center text-[13px] text-text-muted hover:text-text";
 
 export function LoginPage() {
   const { login, terminateSession } = useAuth();
+  const { companyName } = useBranding();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
@@ -129,7 +131,7 @@ export function LoginPage() {
   }
 
   return (
-    <Frame title="Admin Console" subtitle="Sign in to your workspace">
+    <Frame title={companyName} subtitle="Sign in to your workspace">
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Email or username" htmlFor="identifier">
           <Input id="identifier" autoComplete="username" placeholder="you@example.com" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required autoFocus />

@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/theme/ThemeContext";
 import "./index.css";
 import { queryClient } from "./api/query";
 import { AuthProvider } from "./auth/AuthContext";
+import { BrandingProvider } from "./branding/BrandingContext";
 import { ToastProvider } from "./ui/Toast";
 import { WorkspaceProvider } from "./data/workspace";
 import { CrumbProvider } from "./shell/crumbs";
@@ -55,15 +56,17 @@ createRoot(document.getElementById("root")!).render(
     <BrowserRouter basename="/admin">
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
-          <AuthProvider>
-            <ToastProvider>
-              <WorkspaceProvider>
-                <CrumbProvider>
-                  <App />
-                </CrumbProvider>
-              </WorkspaceProvider>
-            </ToastProvider>
-          </AuthProvider>
+          <BrandingProvider>
+            <AuthProvider>
+              <ToastProvider>
+                <WorkspaceProvider>
+                  <CrumbProvider>
+                    <App />
+                  </CrumbProvider>
+                </WorkspaceProvider>
+              </ToastProvider>
+            </AuthProvider>
+          </BrandingProvider>
         </ThemeProvider>
       </QueryClientProvider>
     </BrowserRouter>

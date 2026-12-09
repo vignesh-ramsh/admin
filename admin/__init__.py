@@ -91,6 +91,25 @@ def register(kernel: Any) -> None:
         optional_requires=[],
     )
 
+    from admin import _branding
+
+    kernel.settings.declare(
+        _branding.COMPANY_NAME_KEY,
+        type=str,
+        default=_branding.DEFAULT_COMPANY_NAME,
+        doc="The name shown as the title of the admin sign-in page and at the top of the admin sidebar, for "
+        "example your company's name. One line, up to 60 characters. Takes effect the next time the page loads.",
+    )
+    kernel.settings.declare(
+        _branding.LOGO_KEY,
+        type=str,
+        default="",
+        doc="The logo shown on the admin sign-in page and in the admin sidebar, in place of ARC's own. Give a path "
+        "on this site (for example the address of a public file uploaded in Filer, `/files/pub_...`) or a full "
+        "`https://` address; an address on another site must also be allowed by the page's Content-Security-Policy. "
+        "Empty keeps ARC's logo. A square picture, or an SVG, looks best.",
+    )
+
     relay = kernel.get("relay")
     pgdb = kernel.get("pgdb")
     # Bulk import/export job-tracking tables (_data_import_job/_row,
