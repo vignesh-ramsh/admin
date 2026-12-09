@@ -1,5 +1,7 @@
 [plugin]
 name = "admin"
+title = "Admin Console"
+description = "Web console for users, data, schema, jobs and system health."
 version = "0.1.0"
 capability = "admin"
 requires = ["relay", "gateway", "authn", "filer", "pgdb"]
