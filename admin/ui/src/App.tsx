@@ -14,6 +14,7 @@ import { SessionsPage } from "./pages/access/Sessions";
 import { AccessKeysPage } from "./pages/access/AccessKeys";
 import { FilesPage } from "./pages/system/Files";
 import { JobsPage } from "./pages/system/Jobs";
+import { EventsPage } from "./pages/system/Events";
 import { SettingsPage } from "./pages/system/Settings";
 
 /* The address bar picks the page; the shell stays mounted while it changes.
@@ -35,6 +36,7 @@ function Signed() {
         <Route path="/access-keys" element={<AccessKeysPage />} />
         <Route path="/files/*" element={<FilesPage />} />
         <Route path="/jobs/*" element={<JobsPage />} />
+        <Route path="/events" element={<EventsPage />} />
         <Route path="/settings/*" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to={page === "overview" ? "/health" : "/data"} replace />} />
       </Routes>

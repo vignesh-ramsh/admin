@@ -1,4 +1,4 @@
-import { Activity, ArrowLeftRight, Clock, Database, FileCode2, FolderOpen, KeyRound, ListChecks, Settings2, ShieldCheck, Trash2, Users, type LucideIcon } from "lucide-react";
+import { Activity, ArrowLeftRight, Clock, Database, FileCode2, FolderOpen, KeyRound, ListChecks, Radio, Settings2, ShieldCheck, Trash2, Users, type LucideIcon } from "lucide-react";
 import type { Page } from "../data/workspace";
 
 /* Same information architecture as admin/ui/src/layout/nav.ts — the
@@ -39,6 +39,7 @@ export const NAV: NavGroup[] = [
     items: [
       { page: "files", label: "File Manager", icon: FolderOpen, shortcut: "G F" },
       { page: "jobs", label: "Jobs", icon: ListChecks, shortcut: "G J" },
+      { page: "events", label: "Events", icon: Radio, shortcut: "G E" },
       { page: "settings", label: "Settings", icon: Settings2 },
     ],
   },

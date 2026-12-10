@@ -17,7 +17,7 @@ export { fileKey };
 export type Page =
   | "overview" | "data" | "data-jobs" | "schema" | "trash"
   | "users" | "roles" | "sessions" | "access-keys"
-  | "files" | "jobs" | "settings";
+  | "files" | "jobs" | "events" | "settings";
 
 export const PAGE_PATHS: Record<Page, string> = {
   overview: "/health",
@@ -31,6 +31,7 @@ export const PAGE_PATHS: Record<Page, string> = {
   "access-keys": "/access-keys",
   files: "/files",
   jobs: "/jobs",
+  events: "/events",
   settings: "/settings",
 };
 

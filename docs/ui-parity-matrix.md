@@ -25,6 +25,7 @@ Gap kinds: **API** = new or changed endpoint, **PLUGIN** = change in another plu
 | Jobs | Done | G19 cut, G20 built |
 | Files | Done | G21–G22 cut, G23 built |
 | Settings | Done | G24 cut, G25 built |
+| Events | Done | none |
 
 ---
 
@@ -155,3 +156,6 @@ Backed: `list_settings` (value, type, default, description, who edited the descr
   - Cut: "Set by … · when" (G24). `arc.settings` stores who set a value and when (`updated_by`, `updated_at`) but `list_all()` does not return them; adding the two fields to it is the only change needed if it is wanted later.
   - Units and "= 3 days" hints are read from the end of the key name (`_days`, `_hours`, `_bytes`, `_ms`…); the server sends no unit.
   - Sample data is gone from the whole console: the mock rows, schemas and stores are deleted, the account menu shows the signed-in person and **Sign out** works, and the README says so. Pages that are not yet real: none.
+
+## Events — Done
+Table hooks (relay), event-bus events with their subscribers (`arc.events`) and the signals that push `system.reload`: the same three parts `arc events` prints. One read-only endpoint, `get_event_registry` (`api/events_api.py`). It reports what the serving process has REGISTERED, not how often a handler ran; that exists only inside each process, so it is not shown. `hooks` is `null` (not `[]`) when relay is not enabled or too old to list them. Needs kernel with `arc.events.catalog()` and relay with `hooks()`.

@@ -65,7 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       } else if (e.key === "g") {
         gPressed.current = Date.now();
       } else if (Date.now() - gPressed.current < 900) {
-        const map: Record<string, Page> = { d: "data", s: "schema", o: "overview", u: "users", i: "data-jobs", r: "roles", k: "access-keys", f: "files", j: "jobs" };
+        const map: Record<string, Page> = { d: "data", s: "schema", o: "overview", u: "users", i: "data-jobs", r: "roles", k: "access-keys", f: "files", j: "jobs", e: "events" };
         if (map[e.key]) {
           e.preventDefault();
           go(map[e.key]);

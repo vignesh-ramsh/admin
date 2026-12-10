@@ -708,3 +708,37 @@ export interface JobStats {
   latest_failed: { id: string; task_name: string } | null;
   queues: string[];
 }
+
+/* get_event_registry: what is registered to run when something happens, in the process serving the request. */
+export interface HookRow {
+  table: string;
+  event: string;
+  handler: string;
+  plugin: string;
+  file: string | null;
+  line: number | null;
+  /** Order among the hooks of the same table and event. */
+  position: number;
+}
+export interface EventSubscriber { plugin: string; handler: string }
+export interface EventRow {
+  name: string;
+  /** False: somebody subscribed to this name but no plugin declared that it emits it. */
+  declared: boolean;
+  plugin: string | null;
+  doc: string | null;
+  payload: string[];
+  subscribers: EventSubscriber[];
+}
+export interface PushedSignals {
+  signal: string | null;
+  event: string;
+  sent_by: string;
+  stamps: string[];
+}
+export interface EventRegistry {
+  /** null: the relay plugin is not enabled (or too old to list hooks). */
+  hooks: HookRow[] | null;
+  events: EventRow[];
+  pushed: PushedSignals;
+}

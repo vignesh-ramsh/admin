@@ -57,6 +57,7 @@ export const keys = {
   sessionCounts: ["session-counts"] as const,
   accessKeys: (filter: unknown) => ["access-keys", filter] as const,
   keyCounts: ["key-counts"] as const,
+  eventRegistry: ["event-registry"] as const,
   jobStats: ["job-stats"] as const,
   scheduledJobs: ["scheduled-jobs"] as const,
   jobLog: (filter: unknown) => ["job-log", filter] as const,

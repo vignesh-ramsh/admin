@@ -11,6 +11,7 @@ import type {
   FilerStorageEntry,
   FilerStorageTestResult,
   FilerStoragesResponse,
+  EventRegistry,
   JobRun,
   JobRunPage,
   JobStats,
@@ -243,6 +244,10 @@ export const jobs = {
       { method: "GET" },
     ),
   run: (id: string) => call<JobRun>("get_job_run", { run_id: id }, { method: "GET" }),
+};
+
+export const events = {
+  registry: () => call<EventRegistry>("get_event_registry", {}, { method: "GET" }),
 };
 
 export const filer = {
