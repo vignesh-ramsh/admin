@@ -9,8 +9,7 @@ yarn dev           # http://localhost:5173, proxies the API to the running gatew
 yarn build         # static build in dist/, served by the gateway at /admin
 ```
 
-Every page reads and writes the real API (`/api/v1/admin.*`, plus filer's `/files/upload`); nothing is sample data. Schema drafts, saved view choices, pins, density, tab choices and theme are kept in `localStorage`. The previous console is still served at `/admin-classic` from `admin/ui-classic`.
-
+Every page reads and writes the real API (`/api/v1/admin.*`, plus filer's `/files/upload`); nothing is sample data. Schema drafts, saved view choices, pins, density, tab choices and theme are kept in `localStorage`.
 ## What was holding the current UI back
 
 The current console works and is consistent. It reads as "average" for a few concrete reasons:
