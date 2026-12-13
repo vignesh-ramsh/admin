@@ -84,6 +84,7 @@ export function Inspector({
   files,
   issues,
   optionUsage,
+  audited,
   onChange,
   onRemove,
   onDuplicate,
@@ -97,6 +98,8 @@ export function Inspector({
   issues: Issue[];
   /** Rows per stored value of this field, from the live table (empty until it is migrated). */
   optionUsage: Map<string, number>;
+  /** The table keeps an audit trail (a patch: the table it extends): the field's audit switches show. */
+  audited: boolean;
   onChange: (patch: Partial<SchemaField>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -237,6 +240,12 @@ export function Inspector({
               { k: "required" as const, label: "Required", hint: "Every row must have a value.", on: !!f.required, set: (v: boolean) => onChange({ required: v }) },
               { k: "unique" as const, label: "Unique", hint: "No two rows share a value. Adds a unique index.", on: !!f.unique, set: (v: boolean) => onChange({ unique: v }) },
               { k: "list" as const, label: "Show in Data Browser list", hint: "Off keeps it in the row panel only.", on: f.list !== false, set: (v: boolean) => onChange({ list: v }) },
+              ...(audited && f.type !== "TABLE"
+                ? [
+                    { k: "audit_ignore" as const, label: "Ignore in audit trail", hint: "Never recorded in the history, even when the row changes in other fields too. A change to only ignored fields writes no history.", on: !!f.audit_ignore, set: (v: boolean) => onChange({ audit_ignore: v || undefined }) },
+                    { k: "audit_hide" as const, label: "Hide value in audit trail", hint: "A change is recorded, but its value is shown as ****, before and after. For a password hash or a token.", on: !!f.audit_hide, set: (v: boolean) => onChange({ audit_hide: v || undefined }) },
+                  ]
+                : []),
             ].map((x) => (
               <label key={x.k} className="flex cursor-pointer items-start gap-3 px-3 py-2.5 hover:bg-hover">
                 <span className="min-w-0 flex-1">

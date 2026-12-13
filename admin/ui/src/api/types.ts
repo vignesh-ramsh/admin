@@ -214,6 +214,10 @@ export interface SchemaField {
   target?: string;
   target_field?: string;
   list?: boolean;
+  /** Audit trail, on an audited table (pgdb Field.audit_ignore / audit_hide): a change to only fields marked
+   *  audit_ignore writes no history row; an audit_hide field's value never reaches the history. */
+  audit_ignore?: boolean;
+  audit_hide?: boolean;
   /** Legacy UI-only section hint. Still read (as a section break) when a file has no breaks;
    *  the Schema Builder writes section breaks instead. */
   group?: string;
@@ -296,7 +300,9 @@ export interface AuditEntry {
   id: string;
   table: string;
   row_id: string;
-  changes: { before: Record<string, unknown> | null; after: Record<string, unknown> | null };
+  /** An update lists only the fields that changed (before/after); a delete or a restore from the Trash is an
+   *  `event` with no values. */
+  changes: { before: Record<string, unknown> | null; after: Record<string, unknown> | null; event?: "deleted" | "restored" | null };
   changed_by: string | null;
   changed_at: string;
 }
@@ -358,7 +364,18 @@ export interface SettingEntry {
   doc_at: string | null;
   /** The value can only be changed on the server (`arc settings set`), never from this console. */
   operator_only: boolean;
+  /** When a saved change is used: `live` within a second, `restart` after `arc restart` (the running processes
+   *  keep the value they started with), `deploy` at the next `arc deploy`. null for a key no code declares;
+   *  missing from a server older than these labels, which the page treats as unknown. */
+  applies?: SettingApplies | null;
+  /** The running processes still using the value they started with: a `restart` setting saved since they
+   *  started. Empty (or missing) when nothing waits. */
+  waiting?: { pid: number; role: string }[];
 }
+
+export type SettingApplies = "live" | "restart" | "deploy";
+/** What set_setting and clear_setting answer about when the change is used (older servers leave it out). */
+export type SettingWhen = Partial<Pick<SettingEntry, "applies" | "waiting">>;
 
 /** admin.list_job_log() — one row per execution, regardless of whether it
  *  ran via relay's in-process fallback or a real lineup worker/scheduler. */

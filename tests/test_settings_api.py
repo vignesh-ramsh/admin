@@ -34,10 +34,11 @@ class SettingsError(Exception):
 def _fake_settings():
     store = {
         "authn_session_ttl_hours": {"value": "72", "kind": "setting", "type": "int", "default": 168, "doc": "ttl", "operator_only": False},
-        "relay_cors_origins": {"value": None, "kind": "setting", "type": "str", "default": "", "doc": "cors", "operator_only": True},
+        "relay_cors_origins": {"value": None, "kind": "setting", "type": "str", "default": "", "doc": "cors", "operator_only": True, "applies": "restart"},
         "filer_signing_secret": {"value": None, "kind": "secret", "type": None, "default": None, "doc": "", "operator_only": False},
     }
     deleted: list[str] = []
+    waiting: dict[str, list[dict]] = {}
 
     def delete(key, operator=False):
         if store[key]["operator_only"] and not operator:
@@ -49,6 +50,8 @@ def _fake_settings():
 
     return SimpleNamespace(
         list_all=lambda: store, is_secret=lambda key: store.get(key, {}).get("kind") == "secret", delete=delete,
+        applies=lambda key: store.get(key, {}).get("applies"), waiting_for_restart=lambda: dict(waiting),
+        waiting=waiting,
         OperatorOnlyError=OperatorOnlyError, SettingsError=SettingsError, deleted=deleted,
     )
 
@@ -69,7 +72,9 @@ def test_a_listing_never_holds_a_secret(monkeypatch):
 
 def test_clearing_a_value_goes_back_to_the_default(monkeypatch):
     api = _load(monkeypatch)
-    assert asyncio.run(api.clear_setting(" authn_session_ttl_hours ")) == {"key": "authn_session_ttl_hours", "cleared": True}
+    assert asyncio.run(api.clear_setting(" authn_session_ttl_hours ")) == {
+        "key": "authn_session_ttl_hours", "cleared": True, "applies": None, "waiting": [],
+    }
     assert arc.settings.list_all()["authn_session_ttl_hours"]["value"] is None
     # nothing left to clear is not an error
     assert asyncio.run(api.clear_setting("authn_session_ttl_hours"))["cleared"] is False
@@ -82,3 +87,20 @@ def test_clearing_refuses_what_it_must(monkeypatch, key, status, code):
         asyncio.run(api.clear_setting(key))
     assert (e.value.status, e.value.code) == (status, code)
     assert arc.settings.deleted == []
+
+
+def test_a_row_says_when_a_change_is_used_and_who_still_waits(monkeypatch):
+    """`waiting` names the processes still on the value they started with; a key nothing waits for has []."""
+    api = _load(monkeypatch)
+    arc.settings.waiting["relay_cors_origins"] = [{"pid": 11, "role": "gateway"}]
+    rows = {r["key"]: r for r in asyncio.run(api.list_settings())}
+    assert rows["relay_cors_origins"]["applies"] == "restart"
+    assert rows["relay_cors_origins"]["waiting"] == [{"pid": 11, "role": "gateway"}]
+    assert rows["authn_session_ttl_hours"]["waiting"] == []
+
+
+def test_clearing_answers_when_it_is_used(monkeypatch):
+    api = _load(monkeypatch)
+    arc.settings.waiting["authn_session_ttl_hours"] = [{"pid": 12, "role": "lineup"}]
+    answer = asyncio.run(api.clear_setting("authn_session_ttl_hours"))
+    assert answer["cleared"] is True and answer["waiting"] == [{"pid": 12, "role": "lineup"}]

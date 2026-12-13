@@ -29,6 +29,7 @@ from asyncpg.exceptions import ForeignKeyViolationError, UniqueViolationError
 from pgdb.model import SchemaError
 
 from admin._pagination import PaginationError, decode_cursor, encode_cursor
+from admin._security import by_of
 
 _DROP_TYPE = "Row"
 #: Every drop_type pgdb writes; the list's filter takes one of these.
@@ -194,7 +195,7 @@ async def get_trash_row(trash_id: str) -> dict:
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def restore_trash_row(trash_id: str) -> dict:
+async def restore_trash_row(trash_id: str, identity=None) -> dict:
     trash_row = await arc.relay.sql_one(
         'SELECT id, "table", drop_type, snapshot FROM _trash WHERE id = $1', trash_id
     )
@@ -214,7 +215,7 @@ async def restore_trash_row(trash_id: str) -> dict:
         arc.relay.throw(f"'{table}' no longer exists — cannot restore into it", status=409, code="table_gone")
 
     try:
-        inserted_id = await _reinsert(table, trash_row)
+        inserted_id = await _reinsert(table, trash_row, by_of(identity))
     except UniqueViolationError as exc:
         arc.relay.throw(
             f"another row in '{table}' already has the same value ({_detail(exc)}) — change or delete that row first",
@@ -235,9 +236,15 @@ def _detail(exc: Exception) -> str:
     return (getattr(exc, "detail", None) or "").rstrip(".") or "see the row's values"
 
 
-async def _reinsert(table: str, trash_row: dict):
+async def _reinsert(table: str, trash_row: dict, by: str | None = None):
     async with arc.pgdb.acquire() as conn:
         async with conn.transaction():
+            # The table's audit trigger records an INSERT only when it is a restore, and by whom: told here,
+            # for this transaction only (a new row is never recorded).
+            await conn.execute(
+                "SELECT set_config('arc.audit_event', 'restored', true), set_config('arc.audit_by', $1, true)",
+                by or "",
+            )
             inserted_id = await conn.fetchval(
                 f'INSERT INTO "{table}" SELECT * FROM jsonb_populate_record(null::"{table}", $1::jsonb) '
                 f"ON CONFLICT (id) DO NOTHING RETURNING id",

@@ -19,7 +19,47 @@ from admin._pagination import PaginationError, decode_cursor, encode_cursor
 # rows off authn's tables — the Data Browser's read path (data_api) applies
 # the identical treatment. Found originally by testing this endpoint against
 # a real _users write and seeing a real Argon2id hash come back in plain JSON.
-from admin._security import redact_row as _redact
+from admin._security import REDACTED_FIELDS
+
+
+HIDDEN = "****"  # what the history shows instead of a value that must not be seen — always these four characters
+_STAMPS = frozenset({"updated_at", "updated_by"})  # the database stamps them on every change: nobody edited them
+_TRASHED = 99  # a row's `_state` once it is deleted (pgdb.ddl.arc_soft_delete_to_trash)
+
+
+def _mask(row: dict | None) -> dict | None:
+    """`row` with the secret fields (admin._security.REDACTED_FIELDS: password and key/token hashes) as ****."""
+    if not row:
+        return row
+    return {k: (HIDDEN if k in REDACTED_FIELDS else v) for k, v in row.items()}
+
+
+def _shape_change(changes: dict | None) -> tuple[dict | None, dict | None, str | None]:
+    """One audit row's `changes` as the (before, after, event) the History tab shows.
+
+    An UPDATE: ONLY the fields that changed, a field marked audit_hide (or a hash) as ****, so "someone
+    changed the password" is there without it. The audit trigger writes exactly that (`"format": "diff"`,
+    pgdb.ddl) and it passes through; rows it wrote earlier hold the whole row twice and are cut down to the
+    fields that differ, without the stamps.
+
+    A delete or a restore from the Trash is an event with no values: `"event": "deleted"` / `"restored"`. Rows
+    written before that are read the same way — a delete had no "after" and held the whole row, the soft delete
+    before it was a `_state` going to 99 — so what they held is not shown. (A row from before inserts stopped
+    being recorded has no "before"; it is left as it is.)"""
+    changes = changes or {}
+    if changes.get("event") in ("deleted", "restored"):
+        return None, None, changes["event"]
+    before, after = changes.get("before"), changes.get("after")
+    if before is not None and after is None:
+        return None, None, "deleted"
+    if before is None or after is None or changes.get("format") == "diff":
+        shown_before, shown_after = _mask(before), _mask(after)
+    else:
+        keys = [k for k in {**before, **after} if k not in _STAMPS and before.get(k) != after.get(k)]
+        shown_before, shown_after = _mask({k: before.get(k) for k in keys}), _mask({k: after.get(k) for k in keys})
+    if shown_after and shown_after.get("_state") == _TRASHED:
+        return None, None, "deleted"
+    return shown_before, shown_after, None
 
 
 def _audit_table(plugin: str) -> str:
@@ -136,18 +176,17 @@ async def list_audit_entries(
         if has_more and page_rows
         else None
     )
-    shaped = [
-        {
-            "id": str(r["id"]),
-            "table": r["table"],
-            "row_id": str(r["row_id"]),
-            "changes": {
-                "before": _redact((r["changes"] or {}).get("before")),
-                "after": _redact((r["changes"] or {}).get("after")),
-            },
-            "changed_by": str(r["changed_by"]) if r["changed_by"] else None,
-            "changed_at": r["changed_at"].isoformat(),
-        }
-        for r in page_rows
-    ]
+    shaped = []
+    for r in page_rows:
+        before, after, event = _shape_change(r["changes"])
+        shaped.append(
+            {
+                "id": str(r["id"]),
+                "table": r["table"],
+                "row_id": str(r["row_id"]),
+                "changes": {"before": before, "after": after, "event": event},
+                "changed_by": str(r["changed_by"]) if r["changed_by"] else None,
+                "changed_at": r["changed_at"].isoformat(),
+            }
+        )
     return {"rows": shaped, "next_cursor": next_cursor, "total": total}

@@ -1,5 +1,6 @@
 import { call } from "./client";
 import type {
+  SettingWhen,
   AccessKeyPage,
   SettingEntry,
   FilerAntivirusStatus,
@@ -274,9 +275,9 @@ export const filer = {
 
 export const settings = {
   list: () => call<SettingEntry[]>("list_settings", {}, { method: "GET" }),
-  set: (key: string, value: string) => call<{ key: string }>("set_setting", { key, value }),
+  set: (key: string, value: string) => call<{ key: string } & SettingWhen>("set_setting", { key, value }),
   /** Back to the default the code declares. The description stays. */
-  clear: (key: string) => call<{ key: string; cleared: boolean }>("clear_setting", { key }),
+  clear: (key: string) => call<{ key: string; cleared: boolean } & SettingWhen>("clear_setting", { key }),
   create: (p: { key: string; value: string; type: "str" | "int" | "float" | "bool"; description: string }) =>
     call<{ key: string }>("set_setting", { key: p.key, value: p.value, value_type: p.type, description: p.description }),
   setDescription: (key: string, description: string) => call<SettingEntry>("set_setting_description", { key, description }),

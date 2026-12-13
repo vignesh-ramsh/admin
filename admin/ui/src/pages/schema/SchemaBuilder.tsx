@@ -361,6 +361,8 @@ function SchemaEditor({
   const impact = impactQuery.data;
   const rowCount: number | null = impact?.applied ? impact.row_count : null;
   const baseTable = isPatch ? world.find((f) => f.kind === "schemas" && f.name === file.name) ?? null : null;
+  // the audit trail a field's audit switches belong to: a patch's is its table's
+  const audited = isPatch ? !!baseTable?.content.audit : !!c.audit;
 
   const savedById = useMemo(() => new Map((base?.content.fields ?? []).map((f) => [f.id, f])), [base]);
   const removed = useMemo(() => (base?.content.fields ?? []).filter((f) => !c.fields.some((x) => x.id === f.id)), [base, c.fields]);
@@ -529,6 +531,7 @@ function SchemaEditor({
       files={all}
       issues={issues}
       optionUsage={usageOf(impact, field.id)}
+      audited={audited}
       onChange={(p) => patchField(field.id, p)}
       onRemove={() => removeField(field.id)}
       onDuplicate={() => duplicate(field.id)}
@@ -630,6 +633,7 @@ function SchemaEditor({
                       onDuplicate={duplicate}
                       onEnter={() => { if (belowXl) setSheet(true); requestAnimationFrame(() => nameRef.current?.focus()); }}
                       readOnly={readOnly}
+                      audited={audited}
                     />
                   </div>
                 )}
@@ -695,11 +699,13 @@ function SchemaEditor({
         ))}
       </Popover>
       <Popover anchor={optsBtn.current} open={optsOpen} onClose={() => setOptsOpen(false)} width={320} title="Table options" placement="bottom-end" className="p-3">
-        <div className="flex flex-col gap-3">
+        {/* the phone sheet ignores the pop-up's padding: its own, there */}
+        <div className="flex flex-col gap-3 max-sm:px-4 max-sm:pb-4">
           <label className="flex items-start justify-between gap-3 text-[13px]">
             <span><span className="font-medium">Audit trail</span><span className="block text-[12.5px] text-text-faint">Records who changed what, with before and after values. Shows in the row's History tab.</span></span>
             <Switch checked={!!c.audit} onChange={(v) => patchContent({ audit: v })} label="Audit trail" />
           </label>
+          {c.audit && <p className="text-[12.5px] text-text-faint">To leave a field out of the history, or hide its value, open the field.</p>}
           <label className="flex items-start justify-between gap-3 text-[13px]">
             <span><span className="font-medium">Child table</span><span className="block text-[12.5px] text-text-faint">Rows live inside a parent's Child table field and have no list of their own.</span></span>
             <Switch checked={!!c.child} onChange={(v) => patchContent({ child: v })} label="Child table" />

@@ -26,7 +26,14 @@ anything the caller sends, so it cannot be sidestepped by leaving a flag out.
 
 set_setting() relies entirely on arc.settings.set()'s own existing rules
 (arc/arc/settings.py) rather than reimplementing them, and every function
-here is for a Superuser (roles=["Superuser"])."""
+here is for a Superuser (roles=["Superuser"]).
+
+WHEN A CHANGE IS USED. Every row carries `applies` (live / restart / deploy, as the
+code declares it; None for a key no code declares) and `waiting`: the running
+processes ({"pid", "role"}) that still use the value they started with, for a
+`restart` setting saved since they started (arc.settings.waiting_for_restart);
+empty otherwise. set_setting() and clear_setting() answer with the same two, so
+the page can say "saved — applies after a restart" the moment it is saved."""
 
 import arc
 
@@ -48,12 +55,20 @@ def _plain_settings() -> dict[str, dict]:
     return {key: info for key, info in arc.settings.list_all().items() if info["kind"] != "secret"}
 
 
+def _when_used(key: str, waiting: dict[str, list[dict]] | None = None) -> dict:
+    """`applies` and `waiting` for one key (see the module docstring)."""
+    if waiting is None:
+        waiting = arc.settings.waiting_for_restart()
+    return {"applies": arc.settings.applies(key), "waiting": waiting.get(key, [])}
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_settings() -> list[dict]:
     """Every setting (never a secret), one row per key, sorted by key. A row is the key plus what list_all()
     knows of it: value, type, default, description and who last edited the description. Not paged: a deployment
     has a few hundred keys, and the page filters them as you type."""
-    rows = [{"key": key, **info} for key, info in _plain_settings().items()]
+    waiting = arc.settings.waiting_for_restart()
+    rows = [{"key": key, **info, "waiting": waiting.get(key, [])} for key, info in _plain_settings().items()]
     rows.sort(key=lambda r: r["key"])
     return rows
 
@@ -107,7 +122,7 @@ async def set_setting(
         arc.relay.throw(str(exc), status=403, code="operator_only")
     except arc.settings.SettingsError as exc:
         arc.relay.throw(str(exc), status=400, code="bad_setting")
-    return {"key": key, "kind": "setting"}
+    return {"key": key, "kind": "setting", **_when_used(key)}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -156,4 +171,4 @@ async def clear_setting(key: str) -> dict:
         cleared = arc.settings.delete(key)
     except arc.settings.OperatorOnlyError as exc:
         arc.relay.throw(str(exc), status=403, code="operator_only")
-    return {"key": key, "cleared": bool(cleared)}
+    return {"key": key, "cleared": bool(cleared), **_when_used(key)}

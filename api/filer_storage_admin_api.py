@@ -36,8 +36,6 @@ async def save_filer_storage(values: dict, identity=None) -> dict:
     """Create a storage, or change the one with this `title`. `values` may hold: `title`, `kind` (`s3` or `crate`),
     `endpoint`, `bucket`, `region`, `key_id_ref`, `secret_ref`, `redirect_always`, `redirect_over_mb`,
     `uploads_enabled`, `options`. Everything else is ignored. The title and the kind are fixed once it exists."""
-    from filer import storages
-
     title = str((values or {}).get("title") or "").strip()
     if not title:
         arc.relay.throw("A storage needs a title.", code="invalid_storage")
@@ -45,8 +43,8 @@ async def save_filer_storage(values: dict, identity=None) -> dict:
     payload = {k: v for k, v in values.items() if k not in ("id",)}
     if existing is not None:
         payload["id"] = existing["id"]
+    # once committed, hooks/FilerStorage.py reads the storages again here and tells the other processes
     row = await arc.relay.save("filerstorage", payload, by=by_of(identity))
-    storages.invalidate(title)
     return {"title": row["title"], "created": existing is None}
 
 
@@ -61,8 +59,7 @@ async def delete_filer_storage(title: str, identity=None) -> dict:
     row = await arc.relay.get("filerstorage", {"title": title}, ["id"])
     if row is None:
         arc.relay.throw(f"There is no saved storage '{title}'.", status=404, code="storage_not_found")
-    await arc.relay.delete("filerstorage", row["id"], by=by_of(identity))
-    storages.invalidate(title)
+    await arc.relay.delete("filerstorage", row["id"], by=by_of(identity))  # the hook reads the storages again
     return {"deleted": title}
 
 

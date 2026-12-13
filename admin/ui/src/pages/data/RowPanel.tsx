@@ -68,12 +68,13 @@ function ExtraTab({ icon, label, count, active, onClick }: { icon: React.ReactNo
   );
 }
 
-/** One audit entry as a created/changed line with its field-by-field diff. */
+/** One audit entry as a created/changed line with its field-by-field diff. The server sends only the fields
+ *  that changed (a hidden one as ****, before and after), so every field listed is one: nothing is compared here. */
 function describeAudit(e: AuditEntry) {
   const before = e.changes.before ?? {};
   const after = e.changes.after ?? {};
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => !SYSTEM_COLUMNS.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]));
-  return { id: e.id, by: e.changed_by ?? "system", at: e.changed_at, created: e.changes.before === null, changes: keys.map((field) => ({ field, before: before[field], after: after[field] })) };
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => !SYSTEM_COLUMNS.has(k));
+  return { id: e.id, by: e.changed_by ?? "system", at: e.changed_at, created: e.changes.before === null && !e.changes.event, event: e.changes.event ?? null, changes: keys.map((field) => ({ field, before: before[field], after: after[field] })) };
 }
 
 function cleanRow(r: Row) {
@@ -460,7 +461,7 @@ export function RowPanel({
                     <span className="z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-[11px] font-semibold text-text-muted">{initials(e.by)}</span>
                     <div className="min-w-0 flex-1 pt-0.5">
                       <p className="text-[13px]">
-                        <span className="font-medium">{e.by}</span> <span className="text-text-muted">{e.created ? "created this row" : `changed ${e.changes.length} field${e.changes.length === 1 ? "" : "s"}`}</span>
+                        <span className="font-medium">{e.by}</span> <span className="text-text-muted">{e.event ? `${e.event} this row` : e.created ? "created this row" : `changed ${e.changes.length} field${e.changes.length === 1 ? "" : "s"}`}</span>
                         <span className="text-text-faint" title={formatDateTime(e.at)}> · {relativeTime(e.at)}</span>
                       </p>
                       {e.changes.length > 0 && (

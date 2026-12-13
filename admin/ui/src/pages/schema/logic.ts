@@ -10,7 +10,7 @@ export interface Issue {
   level: "error" | "warning";
   message: string;
   fieldId?: string;
-  area?: "fields" | "indexes" | "flags";
+  area?: "fields" | "indexes";
 }
 
 export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
@@ -52,6 +52,7 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
       if (p < 1 || p > 38) out.push({ level: "error", message: `${label}: precision must be 1–38.`, fieldId: f.id });
       if (s < 0 || s > p) out.push({ level: "error", message: `${label}: scale can't exceed precision.`, fieldId: f.id });
     }
+    if (f.type === "TABLE" && (f.audit_ignore || f.audit_hide)) out.push({ level: "error", message: `${label}: a child table can't be ignored or hidden in the audit trail — set that on the child table's fields.`, fieldId: f.id });
     if (usesLength(f.type) && f.length !== undefined && (f.length < 1 || f.length > 10485760)) out.push({ level: "error", message: `${label}: length must be at least 1.`, fieldId: f.id });
   }
   if (!isPatch && !system && !c.child && !c.fields.some((f) => f.unique) && !(c.unique_together ?? []).length)
@@ -72,7 +73,25 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
   };
   checkGroups(c.index, "index");
   checkGroups(c.unique_together, "unique group");
+
   return out;
+}
+
+/** How the plan words a table's audit options: its fields marked audit_ignore / audit_hide. */
+const auditText = (fields: SchemaField[]) => {
+  const ignored = fields.filter((f) => f.audit_ignore).map((f) => f.name);
+  const hidden = fields.filter((f) => f.audit_hide).map((f) => f.name);
+  return [ignored.length && `${ignored.join(", ")} never recorded`, hidden.length && `${hidden.join(", ")} shown as ****`].filter(Boolean).join("; ");
+};
+
+/** The audit ops for one field whose audit flags `before` → `f` changed (before undefined: a new field). */
+function auditFieldOps(before: SchemaField | undefined, f: SchemaField): PlanOp[] {
+  const ops: PlanOp[] = [];
+  if (!!before?.audit_ignore !== !!f.audit_ignore)
+    ops.push({ kind: "audit", description: f.audit_ignore ? `Audit trail: ${f.name} is never recorded` : `Audit trail: record changes to ${f.name} again`, destructive: false });
+  if (!!before?.audit_hide !== !!f.audit_hide)
+    ops.push({ kind: "audit", description: f.audit_hide ? `Audit trail: show ${f.name}'s value as ****` : `Audit trail: show ${f.name}'s value again`, destructive: false });
+  return ops;
 }
 
 /* ================= change list ================= */
@@ -101,7 +120,7 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
     } else {
       const cols = c.fields.filter((f) => f.type !== "TABLE").length;
       ops.push({ kind: "create_table", description: `Create table ${table} — ${cols} column${cols === 1 ? "" : "s"}${c.system ? "" : " + id, created/updated stamps"}`, destructive: false });
-      if (c.audit) ops.push({ kind: "audit", description: `Create audit table _audit_${table}`, destructive: false });
+      if (c.audit) ops.push({ kind: "audit", description: `Create audit table _audit_${table}${auditText(c.fields) ? ` — ${auditText(c.fields)}` : ""}`, destructive: false });
       for (const ix of c.index ?? []) ops.push({ kind: "create_index", description: `Create index ${ix.key} on (${ix.fields.join(", ")})`, destructive: false });
       for (const u of c.unique_together ?? []) ops.push({ kind: "add_unique", description: `Add unique constraint ${u.key} on (${u.fields.join(", ")})`, destructive: false });
     }
@@ -146,8 +165,11 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
     ops.push({ kind: "drop_column", description: o.type === "TABLE" ? `Unlink child table ${o.target}` : `Drop column ${table}.${o.name}`, destructive: true });
   }
 
-  if (!s.audit && c.audit) ops.push({ kind: "audit", description: `Create audit table _audit_${table}; start recording changes`, destructive: false });
+  if (!s.audit && c.audit) ops.push({ kind: "audit", description: `Create audit table _audit_${table}; start recording changes${auditText(c.fields) ? ` — ${auditText(c.fields)}` : ""}`, destructive: false });
   if (s.audit && !c.audit) ops.push({ kind: "audit", description: `Stop auditing ${table}`, destructive: false });
+  // a field's audit flags, on a table that stays audited (a patch: its table's)
+  const audited = isPatch ? !!all.find((x) => x.kind === "schemas" && x.name === draft.name)?.content.audit : !!s.audit && !!c.audit;
+  if (audited) for (const f of c.fields) if (f.type !== "TABLE") ops.push(...auditFieldOps(before.get(f.id), f));
 
   const diffGroups = (a: { key: string; fields: string[] }[] = [], b: { key: string; fields: string[] }[] = [], add: PlanOp["kind"], drop: PlanOp["kind"], what: string) => {
     const A = new Map(a.map((x) => [x.key, x.fields.join(",")]));
@@ -185,7 +207,8 @@ export function toDisk(file: SchemaFile): SchemaFileContent {
     system: !!c.system,
     audit: !!c.audit,
     child: !!c.child,
-    fields: c.fields,
+    // a field's audit flags mean nothing without the audit trail (pgdb refuses them): kept in the draft, not written
+    fields: c.audit ? c.fields : c.fields.map(({ audit_ignore: _i, audit_hide: _h, ...f }) => f),
     ...(c.index?.length ? { index: c.index } : {}),
     ...(c.unique_together?.length ? { unique_together: c.unique_together } : {}),
   };

@@ -32,6 +32,7 @@ export function FieldList({
   onDuplicate,
   onEnter,
   readOnly,
+  audited,
 }: {
   rows: Row[];
   onRows: (rows: Row[]) => void;
@@ -45,6 +46,8 @@ export function FieldList({
   onDuplicate: (id: string) => void;
   onEnter: () => void;
   readOnly?: boolean;
+  /** The table keeps an audit trail: a field's audit flags show as badges. */
+  audited?: boolean;
 }) {
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<{ i: number; after: boolean } | null>(null);
@@ -213,6 +216,8 @@ export function FieldList({
             <div className="flex shrink-0 items-center gap-1 max-sm:hidden">
               {f.unique && <Badge tone="accent">unique</Badge>}
               {f.list === false && <span title="Hidden from Data Browser's list" className="text-text-faint"><EyeOff size={13} /></span>}
+              {audited && f.audit_ignore && <Badge title="Ignored in the audit trail: this field is never recorded in the history">audit ignored</Badge>}
+              {audited && f.audit_hide && <Badge title="Hidden in the audit trail: a change is recorded, its value is shown as ****">audit hidden</Badge>}
             </div>
             <span className="flex w-14 shrink-0 justify-end">
               {issue ? <span title={issue.message}><AlertCircle size={15} className="text-danger" /></span> : st === "new" ? <Badge tone="success">new</Badge> : st === "edited" ? <Badge tone="warning">edited</Badge> : <span className="font-mono text-[11.5px] text-text-faint">{f.id}</span>}
