@@ -107,7 +107,7 @@ type TableKind = "standard" | "child" | "system";
 
 /** The three kinds of table a schema can declare, as the dialog explains them. */
 const KINDS: { id: TableKind; label: string; icon: LucideIcon; hint: string; detail: string }[] = [
-  { id: "standard", label: "Standard", icon: Table2, hint: "Has its own list", detail: "Shows in the Data Browser with its own list. It gets an id, created and updated stamps, and its deleted rows go to the Trash. One field must be unique, so every row has a natural key." },
+  { id: "standard", label: "Standard", icon: Table2, hint: "Has its own list", detail: "Shows in the Data Browser with its own list. It gets an id, created and updated stamps, and its deleted rows go to the Trash. Add a unique field of your own (a code, number or slug) if people or other systems need to refer to rows by it." },
   { id: "child", label: "Child", icon: Rows3, hint: "Lives inside a parent", detail: "Its rows are kept inside a parent table's row. Make it first, then add a Child table field to a parent that points at it. Several tables can use the same child table." },
   { id: "system", label: "System", icon: Lock, hint: "You declare every column", detail: "Nothing is added for you: you declare every column, including the primary key. No stamps, no Trash. For a plugin's own bookkeeping. Start the name with an underscore, like _settings, to keep it out of the way." },
 ];
@@ -120,7 +120,7 @@ const TEMPLATES: { id: string; label: string; hint: string; kinds?: TableKind[];
   { id: "txn", label: "Transaction", hint: "Reference, date, amount, status, notes.", fields: [fld(1, "reference", "STRING", { length: 40, required: true, unique: true }), fld(2, "posted_on", "DATE", { required: true }), fld(3, "amount", "DECIMAL", { precision: 12, scale: 2, required: true }), fld(4, "status", "SELECT", { length: 20, options: ["Draft", "Posted", "Void"], default: "Draft" }), fld(5, "notes", "TEXT", { list: false })] },
 ];
 
-/** What the table starts with: the template's fields; a child table needs no unique field, a system table brings its own key. */
+/** What the table starts with: the template's fields; no template needs a unique field, but most start with one; a system table brings its own key. */
 function startingFields(tpl: (typeof TEMPLATES)[number], kind: TableKind): SchemaField[] {
   const fields = tpl.fields.map((f) => ({ ...f, ...(kind === "child" ? { unique: false } : {}) }));
   return kind === "system" ? [fld(0, "id", "UUID", { primary_key: true }), ...fields] : fields;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, AlertTriangle, ArrowRight, Check, ChevronDown, Copy, CornerDownLeft, Database, FileCode2, Lock, MoreVertical,
-  PanelLeftOpen, Pencil, Plus, Puzzle, Redo2, RotateCcw, Rows3, SlidersHorizontal, Sparkles, Trash2, Undo2,
+  PanelLeftOpen, Pencil, Plus, Puzzle, Redo2, RotateCcw, Rows3, SlidersHorizontal, Sparkles, Trash2, Undo2, X,
 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
@@ -28,7 +28,7 @@ import { FieldList, TypeTile } from "./FieldList";
 import { Inspector } from "./Inspector";
 import { FileExplorer, NewFileDialog, type FileEntry } from "./Files";
 import { IndexesPanel, JsonPanel, RelationsPanel, ReviewDialog } from "./Panels";
-import { layoutIssues, parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
+import { layoutIssues, needsIdentifier, parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
 import { breakKey, deriveRows, extractFields, isBreakId, rowId, type Row } from "./rows";
 import { BreakBar, BreakInspector, LayoutPanel } from "./Layout";
 import { actionError, loadError } from "@/api/errors";
@@ -630,6 +630,7 @@ function SchemaEditor({
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-3 sm:p-5">
                 {baseTable && <BaseFields base={baseTable} onOpen={() => onOpenStem(baseTable.name)} />}
                 {!readOnly && <QuickAdd inputRef={quickRef} existing={allIds()} stems={all.filter((x) => x.kind === "schemas").map((x) => x.name)} onAdd={(fs) => { insertAfter(fs, selected); setSelected(fs[fs.length - 1].id); toast.success(`Added ${fs.length === 1 ? fs[0].name : plural(fs.length, "field")}`, undefined, { label: "Undo", run: undo }); }} onBlank={addBlank} />}
+                {!readOnly && needsIdentifier(file) && <IdentifierAdvice key={`${file.plugin}/${file.kind}/${file.name}`} />}
                 {c.fields.length === 0 && removed.length === 0 ? (
                   <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong px-6 py-10 text-center">
                     <Sparkles size={20} className="text-text-faint" />
@@ -822,11 +823,22 @@ function QuickAdd({ inputRef, existing, stems, onAdd, onBlank }: { inputRef: Rea
           {res.error && <span className="flex items-center gap-1 text-[12.5px] text-danger"><AlertCircle size={12} /> {res.error}</span>}
         </div>
       )}
-      {focus && !v && (
-        <p className="border-t border-border px-3 py-2 text-[12px] text-text-faint">
-          <span className="font-mono text-text-muted">name:type(args)</span> · <span className="font-mono text-text-muted">!</span> required · <span className="font-mono text-text-muted">unique</span> · <span className="font-mono text-text-muted">hidden</span> · separate with <span className="font-mono text-text-muted">;</span> — leave the type out and it's guessed from the name (<span className="font-mono">is_active</span> → Checkbox, <span className="font-mono">joined_on</span> → Date).
-        </p>
-      )}
+    </div>
+  );
+}
+
+/** Shown under the quick-add box until the table has a field that is both Required and Unique. Closing it hides it
+ *  only for this visit: it is not remembered, so it is back the next time the table is opened in the editor. */
+function IdentifierAdvice() {
+  const [open, setOpen] = useState(true);
+  if (!open) return null;
+  return (
+    <div role="note" className="flex items-start gap-3 rounded-xl border border-warning/60 bg-warning-bg py-3 pl-4 pr-2 text-warning max-sm:pl-3.5">
+      <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <p className="min-w-0 flex-1 text-[13.5px] leading-snug text-text max-sm:text-[14px]">
+        <strong className="font-semibold text-warning">Warning:</strong> If required, define a custom Primary Key for this table. The selected field must uniquely identify each row and must not contain duplicate values.
+      </p>
+      <IconButton label="Dismiss warning" icon={<X size={15} />} onClick={() => setOpen(false)} className="-my-1 shrink-0 text-warning" />
     </div>
   );
 }

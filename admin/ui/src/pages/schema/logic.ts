@@ -13,6 +13,14 @@ export interface Issue {
   area?: "fields" | "indexes";
 }
 
+/** A normal table has no identifier of its own yet: no field that is both Required and Unique, and no Unique together
+ *  group. Not an error (every row has its generated id); the builder shows advice until one is declared. */
+export function needsIdentifier(file: SchemaFile): boolean {
+  const c = file.content;
+  if (file.kind === "patches" || c.system || c.child || !c.fields.length) return false;
+  return !c.fields.some((f) => f.unique && f.required) && !(c.unique_together ?? []).length;
+}
+
 export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
   const out: Issue[] = [];
   const c = file.content;
@@ -64,8 +72,6 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
     if (f.type === "TABLE" && (f.audit_ignore || f.audit_hide)) out.push({ level: "error", message: `${label}: a child table can't be ignored or hidden in the audit trail — set that on the child table's fields.`, fieldId: f.id });
     if (usesLength(f.type) && f.length !== undefined && (f.length < 1 || f.length > 10485760)) out.push({ level: "error", message: `${label}: length must be at least 1.`, fieldId: f.id });
   }
-  if (!isPatch && !system && !c.child && !c.fields.some((f) => f.unique) && !(c.unique_together ?? []).length)
-    out.push({ level: "error", message: "Mark one field Unique (or add a Unique together group) so every row has a natural key.", area: "fields" });
   const keys = c.fields.filter((f) => f.primary_key).length;
   if (system && keys !== 1) out.push({ level: "error", message: keys ? "A system table has exactly one primary key." : "A system table declares its own primary key: add a UUID field and switch on Primary key.", area: "fields" });
 
