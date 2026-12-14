@@ -26,7 +26,7 @@ import { CellView, defaultWidth } from "./cells";
 import { ColumnsMenu, type ColumnState } from "./Columns";
 import { DataGrid, type Density, type GridHandle } from "./DataGrid";
 import { AddFilter, FilterChip, newCondition } from "./Filters";
-import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, type ExportScope } from "./DataDialogs";
+import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, UnsavedDialog, type ExportScope } from "./DataDialogs";
 import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, subtitleField, titleField, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
 import { TableExplorer } from "./TableExplorer";
@@ -170,7 +170,13 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const [seed, setSeed] = useState<Row | null>(null);
   const [newKey, setNewKey] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  const panelDirty = useRef(false);
+  /** How many fields of the open row pop-up hold edits that are not saved (0: nothing to lose). */
+  const panelDirty = useRef(0);
+  /** Saves the open pop-up's form and closes it; filled in by the RowPanel. Resolves false when nothing was saved. */
+  const panelSave = useRef<(() => Promise<boolean>) | null>(null);
+  /** The unsaved-changes prompt: how many fields it is about, or null when it is not showing. */
+  const [leaving, setLeaving] = useState<number | null>(null);
+  const [leaveSaving, setLeaveSaving] = useState(false);
   const filterBtn = useRef<HTMLButtonElement>(null);
   const saveViewBtn = useRef<HTMLButtonElement>(null);
   const viewMenuBtn = useRef<HTMLButtonElement>(null);
@@ -278,14 +284,29 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
     setSeed(typeof parent === "string" ? { parent } : null);
     openRow("new");
   };
-  const closePanel = () => {
-    if (panelDirty.current) {
-      toast.info("You have unsaved changes", "Save with ⌘S, or discard them first.");
-      return;
-    }
+  /** Close the row pop-up now, whatever it holds. */
+  const closePanelNow = () => {
+    panelDirty.current = 0;
+    setLeaving(null);
     setSeed(null);
     openRow(null);
     requestAnimationFrame(() => grid.current?.focus());
+  };
+  /** The pop-up was dismissed (outside click, Esc, the X): with unsaved edits, ask what to do with them first. */
+  const closePanel = () => {
+    if (panelDirty.current > 0) setLeaving(panelDirty.current);
+    else closePanelNow();
+  };
+  const saveAndLeave = async () => {
+    setLeaveSaving(true);
+    try {
+      await panelSave.current?.();
+    } finally {
+      setLeaveSaving(false);
+      // Saved: the pop-up has closed itself. Not saved (a field needs attention, or the server said no): back
+      // to the form, which shows what is wrong.
+      setLeaving(null);
+    }
   };
 
   // ?dialog=import|export, from a link elsewhere.
@@ -310,7 +331,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   });
 
   /* ---------- writes ---------- */
-  const saveRow = async (values: Row, opts: { another?: boolean }): Promise<boolean> => {
+  const saveRow = async (values: Row, opts: { another?: boolean; close?: boolean }): Promise<boolean> => {
     const creating = !values.id;
     const previous = panelRow;
     try {
@@ -319,13 +340,15 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       if (creating) {
         toast.success(`${table.stem} created`);
         setSeed(null);
-        if (opts.another) {
+        if (opts.close) closePanelNow();
+        else if (opts.another) {
           setNewKey((n) => n + 1);
           openRow("new");
         } else openRow(String(saved.id));
       } else {
         const undo = previous ? Object.fromEntries(Object.keys(values).filter((k) => k !== "id").map((k) => [k, previous[k] ?? null])) : null;
         toast.success("Changes saved", undefined, undo ? { label: "Undo", run: () => void rowsApi.save(table.table, { id: values.id, ...undo }).then(() => { void refreshRows(); void qc.invalidateQueries({ queryKey: keys.row(table.table, String(values.id)) }); }).catch((e) => toast.error("Could not undo", errorText(e))) } : undefined);
+        if (opts.close) closePanelNow();
       }
       return true;
     } catch (e) {
@@ -362,7 +385,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       setSelected(new Set());
       setAllMatching(false);
       setDialog(null);
-      if (dataRow && ids.includes(dataRow)) { panelDirty.current = false; openRow(null); }
+      if (dataRow && ids.includes(dataRow)) { panelDirty.current = 0; openRow(null); }
       void refreshRows();
       toast.success(`${plural(count, "row")} moved to Trash`, "Restore them from Trash.", undoIds.length ? { label: "Undo", run: () => void restoreDeleted(undoIds) } : undefined);
     } catch (e) {
@@ -643,7 +666,9 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
               seed={isNewRow ? seed : null}
               order={order}
               onClose={closePanel}
-              onDirty={(n) => { panelDirty.current = n > 0; }}
+              onDiscard={closePanelNow}
+              onDirty={(n) => { panelDirty.current = n; }}
+              saveRef={panelSave}
               onNavigate={openRow}
               onSave={saveRow}
               onDuplicate={(values) => {
@@ -704,6 +729,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       {dialog === "export" && <ExportDialog table={table.table} matching={total} matchingCapped={totalCapped} selected={allMatching ? 0 : selected.size} visibleCols={columns.length} allCols={allCols.length} busy={busy} onClose={() => setDialog(null)} onStart={(o) => void startExport(o)} />}
       {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onStarted={() => { setDialog(null); toast.info("Import queued", "Review and commit it under Import / Export.", { label: "View job", run: () => go("data-jobs") }); }} />}
       {dialog === "bulk" && <BulkEditDialog fields={table.fields} count={selectedCount} onClose={() => setDialog(null)} onApply={(f, v) => void bulkEdit(f, v)} />}
+      {leaving !== null && <UnsavedDialog isNew={isNewRow} stem={table.stem} count={leaving} saving={leaveSaving} onKeep={() => setLeaving(null)} onDiscard={closePanelNow} onSave={() => void saveAndLeave()} />}
       {dialog === "delete" && <DeleteDialog count={allMatching ? selectedCount : deleteIds.length} table={table.table} onClose={() => setDialog(null)} onConfirm={() => void doDelete(deleteIds)} />}
     </>
   );

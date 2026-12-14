@@ -91,7 +91,9 @@ export function RowPanel({
   seed,
   order,
   onClose,
+  onDiscard,
   onDirty,
+  saveRef,
   onNavigate,
   onSave,
   onDuplicate,
@@ -107,11 +109,18 @@ export function RowPanel({
   /** Values a new row starts with (a duplicate). */
   seed?: Row | null;
   order: string[];
+  /** Asked to close (outside click, Esc, the X): the parent decides whether unsaved edits get a prompt first. */
   onClose: () => void;
+  /** The footer's Discard on a new row: close now, the edits are thrown away. */
+  onDiscard: () => void;
   onDirty: (n: number) => void;
+  /** Filled in with "save, then close", so the parent's unsaved-changes prompt can save this form. Resolves
+   *  false when nothing was saved (a field needs attention, or the server refused). */
+  saveRef: { current: (() => Promise<boolean>) | null };
   onNavigate: (id: string) => void;
-  /** Resolves false when the server refused, so the form stays open with the edits. */
-  onSave: (values: Row, opts: { another?: boolean }) => Promise<boolean>;
+  /** Resolves false when the server refused, so the form stays open with the edits. `close` asks the parent to
+   *  close the panel after saving instead of showing the saved row. */
+  onSave: (values: Row, opts: { another?: boolean; close?: boolean }) => Promise<boolean>;
   onDuplicate: (values: Row) => void;
   onDelete: (id: string) => void;
   onOpenFiltered: (table: string, field: string, id: string) => void;
@@ -179,7 +188,7 @@ export function RowPanel({
   const prev = idx > 0 ? order[idx - 1] : null;
   const next = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null;
 
-  const save = async (another = false) => {
+  const save = async (another = false, close = false): Promise<boolean> => {
     setTried(true);
     if (errorCount) {
       setShake((n) => n + 1);
@@ -192,7 +201,7 @@ export function RowPanel({
         setCollapsed((c) => { const n = new Set(c); n.delete(`${ti}-${si}`); n.add(`open:${ti}-${si}`); return n; });
       }
       requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById(`rp-${first}`); el?.scrollIntoView({ block: "center" }); el?.focus(); }));
-      return;
+      return false;
     }
     // Only the columns the form edits go back; the server keeps the rest.
     const out: Row = { ...(row ? { id: row.id } : {}), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) };
@@ -205,8 +214,9 @@ export function RowPanel({
       if (!row) out.idx = position ?? (await nextIdx(table.table, String(parentId)));
       else if (dirty.some((f) => f.name === "idx")) out.idx = position;
     }
-    const ok = await onSave(out, { another });
-    if (ok && !isNew) setMode("view");
+    const ok = await onSave(out, { another, close });
+    if (ok && !isNew && !close) setMode("view");
+    return ok;
   };
   const cancelEdit = () => {
     setValues(initial);
@@ -217,6 +227,11 @@ export function RowPanel({
     onDirty(editing ? dirty.length : 0);
   });
   useEffect(() => () => onDirty(0), [onDirty]);
+  // Fresh on every render, so it saves what the form holds right now.
+  useEffect(() => {
+    saveRef.current = () => save(false, true);
+    return () => { saveRef.current = null; };
+  });
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -538,7 +553,7 @@ export function RowPanel({
           </span>
           {isNew ? (
             <>
-              <Button variant="ghost" onClick={onClose}>Cancel</Button>
+              <Button variant="ghost" onClick={onDiscard}>{dirty.length ? "Discard" : "Cancel"}</Button>
               <Button onClick={() => save(true)} className="max-sm:hidden">Create and add another</Button>
               <Button variant="primary" onClick={() => save()} kbd="⌘S">Create</Button>
             </>

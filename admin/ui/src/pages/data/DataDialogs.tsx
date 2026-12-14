@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, ArrowRight, Download, FileSpreadsheet, Pencil, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowRight, Download, FileSpreadsheet, Pencil, Save, Trash2, Upload } from "lucide-react";
 import type { DataJob, ImportPreview, SchemaField } from "@/api/types";
 import { dataJobs } from "@/api/endpoints";
 import { uploadFile } from "@/api/upload";
@@ -241,6 +241,31 @@ export function BulkEditDialog({ fields, count, onClose, onApply }: { fields: Sc
           </Field>
         )}
       </div>
+    </Dialog>
+  );
+}
+
+/** Shown when the row pop-up is dismissed (outside click, Esc, the X) while it holds edits that are not saved.
+ *  Esc, the X and the backdrop all mean "keep editing": nothing is lost by dismissing this prompt itself. */
+export function UnsavedDialog({ isNew, stem, count, saving, onKeep, onDiscard, onSave }: { isNew: boolean; stem: string; count: number; saving: boolean; onKeep: () => void; onDiscard: () => void; onSave: () => void }) {
+  return (
+    <Dialog
+      title={isNew ? `Save this new ${stem} row?` : "Save your changes?"}
+      description={isNew ? `${plural(count, "field")} filled in, not saved yet.` : `${plural(count, "unsaved change")} to this row.`}
+      icon={<Save size={16} />}
+      onClose={onKeep}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onKeep} disabled={saving}>Keep editing</Button>
+          <Button variant="danger-ghost" onClick={onDiscard} disabled={saving}>Discard</Button>
+          <Button variant="primary" autoFocus loading={saving} onClick={onSave}>Save</Button>
+        </>
+      }
+    >
+      <p className="text-[13px] text-text-muted">
+        {isNew ? "Discard closes this window and throws away what you entered." : "Discard closes this window and drops your edits; the row stays as it was."}
+      </p>
     </Dialog>
   );
 }
