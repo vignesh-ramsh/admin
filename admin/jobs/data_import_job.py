@@ -221,7 +221,8 @@ def _build_row(
     "upsert" can both still insert a brand new row for this line, where a
     required column with no value would just fail as a confusing NOT NULL
     violation later; caught here instead, with a clear message, while
-    it's cheap to check."""
+    it's cheap to check. The one exception is a UUID with "auto_generate": its
+    empty cell is left out of the row, so the database generates the value."""
     out: dict[str, Any] = {}
     for file_col, field_name in column_mapping.items():
         raw_value = raw_data.get(file_col)
@@ -229,7 +230,8 @@ def _build_row(
         is_empty = raw_value in (None, "")
 
         if is_empty and not null_on_empty:
-            if field.required and import_type != "update":
+            # An auto-generated UUID may be empty even when required: the key is left out and the database makes it.
+            if field.required and not field.auto_generate and import_type != "update":
                 return None, f"'{field_name}': required and empty in the source file"
             continue
 
