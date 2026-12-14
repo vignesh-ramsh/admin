@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { call } from "../api/client";
 
-/* The name and logo an administrator set in Settings (admin_company_name, admin_logo). They are public, since the
+/* The name and logo an administrator set in Settings (admin_console_name, admin_logo). They are public, since the
    sign-in page shows them before anyone has signed in. The last answer is kept in localStorage so a reload shows
    the right name at once instead of flashing ARC's own for a moment. */
 
@@ -12,7 +12,7 @@ export interface Branding {
 }
 
 const STORAGE_KEY = "arc-console-branding";
-const DEFAULT_BRANDING: Branding = { companyName: "ARC Admin", logoUrl: null };
+const DEFAULT_BRANDING: Branding = { companyName: "ARC Console", logoUrl: null };
 
 function remembered(): Branding {
   try {

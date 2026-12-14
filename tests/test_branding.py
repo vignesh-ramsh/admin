@@ -8,11 +8,16 @@ import pytest
 from admin import _branding
 
 
+def test_the_setting_is_called_admin_console_name_and_defaults_to_arc_console():
+    assert _branding.CONSOLE_NAME_KEY == "admin_console_name"
+    assert _branding.DEFAULT_CONSOLE_NAME == "ARC Console"
+
+
 @pytest.mark.parametrize("value, expected", [
     ("Arc Inc", "Arc Inc"),
     ("  Arc \n  Inc  ", "Arc Inc"),
-    ("", "ARC Admin"),
-    (None, "ARC Admin"),
+    ("", "ARC Console"),
+    (None, "ARC Console"),
     ("x" * 200, "x" * 60),
 ])
 def test_the_name_is_one_short_line_with_a_fallback(value, expected):
@@ -35,7 +40,7 @@ def test_the_logo_is_a_site_path_or_an_http_address_only(value, expected):
 
 
 def test_current_reads_both_settings_at_the_moment_it_is_asked(monkeypatch):
-    values = {_branding.COMPANY_NAME_KEY: "Arc Inc", _branding.LOGO_KEY: "/files/pub_1"}
+    values = {_branding.CONSOLE_NAME_KEY: "Arc Inc", _branding.LOGO_KEY: "/files/pub_1"}
     monkeypatch.setattr(arc, "settings", SimpleNamespace(get=values.get), raising=False)
     assert _branding.current() == {"company_name": "Arc Inc", "logo_url": "/files/pub_1"}
     values[_branding.LOGO_KEY] = "javascript:x"

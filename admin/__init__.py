@@ -89,9 +89,9 @@ def register(kernel: Any) -> None:
     from admin import _branding
 
     kernel.settings.declare(
-        _branding.COMPANY_NAME_KEY,
+        _branding.CONSOLE_NAME_KEY,
         type=str,
-        default=_branding.DEFAULT_COMPANY_NAME,
+        default=_branding.DEFAULT_CONSOLE_NAME,
         doc="The name shown as the title of the admin sign-in page and at the top of the admin sidebar, for "
         "example your company's name. One line, up to 60 characters. Takes effect the next time the page loads.",
     )
