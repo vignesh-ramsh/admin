@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, FileText, Link2, Minus, Paperclip, Rows3, Search } from "lucide-react";
+import { Check, Link2, Minus, Paperclip, Rows3 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatBytes, formatDate, formatDateTime, formatMoney, formatNumber, relativeTime } from "../../lib/format";
 import { isNumeric, typeMeta } from "../../lib/fieldTypes";
 import type { Row } from "@/api/types";
-import { refLabel, tableOfStem, useRefLabelVersion } from "../../data/refs";
-import { useRefOptions } from "../../data/refOptions";
+import { refLabel, shortId, tableOfStem, useRefLabelVersion } from "../../data/refs";
+import { fileName } from "../../data/fileNames";
+import { parentRef } from "../../data/parents";
 import { OptionPill } from "../../ui/Badge";
-import { CONTROL, Input, Select, Switch, Textarea } from "../../ui/Inputs";
-import { Popover } from "../../ui/Popover";
+import { Input, Select, Switch, Textarea } from "../../ui/Inputs";
+import { FilePicker, RefPicker } from "./pickers";
 
 /* ---------- validation (same rules as admin's pages/data/validate.ts) ---------- */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function validateValue(f: SchemaField, v: unknown): string | null {
   const empty = v === null || v === undefined || v === "";
   if (empty) return f.required ? "Required" : null;
   if (f.type === "EMAIL" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v))) return "Not a valid email address";
+  if (f.type === "UUID" && !UUID_RE.test(String(v).trim())) return "Not a valid UUID (8-4-4-4-12 hex digits)";
   if ((f.type === "INT" || f.type === "BIGINT") && !/^-?\d+$/.test(String(v))) return "Whole numbers only";
   if ((f.type === "DECIMAL" || f.type === "FLOAT") && Number.isNaN(Number(v))) return "Not a number";
   if (f.type === "DECIMAL" && f.scale !== undefined) {
@@ -37,6 +41,7 @@ export function validateValue(f: SchemaField, v: unknown): string | null {
 /** Turn an input's raw string back into the column's value. */
 export function coerce(f: SchemaField, raw: unknown): unknown {
   if (raw === "" || raw === undefined) return null;
+  if (f.type === "UUID" && typeof raw === "string") return raw.trim().toLowerCase() || null;
   if (isNumeric(f.type) && typeof raw === "string") return Number.isNaN(Number(raw)) ? raw : Number(raw);
   if (f.type === "JSON" && typeof raw === "string") {
     try {
@@ -62,6 +67,7 @@ export function defaultWidth(f: SchemaField): number {
     case "TEXT": return 280;
     case "PHONE": return 160;
     case "REFERENCE": return 190;
+    case "UUID": return 300;
     default: return Math.min(260, Math.max(150, (f.length ?? 140) * 6));
   }
 }
@@ -109,17 +115,46 @@ export function CellView({ field: f, row, onOpenRef }: { field: SchemaField; row
       return <span className="font-mono text-[12px] text-text-muted">{Array.isArray(v) ? `[ ${v.join(", ")} ]` : `{ ${Object.keys(v as object).length} keys }`}</span>;
     case "FILE":
       return (
-        <span className="inline-flex items-center gap-1 text-text-muted">
+        <span className="inline-flex items-center gap-1 text-text-muted" title={String(v)}>
           <Paperclip size={12} className="shrink-0" />
-          <span className="truncate">{String(v)}</span>
+          <span className="truncate">{fileName(v) ?? shortId(v)}</span>
         </span>
       );
+    case "MULTIFILE":
+      return (
+        <span className="inline-flex items-center gap-1 text-text-muted">
+          <Paperclip size={12} className="shrink-0" />
+          {Array.isArray(v) ? `${v.length} file${v.length === 1 ? "" : "s"}` : "files"}
+        </span>
+      );
+    case "REFERENCE_UUID": {
+      // A child table's parent: its name, and the table it is in (a child table can have several).
+      const p = parentRef(v);
+      return (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (p) onOpenRef?.(p.table, String(v));
+          }}
+          disabled={!p}
+          className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-sunken px-1.5 py-px text-[12.5px] text-text enabled:hover:border-accent-400 enabled:hover:text-accent-700 dark:enabled:hover:text-accent-300"
+          title={p ? `Open ${p.label} in ${p.table}` : String(v)}
+        >
+          <Link2 size={11} className="shrink-0 text-text-faint" />
+          {p && <span className="shrink-0 text-text-faint">{p.table}</span>}
+          <span className="truncate">{p ? p.label : shortId(v)}</span>
+        </button>
+      );
+    }
     case "TABLE":
       return (
         <span className="inline-flex items-center gap-1 text-text-muted">
           <Rows3 size={12} /> {String(v)} rows
         </span>
       );
+    case "UUID":
+      return <span className="font-mono text-[12px] text-text-muted">{String(v)}</span>;
     case "EMAIL":
       return <span className="text-text-muted">{String(v)}</span>;
     case "PHONE":
@@ -183,6 +218,24 @@ export function CellEditor({ field: f, initial, onCommit, onCancel }: { field: S
   );
 }
 
+/* ---------- a labelled form field (row panel, child-row dialog) ---------- */
+
+export function FormField({ field: f, value, onChange, error, changed, id, className }: { field: SchemaField; value: unknown; onChange: (v: unknown) => void; error?: string | null; changed?: boolean; id: string; className?: string }) {
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+      <label htmlFor={id} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
+        <TypeGlyph type={f.type} size={12} />
+        <span className="font-mono text-text">{f.name}</span>
+        {f.required && <span className="text-danger" aria-label="required">*</span>}
+        {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
+        <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : typeMeta(f.type).label}</span>
+      </label>
+      <FieldControl id={id} field={f} value={value} invalid={!!error} onChange={onChange} />
+      {error && <p className="text-[12px] text-danger">{error}</p>}
+    </div>
+  );
+}
+
 /* ---------- full form control (row panel) ---------- */
 
 export function FieldControl({ field: f, value, onChange, invalid, id }: { field: SchemaField; value: unknown; onChange: (v: unknown) => void; invalid?: boolean; id: string }) {
@@ -215,13 +268,7 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
     case "REFERENCE":
       return <RefPicker id={id} field={f} value={value as string | null} onChange={onChange} invalid={invalid} />;
     case "FILE":
-      return (
-        <div className={cn(CONTROL, "flex h-8 items-center gap-2 px-2.5 max-sm:h-10")}>
-          <FileText size={14} className="shrink-0 text-text-faint" />
-          <span className="min-w-0 flex-1 truncate">{s || <span className="text-text-faint">No file</span>}</span>
-          <span className="shrink-0 text-[12.5px] font-medium text-accent-700 dark:text-accent-300">{s ? "Replace" : "Upload"}</span>
-        </div>
-      );
+      return <FilePicker id={id} value={(value as string | null) || null} onChange={onChange} invalid={invalid} required={f.required} />;
     default: {
       const counter = f.length && (f.type === "STRING" || f.type === "EMAIL" || f.type === "PHONE");
       return (
@@ -230,6 +277,9 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
             id={id}
             value={s}
             invalid={invalid}
+            mono={f.type === "UUID"}
+            placeholder={f.type === "UUID" ? "00000000-0000-0000-0000-000000000000" : undefined}
+            spellCheck={f.type === "UUID" ? false : undefined}
             type={f.type === "EMAIL" ? "email" : f.type === "PHONE" ? "tel" : "text"}
             inputMode={isNumeric(f.type) ? "decimal" : undefined}
             onChange={(e) => onChange(e.target.value)}
@@ -244,47 +294,6 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
       );
     }
   }
-}
-
-/** Search-as-you-type picker over the target table's rows. */
-export function RefPicker({ field: f, value, onChange, invalid, id }: { field: SchemaField; value: string | null; onChange: (v: unknown) => void; invalid?: boolean; id: string }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const btn = useRef<HTMLButtonElement>(null);
-  useRefLabelVersion();
-  const { options: results, loading } = useRefOptions(f, q, open);
-  const label = value ? refLabel(f, value) : null;
-  return (
-    <>
-      <button ref={btn} id={id} type="button" onClick={() => setOpen((v) => !v)} aria-invalid={invalid} className={cn(CONTROL, "flex h-8 items-center gap-2 px-2.5 text-left max-sm:h-10", invalid && "border-danger")}>
-        <Link2 size={13} className="shrink-0 text-text-faint" />
-        <span className={cn("min-w-0 flex-1 truncate", !label && "text-text-faint")}>{label ?? `Choose ${f.target}…`}</span>
-        <span className="shrink-0 text-[12px] text-text-faint">{f.target}</span>
-      </button>
-      <Popover anchor={btn.current} open={open} onClose={() => setOpen(false)} width={Math.max(260, btn.current?.offsetWidth ?? 0)} title={`Choose ${f.target}`} className="p-1.5">
-        <div className="relative mb-1">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-faint" />
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${f.target}…`} className={cn(CONTROL, "h-8 pl-8 max-sm:h-10")} />
-        </div>
-        <div className="max-h-64 overflow-y-auto">
-          {!f.required && (
-            <button type="button" onClick={() => { onChange(null); setOpen(false); }} className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-[13px] text-text-faint hover:bg-hover">
-              None
-            </button>
-          )}
-          {results.map((r) => (
-            <button key={r.id} type="button" onClick={() => { onChange(r.value); setOpen(false); }} className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-hover max-sm:py-2.5", r.value === value && "bg-selected")}>
-              <span className="min-w-0 flex-1 truncate">{r.label}</span>
-              <span className="shrink-0 font-mono text-[11.5px] text-text-faint">{r.id.slice(0, 8)}</span>
-              {r.value === value && <Check size={13} className="text-accent-700 dark:text-accent-300" />}
-            </button>
-          ))}
-          {results.length === 0 && !loading && <p className="px-2 py-3 text-[13px] text-text-faint">{q ? `No ${f.target} matches “${q}”.` : `No ${f.target} rows yet.`}</p>}
-          {loading && results.length === 0 && <p className="px-2 py-3 text-[13px] text-text-faint">Searching…</p>}
-        </div>
-      </Popover>
-    </>
-  );
 }
 
 export function TypeGlyph({ type, size = 13, className }: { type: string; size?: number; className?: string }) {

@@ -20,7 +20,7 @@ export interface TableListItem {
   readOnly: boolean;
   /** False while the schema file exists only on disk. */
   applied: boolean;
-  parentTable: string | null;
+  parentTables: string[];
   references: TableMeta["references"];
 }
 
@@ -42,7 +42,7 @@ export function listItemOf(m: TableMeta): TableListItem {
     audit: m.audit,
     readOnly: m.read_only,
     applied: m.applied,
-    parentTable: m.parent_table,
+    parentTables: m.parent_tables ?? [],
     references: m.references,
   };
 }
@@ -73,7 +73,13 @@ export function tableInfoOf(meta: TableListItem, schema: TableSchema): TableInfo
     ...meta,
     // A TABLE field is a link to child rows, not a column of this table.
     fields: schema.fields.map(fieldOf),
-    systemFields: schema.system_fields.filter((f) => f.name !== "id" && f.name !== "_state").map((f) => ({ ...fieldOf(f), list: false })),
+    // A child table's own columns, parent and position, are what its list is about, so they show by default.
+    systemFields: schema.system_fields
+      .filter((f) => f.name !== "id" && f.name !== "_state")
+      .map((f) => {
+        if (!meta.child || (f.name !== "parent" && f.name !== "idx")) return { ...fieldOf(f), list: false };
+        return f.name === "parent" ? { ...fieldOf(f), list: true, required: true, parents: meta.parentTables } : { ...fieldOf(f), list: true };
+      }),
     layout: schema.layout ?? [],
   };
 }

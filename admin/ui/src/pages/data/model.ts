@@ -5,6 +5,10 @@ import { isNumeric, isTemporal, isTextual } from "../../lib/fieldTypes";
    the filtering and sorting of them, are the server's: a Query below is turned
    into a list_rows request (see requestOf) and never run in the browser. */
 
+/** A system table's primary key is the row's own id, which every row already shows and links by; any other
+ *  UUID column is data like the rest. */
+export const isKeyColumn = (f: SchemaField): boolean => f.type === "UUID" && !!f.primary_key;
+
 /** The column a row is known by (its name or title, not its UUID). */
 export function titleField(t: { fields: SchemaField[] }): SchemaField | undefined {
   const pref = ["full_name", "name", "company", "title", "contact_name", "filename", "email"];
@@ -52,6 +56,8 @@ export function opsFor(f: SchemaField): OpDef[] {
   if (f.type === "BOOLEAN") return [{ op: "eq", label: "is", input: "bool" }];
   if (f.type === "SELECT") return [{ op: "in", label: "is any of", input: "options" }, { op: "not_in", label: "is none of", input: "options" }, empty];
   if (f.type === "REFERENCE") return [{ op: "eq", label: "is", input: "ref" }, { op: "in", label: "is any of", input: "refs" }, empty];
+  // A UUID (and a child table's parent) is matched whole: "contains" and "starts with" would need the column as text.
+  if (f.type === "UUID" || f.type === "REFERENCE_UUID") return [{ op: "eq", label: "is", input: "text" }, { op: "ne", label: "is not", input: "text" }, empty];
   if (isNumeric(f.type))
     return [
       { op: "eq", label: "=", input: "number" }, { op: "ne", label: "≠", input: "number" },

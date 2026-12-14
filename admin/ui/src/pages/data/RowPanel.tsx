@@ -1,23 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, Link2, MoreVertical, Pencil, Rows3, Trash2, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, Link2, MoreVertical, Pencil, Trash2, X } from "lucide-react";
 import type { AuditEntry, Row, SchemaField, TableMeta } from "@/api/types";
 import { audit, rows as rowsApi } from "@/api/endpoints";
 import { cn } from "../../lib/cn";
 import { copyText, isEditableTarget, modalAbove } from "../../lib/hooks";
 import { formatDateTime, initials, plainValue, relativeTime, shortId } from "../../lib/format";
-import { typeMeta } from "../../lib/fieldTypes";
 import type { DataRow } from "../../data/rows";
-import { fieldsOf, tableOfStem } from "../../data/refs";
+import { nextIdx } from "../../data/parents";
+import { useRefLabelVersion } from "../../data/refs";
 import type { TableInfo } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { CellView, coerce, FieldControl, TypeGlyph, validateValue } from "./cells";
+import { CellView, coerce, FormField, TypeGlyph, validateValue } from "./cells";
+import { ChildRows } from "./ChildRows";
+import { ParentControl } from "./pickers";
 import { MaximizeButton, useDetailModal } from "../../ui/Dialog";
-import { inboundRefs, titleField } from "./model";
+import { inboundRefs, isKeyColumn, titleField } from "./model";
 import { rowLayout } from "../../lib/layout";
 import { useRef } from "react";
 
@@ -95,6 +97,7 @@ export function RowPanel({
   onDuplicate,
   onDelete,
   onOpenFiltered,
+  onOpenRef,
   onEditSchema,
 }: {
   table: TableInfo;
@@ -112,16 +115,27 @@ export function RowPanel({
   onDuplicate: (values: Row) => void;
   onDelete: (id: string) => void;
   onOpenFiltered: (table: string, field: string, id: string) => void;
+  /** A reference (or a child's parent) clicked in view mode: open the row it points at. */
+  onOpenRef: (table: string, value: string, field?: string) => void;
   onEditSchema: () => void;
 }) {
   const toast = useToast();
-  const fields = useMemo(() => table.fields.filter((f) => f.type !== "TABLE" && f.type !== "UUID"), [table.fields]);
-  const childFields = table.fields.filter((f) => f.type === "TABLE");
+  useRefLabelVersion();
+  // What the layout places: every column except a system table's primary key (the row's own id), and the Child
+  // table fields, which show their rows in place. `fields` is what the form edits and saves: the columns alone.
+  const placed = useMemo(() => table.fields.filter((f) => !isKeyColumn(f)), [table.fields]);
+  const fields = useMemo(() => placed.filter((f) => f.type !== "TABLE"), [placed]);
+  // A child table's rows belong to a parent row (and sit at a position in its list): two more things to edit.
+  const isChild = table.child;
+  const parentField = useMemo(() => table.systemFields.find((f) => f.name === "parent"), [table.systemFields]);
+  const idxField = useMemo(() => table.systemFields.find((f) => f.name === "idx"), [table.systemFields]);
+  const parentTables = table.parentTables;
+  const formFields = useMemo(() => (isChild ? [...fields, ...[parentField, idxField].filter((f): f is SchemaField => !!f)] : fields), [isChild, fields, parentField, idxField]);
   // Tabs → cards → columns, from the schema file's layout breaks (or its older groups).
-  const laid = useMemo(() => rowLayout(fields, table.layout), [fields, table.layout]);
+  const laid = useMemo(() => rowLayout(placed, table.layout), [placed, table.layout]);
   const initial = useMemo<Record<string, unknown>>(() => {
     if (row) return { ...row };
-    return { ...Object.fromEntries(fields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)])), ...(seed ?? {}) };
+    return { ...Object.fromEntries(formFields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)])), ...(seed ?? {}) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row?.id, row?.updated_at, isNew, table.table, seed]);
   const [values, setValues] = useState<Record<string, unknown>>(initial);
@@ -146,15 +160,19 @@ export function RowPanel({
 
   const norm = (v: unknown) => JSON.stringify(v === "" || v === undefined ? null : v);
   // Both sides go through coerce: a DECIMAL can arrive as "250000.00" and must not count as edited.
-  const dirty = fields.filter((f) => norm(coerce(f, values[f.name])) !== norm(coerce(f, initial[f.name])));
+  const dirty = formFields.filter((f) => norm(coerce(f, values[f.name])) !== norm(coerce(f, initial[f.name])));
   const errors = useMemo(() => {
     const out: Record<string, string> = {};
-    for (const f of fields) {
+    for (const f of formFields) {
       const e = validateValue(f, coerce(f, values[f.name]));
-      if (e) out[f.name] = e;
+      if (f.name === "parent") {
+        if (!parentTables.length) out[f.name] = "No table has a Child table field for this one yet";
+        else if (e) out[f.name] = "Choose the row this belongs to";
+      } else if (f.name === "idx" && e) out[f.name] = "A whole number, 0 or more";
+      else if (e) out[f.name] = e;
     }
     return out;
-  }, [values, fields]);
+  }, [values, formFields, parentTables.length]);
   const errorCount = Object.keys(errors).length;
 
   const idx = row ? order.indexOf(row.id) : -1;
@@ -178,6 +196,15 @@ export function RowPanel({
     }
     // Only the columns the form edits go back; the server keeps the rest.
     const out: Row = { ...(row ? { id: row.id } : {}), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) };
+    if (isChild) {
+      // A new child row names its parent, and goes last unless it was given a position; an existing one sends
+      // them only when changed (moving a row to another parent is allowed).
+      const parentId = coerce(parentField!, values.parent) as string | null;
+      const position = coerce(idxField!, values.idx);
+      if (!row || dirty.some((f) => f.name === "parent")) out.parent = parentId;
+      if (!row) out.idx = position ?? (await nextIdx(table.table, String(parentId)));
+      else if (dirty.some((f) => f.name === "idx")) out.idx = position;
+    }
     const ok = await onSave(out, { another });
     if (ok && !isNew) setMode("view");
   };
@@ -210,7 +237,7 @@ export function RowPanel({
 
   const tf = titleField(table);
   const title = isNew ? `New ${table.stem}` : String((tf && plainValue(tf, row?.[tf.name])) || shortId(row?.id));
-  const byName = useMemo(() => new Map(fields.map((f) => [f.name, f])), [fields]);
+  const byName = useMemo(() => new Map(placed.map((f) => [f.name, f])), [placed]);
 
   const rowId = row?.id;
   const inbound = useMemo(() => (rowId ? inboundRefs(table.stem, tables) : []), [rowId, table.stem, tables]);
@@ -223,25 +250,9 @@ export function RowPanel({
       staleTime: 30_000,
     })),
   });
-  const children = useQueries({
-    queries: childFields.map((cf) => ({
-      queryKey: ["row-children", table.table, cf.name, rowId],
-      queryFn: async () => {
-        const childTable = tableOfStem(cf.target);
-        if (!childTable) return null;
-        const [childFieldList, page] = await Promise.all([
-          fieldsOf(childTable),
-          rowsApi.list({ table: childTable, filters: { parent: { eq: rowId } }, order_by: ["idx"], limit: 100, with_total: false }),
-        ]);
-        return { fields: childFieldList.filter((f) => f.type !== "TABLE" && !SYSTEM_COLUMNS.has(f.name)).slice(0, 6), rows: page.rows };
-      },
-      enabled: !!rowId,
-      staleTime: 30_000,
-    })),
-  });
   const countOf = (i: number) => inboundCounts[i]?.data?.total ?? 0;
   const capped = (i: number) => !!inboundCounts[i]?.data?.total_capped;
-  const relatedCount = inboundCounts.reduce((s, q) => s + (q.data?.total ?? 0), 0) + children.reduce((s, q) => s + (q.data?.rows.length ?? 0), 0);
+  const relatedCount = inboundCounts.reduce((s, q) => s + (q.data?.total ?? 0), 0);
   const auditQuery = useQuery({
     queryKey: ["row-audit", table.plugin, table.table, rowId],
     queryFn: () => audit.entries(table.plugin, table.table, rowId!),
@@ -261,28 +272,75 @@ export function RowPanel({
           <span className="font-mono">{f.name}</span>
         </dt>
         <dd className={cn("min-w-0 text-left text-[13.5px]", wide ? "whitespace-pre-wrap break-words" : "truncate", empty && "text-text-faint")}>
-          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} />}
+          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} onOpenRef={onOpenRef} />}
         </dd>
       </div>
     );
   };
   /** One field as a form control, with its error once the user has tried to save or touched it. */
   const editCell = (f: SchemaField, flow: boolean) => {
-    const err = tried || dirty.includes(f) ? errors[f.name] : undefined;
     const wide = f.type === "TEXT" || f.type === "JSON";
-    const changed = dirty.includes(f);
     return (
-      <div key={f.name} className={cn("flex min-w-0 flex-col gap-1.5", flow && wide && "@[500px]:col-span-2", flow && wide && maximized && "@[900px]:col-span-3")}>
-        <label htmlFor={`rp-${f.name}`} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
-          <TypeGlyph type={f.type} size={12} />
-          <span className="font-mono text-text">{f.name}</span>
-          {f.required && <span className="text-danger" aria-label="required">*</span>}
-          {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-          <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : typeMeta(f.type).label}</span>
-        </label>
-        <FieldControl id={`rp-${f.name}`} field={f} value={values[f.name]} invalid={!!err} onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))} />
-        {err && <p className="text-[12px] text-danger">{err}</p>}
-      </div>
+      <FormField
+        key={f.name}
+        id={`rp-${f.name}`}
+        field={f}
+        value={values[f.name]}
+        error={tried || dirty.includes(f) ? errors[f.name] : undefined}
+        changed={dirty.includes(f)}
+        className={cn(flow && wide && "@[500px]:col-span-2", flow && wide && maximized && "@[900px]:col-span-3")}
+        onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))}
+      />
+    );
+  };
+  /** A Child table field: its rows in place, with Add / Edit / Delete (once this row is saved). */
+  const childCell = (f: SchemaField) => (
+    <div key={f.name} className="col-span-full min-w-0">
+      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} onOpenAll={(t, id) => onOpenFiltered(t, "parent", id)} />
+    </div>
+  );
+  /** A child table's parent row and position: first on the first tab. */
+  const parentCard = () => {
+    const none = parentTables.length === 0;
+    return (
+      <section className="rounded-xl border border-border bg-surface shadow-[var(--shadow-card)]">
+        <h3 className="px-4 pt-3 text-[13px] font-semibold text-text">Parent row</h3>
+        <div className="grid grid-cols-1 gap-x-6 gap-y-3.5 p-4 pt-3 @[500px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          {none && (
+            <p className="rounded-lg bg-warning-bg px-3 py-2 text-[13px] text-text @[500px]:col-span-2">
+              No table has a Child table field for <span className="font-mono">{table.stem}</span> yet, so it cannot hold rows. In the table that should own them, add a Child table field that points here.
+              <Button size="xs" className="ml-2 align-middle" onClick={onEditSchema}>Open schema</Button>
+            </p>
+          )}
+          {!none && editing && parentField && (
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="rp-parent" className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
+                <TypeGlyph type="REFERENCE" size={12} />
+                <span className="font-mono text-text">parent</span>
+                <span className="text-danger" aria-label="required">*</span>
+                {dirty.some((f) => f.name === "parent") && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
+                <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{parentTables.length > 1 ? `one of ${parentTables.length} tables` : `→ ${parentTables[0]}`}</span>
+              </label>
+              <ParentControl id="rp-parent" parents={parentTables} value={(values.parent as string | null) ?? null} invalid={!!(tried && errors.parent)} onChange={(v) => setValues((cur) => ({ ...cur, parent: v }))} />
+              {tried && errors.parent && <p className="text-[12px] text-danger">{errors.parent}</p>}
+            </div>
+          )}
+          {!none && !editing && parentField && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeGlyph type="REFERENCE" size={11} /><span className="font-mono">parent</span></dt>
+              <dd className="min-w-0 truncate text-[13.5px]">{row ? <CellView field={parentField} row={row} onOpenRef={onOpenRef} /> : "—"}</dd>
+            </div>
+          )}
+          {idxField && (editing ? (
+            <FormField id="rp-idx" field={idxField} value={values.idx} error={tried || dirty.some((f) => f.name === "idx") ? errors.idx : undefined} changed={dirty.some((f) => f.name === "idx")} onChange={(v) => setValues((cur) => ({ ...cur, idx: v }))} />
+          ) : (
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeGlyph type="INT" size={11} /><span className="font-mono">idx</span></dt>
+              <dd className="tnum text-[13.5px]">{row && row.idx !== null && row.idx !== undefined ? String(row.idx) : "—"}</dd>
+            </div>
+          ))}
+        </div>
+      </section>
     );
   };
 
@@ -349,6 +407,7 @@ export function RowPanel({
       <div className="scrollbar-thin @container min-h-0 flex-1 overflow-y-auto">
         {tab.startsWith("l") && (
           <div className="flex flex-col gap-3 bg-canvas p-3 @[500px]:p-4">
+            {isChild && tab === "l0" && (editing || row) && parentCard()}
             {(laid[Number(tab.slice(1))] ?? laid[0])?.sections.map((sec, si) => {
               const ti = laid[Number(tab.slice(1))] ? Number(tab.slice(1)) : 0;
               const key = `${ti}-${si}`;
@@ -359,7 +418,7 @@ export function RowPanel({
               const explicit = sec.columns.length > 1;
               // One column of fields flows into 1-3 columns by width, as before; column breaks set them exactly.
               const flow = cn("grid grid-cols-1 gap-x-6 gap-y-3.5 @[500px]:grid-cols-2", maximized && "@[900px]:grid-cols-3");
-              const cell = (f: SchemaField) => (editing ? editCell(f, !explicit) : row ? viewCell(f, !explicit) : null);
+              const cell = (f: SchemaField) => (f.type === "TABLE" ? childCell(f) : editing ? editCell(f, !explicit) : row ? viewCell(f, !explicit) : null);
               return (
                 <section key={key} className="rounded-xl border border-border bg-surface shadow-[var(--shadow-card)]">
                   {sec.label && (
@@ -391,34 +450,6 @@ export function RowPanel({
 
         {tab === "related" && row && (
           <div className="flex flex-col gap-5 p-4">
-            {childFields.map((cf, i) => {
-              const data = children[i]?.data;
-              const rows = data?.rows ?? [];
-              return (
-                <section key={cf.name}>
-                  <div className="mb-2 flex items-center gap-2">
-                    <Rows3 size={14} className="text-text-faint" />
-                    <h3 className="text-[13px] font-semibold"><span className="font-mono">{cf.name}</span></h3>
-                    <span className="text-[12.5px] text-text-faint">child table {cf.target} · {children[i]?.isPending ? "loading" : `${rows.length} rows`}</span>
-                  </div>
-                  <div className="overflow-x-auto rounded-lg border border-border">
-                    <table className="w-full text-[12.5px]">
-                      <thead className="bg-sunken text-left text-text-muted">
-                        <tr>{(data?.fields ?? []).map((f) => <th key={f.name} className="whitespace-nowrap border-b border-border px-2.5 py-1.5 font-mono font-medium">{f.name}</th>)}</tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((c) => (
-                          <tr key={String(c.id)} className="border-b border-border last:border-0">
-                            {(data?.fields ?? []).map((f) => <td key={f.name} className="whitespace-nowrap px-2.5 py-1.5 text-text-muted">{plainValue(f, c[f.name]) || "—"}</td>)}
-                          </tr>
-                        ))}
-                        {!children[i]?.isPending && rows.length === 0 && <tr><td colSpan={Math.max(1, data?.fields.length ?? 1)} className="px-2.5 py-3 text-text-faint">No rows yet.</td></tr>}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              );
-            })}
             <section>
               <h3 className="mb-2 text-[13px] font-semibold">Rows that point here</h3>
               {inbound.length === 0 ? (

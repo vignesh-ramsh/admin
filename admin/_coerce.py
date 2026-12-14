@@ -15,7 +15,8 @@ Doing it here rather than in pgdb keeps admin self-contained and leaves
 every other caller's contract untouched.
 
 Deliberately narrow: only the types where a JSON value can't already be
-the right Python object. STRING/TEXT/EMAIL/PHONE/SELECT are already
+the right Python object (a UUID column is checked here too, so a malformed
+one is a 400 naming the field). STRING/TEXT/EMAIL/PHONE/SELECT are already
 strings; REFERENCE is left alone (a str is accepted for both the default
 UUID case and a text natural-key target_field — an INT-typed target_field
 would need the cross-schema resolution pgdb.migrate.resolve_ref_columns
@@ -28,6 +29,7 @@ import json
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
 
 import arc
 
@@ -76,6 +78,10 @@ def coerce_value(field: Any, value: Any) -> Any:
             return time.fromisoformat(str(value))
         if t == "DATETIME":
             return _to_datetime(value)
+        if t == "UUID":
+            # A UUID column that is not a reference: a malformed one is a bad value here (400, with the field's
+            # name), not an error from the database.
+            return value if isinstance(value, UUID) else UUID(str(value).strip())
         if t == "JSON":
             # A jsonb column's codec json.dumps() whatever it's given — so a
             # raw '{"a":1}' STRING would persist as a JSON string, not an

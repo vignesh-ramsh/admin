@@ -214,6 +214,7 @@ export function FieldList({
               <p className="truncate text-[12.5px] text-text-faint">{typeSummary(f)}{f.default != null && f.default !== "" && <> · default <span className="font-mono">{String(f.default)}</span></>}</p>
             </div>
             <div className="flex shrink-0 items-center gap-1 max-sm:hidden">
+              {f.primary_key && <Badge tone="accent" title="The table's primary key">primary key</Badge>}
               {f.unique && <Badge tone="accent">unique</Badge>}
               {f.list === false && <span title="Hidden from Data Browser's list" className="text-text-faint"><EyeOff size={13} /></span>}
               {audited && f.audit_ignore && <Badge title="Ignored in the audit trail: this field is never recorded in the history">audit ignored</Badge>}

@@ -44,6 +44,16 @@ export function refLabel(f: SchemaField, v: unknown): string | null {
   return labels.get(keyOf(table, String(v))) ?? short(v);
 }
 
+/** The cached name of one row of `table`, or null while it is not known. */
+export function knownLabel(table: string, id: string): string | null {
+  return labels.get(keyOf(table, id)) ?? null;
+}
+
+/** The start of an id, for a row whose name is not known yet. */
+export const shortId = short;
+/** Tells every page showing names that the cache gained something (for caches that live beside this one). */
+export const notifyRefLabels = (): void => bump();
+
 export function useRefLabelVersion(): number {
   return useSyncExternalStore(
     (cb) => {
@@ -63,6 +73,20 @@ export function labelOfRow(fields: SchemaField[], row: Row): string {
 export async function fieldsOf(table: string): Promise<SchemaField[]> {
   const schema = await queryClient.fetchQuery({ queryKey: keys.tableSchema(table), queryFn: () => tables.schema(table), staleTime: 60_000 });
   return schema.fields.map(fieldOf);
+}
+
+/** Fetches the rows of `table` with these ids (in chunks) and remembers their names; resolves to the rows found. */
+export async function fetchRowsById(table: string, ids: string[]): Promise<Row[]> {
+  const found: Row[] = [];
+  const targetFields = await fieldsOf(table);
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const page = await rowsApi.list({ table, filters: { id: { in: chunk } }, limit: chunk.length, with_total: false });
+    for (const r of page.rows) labels.set(keyOf(table, String(r.id)), labelOfRow(targetFields, r));
+    found.push(...page.rows);
+  }
+  bump();
+  return found;
 }
 
 /** Fetches the names of every row the given rows point at that is not known yet. */
@@ -86,12 +110,7 @@ export async function loadRefLabels(fields: SchemaField[], rows: Row[]): Promise
     [...wanted].map(async ([table, ids]) => {
       const list = [...ids];
       try {
-        const targetFields = await fieldsOf(table);
-        for (let i = 0; i < list.length; i += CHUNK) {
-          const chunk = list.slice(i, i + CHUNK);
-          const page = await rowsApi.list({ table, filters: { id: { in: chunk } }, limit: chunk.length, with_total: false });
-          for (const r of page.rows) labels.set(keyOf(table, String(r.id)), labelOfRow(targetFields, r));
-        }
+        await fetchRowsById(table, list);
       } catch {
         // A name that cannot be fetched stays the start of its id; the page itself still works.
       } finally {
@@ -100,6 +119,12 @@ export async function loadRefLabels(fields: SchemaField[], rows: Row[]): Promise
       }
     }),
   );
+}
+
+/** Remember names that are not row titles (a file's name, by its file id), under any table key. */
+export function rememberNames(table: string, names: [string, string][]): void {
+  for (const [id, name] of names) labels.set(keyOf(table, id), name);
+  bump();
 }
 
 /** Remember names learned elsewhere (a picker's results, a row just opened). */

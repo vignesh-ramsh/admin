@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, FileCode2, FilePlus2, Lock, PanelLeftClose, Plus, Puzzle, Rows3 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { ChevronDown, FileCode2, FilePlus2, Lock, PanelLeftClose, Plus, Puzzle, Rows3, Table2 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { physicalName } from "../../lib/fieldTypes";
-import type { SchemaFile } from "../../data/schemaFiles";
+import { tableName, type SchemaFile } from "../../data/schemaFiles";
 import { Button, IconButton } from "../../ui/Button";
 import { Field, Input, SearchInput, Select, Switch } from "../../ui/Inputs";
 import { Dialog } from "../../ui/Dialog";
@@ -102,89 +103,142 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
 
 const fld = (n: number, name: string, type: string, extra: Partial<SchemaField> = {}): SchemaField => ({ id: "AA" + String(n).padStart(2, "0"), name, type, ...extra });
 
-const TEMPLATES: { id: string; label: string; hint: string; fields: SchemaField[] }[] = [
-  { id: "blank", label: "Blank", hint: "One unique name to start from.", fields: [fld(1, "name", "STRING", { length: 140, required: true, unique: true })] },
+type TableKind = "standard" | "child" | "system";
+
+/** The three kinds of table a schema can declare, as the dialog explains them. */
+const KINDS: { id: TableKind; label: string; icon: LucideIcon; hint: string; detail: string }[] = [
+  { id: "standard", label: "Standard", icon: Table2, hint: "Has its own list", detail: "Shows in the Data Browser with its own list. It gets an id, created and updated stamps, and its deleted rows go to the Trash. One field must be unique, so every row has a natural key." },
+  { id: "child", label: "Child", icon: Rows3, hint: "Lives inside a parent", detail: "Its rows are kept inside a parent table's row. Make it first, then add a Child table field to a parent that points at it. Several tables can use the same child table." },
+  { id: "system", label: "System", icon: Lock, hint: "You declare every column", detail: "Nothing is added for you: you declare every column, including the primary key. No stamps, no Trash. For a plugin's own bookkeeping. Start the name with an underscore, like _settings, to keep it out of the way." },
+];
+
+const TEMPLATES: { id: string; label: string; hint: string; kinds?: TableKind[]; fields: SchemaField[] }[] = [
+  { id: "blank", label: "Blank", hint: "One name to start from.", fields: [fld(1, "name", "STRING", { length: 140, required: true, unique: true })] },
+  { id: "line", label: "Line item", hint: "Description, quantity, rate, amount.", kinds: ["child"], fields: [fld(1, "description", "STRING", { length: 140, required: true }), fld(2, "quantity", "DECIMAL", { precision: 12, scale: 3, required: true, default: 1 }), fld(3, "rate", "DECIMAL", { precision: 12, scale: 2 }), fld(4, "amount", "DECIMAL", { precision: 12, scale: 2 })] },
   { id: "lookup", label: "Lookup", hint: "Code, label, active — for picklists other tables reference.", fields: [fld(1, "code", "STRING", { length: 40, required: true, unique: true }), fld(2, "label", "STRING", { length: 140, required: true }), fld(3, "is_active", "BOOLEAN", { default: true })] },
   { id: "person", label: "Person", hint: "Name, unique email, phone, birthday.", fields: [fld(1, "full_name", "STRING", { length: 140, required: true }), fld(2, "email", "EMAIL", { length: 254, required: true, unique: true }), fld(3, "phone", "PHONE", { length: 32 }), fld(4, "date_of_birth", "DATE")] },
   { id: "txn", label: "Transaction", hint: "Reference, date, amount, status, notes.", fields: [fld(1, "reference", "STRING", { length: 40, required: true, unique: true }), fld(2, "posted_on", "DATE", { required: true }), fld(3, "amount", "DECIMAL", { precision: 12, scale: 2, required: true }), fld(4, "status", "SELECT", { length: 20, options: ["Draft", "Posted", "Void"], default: "Draft" }), fld(5, "notes", "TEXT", { list: false })] },
 ];
 
+/** What the table starts with: the template's fields; a child table needs no unique field, a system table brings its own key. */
+function startingFields(tpl: (typeof TEMPLATES)[number], kind: TableKind): SchemaField[] {
+  const fields = tpl.fields.map((f) => ({ ...f, ...(kind === "child" ? { unique: false } : {}) }));
+  return kind === "system" ? [fld(0, "id", "UUID", { primary_key: true }), ...fields] : fields;
+}
+
+/** "leave policy" → "LeavePolicy". A system table may start with "_": "_my settings" → "_my_settings". */
+function fileStem(raw: string, kind: TableKind): string {
+  const words = raw.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (!words.length) return "";
+  if (kind === "system" && raw.trim().startsWith("_")) return "_" + words.map((w) => w.toLowerCase()).join("_");
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+}
+
 export function NewFileDialog({ files, plugins, defaultPlugin, onClose, onCreate }: { files: SchemaFile[]; /** Plugins a file can be created for. */ plugins: string[]; defaultPlugin: string; onClose: () => void; onCreate: (f: SchemaFile) => void }) {
-  const [kind, setKind] = useState<"schemas" | "patches">("schemas");
+  const [what, setWhat] = useState<"schemas" | "patches">("schemas");
   const [name, setName] = useState("");
   const [plugin, setPlugin] = useState(plugins.includes(defaultPlugin) ? defaultPlugin : plugins[0] ?? "");
-  const [tpl, setTpl] = useState("blank");
-  const [child, setChild] = useState(false);
+  const [kind, setKind] = useState<TableKind>("standard");
+  const [tplId, setTplId] = useState("blank");
   const [audit, setAudit] = useState(false);
   const targets = files.filter((f) => f.kind === "schemas" && !f.readOnly && f.plugin !== plugin);
   const [target, setTarget] = useState("");
   const tgt = target || targets[0]?.name || "";
 
-  const stem = name.replace(/[^A-Za-z0-9]/g, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+  const templates = TEMPLATES.filter((t) => !t.kinds || t.kinds.includes(kind));
+  const tpl = templates.find((t) => t.id === tplId) ?? templates[0];
+  const stem = fileStem(name, kind);
+  const table = stem.startsWith("_") ? stem : physicalName(stem);
+  const taken = files.find((f) => f.kind === "schemas" && (f.name === stem || tableName(f) === table));
   const error =
-    kind === "schemas"
-      ? !stem ? null : !/^[A-Z]/.test(stem) ? "Start with a letter." : files.some((f) => f.kind === "schemas" && f.name === stem) ? `${stem} already exists in ${files.find((f) => f.kind === "schemas" && f.name === stem)?.plugin}.` : null
+    what === "schemas"
+      ? !stem ? null : !/^_?[A-Za-z]/.test(stem) ? "Start with a letter." : taken ? `${taken.name} already exists in ${taken.plugin}.` : null
       : files.some((f) => f.kind === "patches" && f.plugin === plugin && f.name === tgt) ? `${plugin} already patches ${tgt}.` : null;
-  const ok = kind === "schemas" ? !!stem && !error : !!tgt && !error;
+  const ok = what === "schemas" ? !!stem && !!plugin && !error : !!tgt && !!plugin && !error;
 
   const create = () => {
     if (!ok) return;
-    if (kind === "schemas") {
-      const t = TEMPLATES.find((x) => x.id === tpl)!;
-      onCreate({ plugin, kind, name: stem, applied: false, content: { system: false, audit, child, fields: child ? t.fields.map((f) => ({ ...f, unique: false })) : t.fields.map((f) => ({ ...f })) } });
-    } else onCreate({ plugin, kind, name: tgt, applied: false, content: { fields: [] } });
+    if (what === "schemas") onCreate({ plugin, kind: what, name: stem, applied: false, content: { system: kind === "system", audit, child: kind === "child", fields: startingFields(tpl, kind) } });
+    else onCreate({ plugin, kind: what, name: tgt, applied: false, content: { fields: [] } });
   };
 
   return (
     <Dialog
-      title="New schema file"
-      description="It stays a draft in your browser until you review and apply it."
+      title={what === "schemas" ? "New table" : "New patch"}
+      description="Starts as a draft in your browser. Nothing is written until you review and apply it."
       icon={<FilePlus2 size={16} />}
       onClose={onClose}
       size="md"
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={create}>Create {kind === "schemas" ? "schema" : "patch"}</Button></>}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={create}>{what === "schemas" ? "Create table" : "Create patch"}</Button></>}
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); create(); }}>
-        <Segmented label="Kind" value={kind} onChange={setKind} items={[{ value: "schemas", label: "Schema — a new table" }, { value: "patches", label: "Patch — add to a table" }]} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Plugin" htmlFor="nf-plugin" hint={kind === "patches" ? "The plugin that owns the new columns." : undefined}>
+      <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); create(); }}>
+        <div className="flex flex-col gap-1.5">
+          <Segmented label="What to create" value={what} onChange={setWhat} items={[{ value: "schemas", label: "New table" }, { value: "patches", label: "Patch a table" }]} />
+          {what === "patches" && <p className="text-[12.5px] text-text-faint">A patch adds fields to a table that another plugin owns. The fields stay with the plugin you pick.</p>}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,11rem)_1fr]">
+          <Field label="Plugin" htmlFor="nf-plugin" hint={what === "patches" ? "Owns the new columns." : "Owns the table."}>
             <Select id="nf-plugin" value={plugin} onChange={(e) => setPlugin(e.target.value)}>
               {plugins.map((p) => <option key={p}>{p}</option>)}
             </Select>
           </Field>
-          {kind === "schemas" ? (
-            <Field label="Name" htmlFor="nf-name" error={error} hint={stem && !error ? <>Table <span className="font-mono">{plugin}.{physicalName(stem)}</span></> : "PascalCase, like LeavePolicy."}>
-              <Input id="nf-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="LeavePolicy" invalid={!!error} autoComplete="off" spellCheck={false} />
+          {what === "schemas" ? (
+            <Field
+              label="Name"
+              htmlFor="nf-name"
+              error={error}
+              hint={stem && !error ? <span className="break-all font-mono text-[12px]">{plugin}/schemas/{stem}.json → table {plugin}.{table}</span> : kind === "system" ? "Like _settings. Words are joined with _." : "Like LeavePolicy. Spaces are fine: Leave policy works too."}
+            >
+              <Input id="nf-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "system" ? "_settings" : "LeavePolicy"} invalid={!!error} autoComplete="off" spellCheck={false} />
             </Field>
           ) : (
-            <Field label="Table to patch" htmlFor="nf-target" error={error}>
+            <Field label="Table to add fields to" htmlFor="nf-target" error={error}>
               <Select id="nf-target" value={tgt} onChange={(e) => setTarget(e.target.value)}>
-                {targets.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.plugin})</option>)}
+                {targets.map((t) => <option key={`${t.plugin}/${t.name}`} value={t.name}>{t.name} ({t.plugin})</option>)}
               </Select>
             </Field>
           )}
         </div>
-        {kind === "schemas" ? (
+
+        {what === "schemas" ? (
           <>
             <div>
+              <p className="mb-1.5 text-[13px] font-medium">Kind of table</p>
+              <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Kind of table">
+                {KINDS.map((k) => (
+                  <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} onClick={() => setKind(k.id)} className={cn("flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition-colors sm:flex-col sm:items-start sm:gap-2", kind === k.id ? "border-accent-500 bg-selected" : "border-border hover:bg-hover")}>
+                    <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-md", kind === k.id ? "bg-accent-500/15 text-accent-700 dark:text-accent-300" : "bg-sunken text-text-muted")} aria-hidden="true"><k.icon size={15} /></span>
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-semibold">{k.label}</span>
+                      <span className="block text-[12px] leading-snug text-text-faint">{k.hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 rounded-lg bg-sunken px-3 py-2 text-[12.5px] leading-relaxed text-text-muted">{KINDS.find((k) => k.id === kind)!.detail}</p>
+            </div>
+
+            <div>
               <p className="mb-1.5 text-[13px] font-medium">Start from</p>
-              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Template">
-                {TEMPLATES.map((t) => (
-                  <button key={t.id} type="button" role="radio" aria-checked={tpl === t.id} onClick={() => setTpl(t.id)} className={cn("flex flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-colors", tpl === t.id ? "border-accent-500 bg-selected" : "border-border hover:bg-hover")}>
+              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Starting fields">
+                {templates.map((t) => (
+                  <button key={t.id} type="button" role="radio" aria-checked={tpl.id === t.id} onClick={() => setTplId(t.id)} className={cn("flex flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-colors", tpl.id === t.id ? "border-accent-500 bg-selected" : "border-border hover:bg-hover")}>
                     <span className="text-[13px] font-semibold">{t.label}</span>
                     <span className="text-[12px] leading-snug text-text-faint">{t.hint}</span>
-                    <span className="flex flex-wrap gap-1">{t.fields.map((f) => <span key={f.id} className="flex items-center gap-1 rounded bg-sunken px-1 py-px font-mono text-[11px] text-text-muted"><TypeTile type={f.type} size="sm" />{f.name}</span>)}</span>
+                    <span className="flex flex-wrap gap-1">{startingFields(t, kind).map((f) => <span key={f.id} className="flex items-center gap-1 rounded bg-sunken px-1 py-px font-mono text-[11px] text-text-muted"><TypeTile type={f.type} size="sm" />{f.name}</span>)}</span>
                   </button>
                 ))}
               </div>
             </div>
-            <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
-              <label className="flex items-center justify-between gap-3 text-[13px]"><span><span className="font-medium">Child table</span><span className="block text-[12px] text-text-faint">Rows live inside a parent's Child table field.</span></span><Switch checked={child} onChange={setChild} label="Child table" /></label>
-              <label className="flex items-center justify-between gap-3 text-[13px]"><span><span className="font-medium">Audit trail</span><span className="block text-[12px] text-text-faint">Keep who changed what, with before and after values.</span></span><Switch checked={audit} onChange={setAudit} label="Audit trail" /></label>
-            </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5 text-[13px] hover:bg-hover">
+              <span><span className="font-medium">Keep an audit trail</span><span className="block text-[12px] text-text-faint">Records who changed which fields. Shows in the row's History tab.</span></span>
+              <Switch checked={audit} onChange={setAudit} label="Audit trail" />
+            </label>
           </>
         ) : (
-          <p className="rounded-lg bg-sunken px-3 py-2 text-[12.5px] text-text-muted">The patch's columns are added to <span className="font-mono">{physicalName(tgt)}</span> and show up in its Data Browser and Row editor, owned by <span className="font-medium">{plugin}</span>.</p>
+          <p className="rounded-lg bg-sunken px-3 py-2 text-[12.5px] text-text-muted">The patch's columns are added to <span className="font-mono">{tgt ? tableName({ kind: "schemas", name: tgt }) : "the table"}</span> and show up in its Data Browser and Row editor, owned by <span className="font-medium">{plugin}</span>.</p>
         )}
       </form>
     </Dialog>

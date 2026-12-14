@@ -111,6 +111,28 @@ def all_of(*parts: tuple[str, list[Any]]) -> tuple[str, list[Any]]:
     return " AND ".join(clauses), params
 
 
+def split_id_sets(table: str, filters: dict | None) -> tuple[dict | None, tuple[str, list[Any]]]:
+    """Takes `id in (...)` / `id not in (...)` out of `filters` and returns them as one extra clause instead.
+
+    relay's own renderer needs the column's SQL type to cast the list, and the system `id` column has none it knows
+    (REFERENCE_PK), so those two operators on `id` fail there with a KeyError (a 500). Every other operator on `id`,
+    and `in` on any other column, is untouched. The Data Browser looks rows up by id this way to show a reference's
+    name instead of a UUID. Returns (filters without them, (where, params)); the clause is ("", []) when there is none.
+    `table` is a schema name the caller has already checked, never raw input."""
+    cond = (filters or {}).get("id")
+    if not isinstance(cond, dict):
+        return filters, ("", [])
+    sets = [(op, cond[op]) for op in ("in", "not_in") if op in cond]
+    if not sets:
+        return filters, ("", [])
+    rest = {op: v for op, v in cond.items() if op not in ("in", "not_in")}
+    kept = {k: v for k, v in (filters or {}).items() if k != "id"}
+    if rest:
+        kept["id"] = rest
+    parts = [(f'"{table}"."id" {"= ANY" if op == "in" else "<> ALL"}($1::uuid[])', [list(v or [])]) for op, v in sets]
+    return kept, all_of(*parts)
+
+
 def one_of(*parts: tuple[str, list[Any]]) -> tuple[str, list[Any]]:
     """Several conditions, each written with its own $1.. placeholders, joined with OR as one (where, params)."""
     clauses: list[str] = []

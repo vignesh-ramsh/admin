@@ -116,7 +116,8 @@ export const schemaFiles = {
   getPatch: (plugin: string, name: string) => call<SchemaFileContent>("get_patch_file", { plugin, name }, { method: "GET" }).then(fromFile),
   saveSchema: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_schema_file", { plugin, name, content: toFile(content) }),
   savePatch: (plugin: string, name: string, content: SchemaFileContent) => call<{ ok: true }>("save_patch_file", { plugin, name, content: toFile(content) }),
-  deleteSchema: (plugin: string, name: string) => call<{ ok: true }>("delete_schema_file", { plugin, name }),
+  /** `in_database`: the table (and `rows` of them) is still there: deleting the file does not drop it. null: not known. */
+  deleteSchema: (plugin: string, name: string) => call<{ ok: true; table: string; in_database: boolean | null; rows: number | null }>("delete_schema_file", { plugin, name }),
   deletePatch: (plugin: string, name: string) => call<{ ok: true }>("delete_patch_file", { plugin, name }),
   rename: (plugin: string, name: string, newName: string, confirm = false) =>
     call<RenameResult>("rename_schema_file", { plugin, name, new_name: newName, confirm }),

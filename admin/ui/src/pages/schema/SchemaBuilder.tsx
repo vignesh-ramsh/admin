@@ -190,14 +190,22 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
     if (!current || !active) return;
     const next = entries.find((e) => e.key !== active && e.file.kind === current.kind)?.key ?? entries.find((e) => e.key !== active)?.key ?? null;
     try {
+      let left: string | undefined;
       if (saved) {
-        await (saved.kind === "patches" ? schemaApi.deletePatch : schemaApi.deleteSchema)(saved.plugin, saved.name);
+        if (saved.kind === "patches") {
+          await schemaApi.deletePatch(saved.plugin, saved.name);
+          left = `The columns it added to ${tableName(current)} stay in the database.`;
+        } else {
+          const r = await schemaApi.deleteSchema(saved.plugin, saved.name);
+          // `r.table` and the counts come from a server that knows what stays behind; an older one answers just ok.
+          if (r.in_database !== false) left = `${r.table ?? tableName(current)} stays in the database${r.rows != null ? ` with ${plural(r.rows, "row")}` : ""}${r.in_database === true ? ", out of the Data Browser" : ""}. Drop it with arc pgdb migrate --allow-drops.`;
+        }
         await refreshFiles();
       }
       putDraft(active, null);
       setDialog(null);
       openSchema(next);
-      toast.success(saved ? `${current.name} file deleted` : "Draft discarded", saved ? `${tableName(current)} stays in the database until it is dropped with arc pgdb migrate --allow-drops.` : undefined);
+      toast.success(saved ? `${current.name} file deleted` : "Draft discarded", left);
     } catch (e) {
       toast.error("Could not delete", errorText(e));
     }
@@ -382,7 +390,12 @@ function SchemaEditor({
   const patchContent = (patch: Partial<SchemaFile["content"]>) => commit((d) => ({ ...d, file: { ...d.file, content: { ...d.file.content, ...patch } } }));
   const patchField = (id: string, patch: Partial<SchemaField>) => {
     commit((d) => {
-      const rows = d.rows.map((r) => (r.kind === "field" && r.field.id === id ? { ...r, field: { ...r.field, ...patch } } : r));
+      // a table has one primary key: making this field it takes the key off the others
+      const rows = d.rows.map((r) => {
+        if (r.kind !== "field") return r;
+        if (r.field.id === id) return { ...r, field: { ...r.field, ...patch } };
+        return patch.primary_key ? { ...r, field: { ...r.field, primary_key: undefined } } : r;
+      });
       return { rows, file: withFields(d.file, extractFields(rows)) };
     }, `f:${id}:${Object.keys(patch).sort().join(",")}`);
   };
@@ -539,6 +552,11 @@ function SchemaEditor({
       nameRef={nameRef}
     />
   );
+
+  // The tables that have a Child table field for this one. A table made as standard, or as a child, stays what it was
+  // once it exists in the database: its columns would have to change under live rows (pgdb refuses it).
+  const usedBy = world.filter((x) => x.kind === "schemas" && x.name !== file.name && x.content.fields.some((f) => f.type === "TABLE" && f.target === file.name)).map((x) => x.name);
+  const kindLocked = !isNew && !!saved?.applied;
 
   const relCount = c.fields.filter((f) => f.type === "REFERENCE" || f.type === "TABLE").length + world.filter((x) => x.kind === "schemas").reduce((n, x) => n + x.content.fields.filter((f) => f.target === file.name).length, 0);
   const ixCount = (c.index?.length ?? 0) + (c.unique_together?.length ?? 0);
@@ -705,11 +723,19 @@ function SchemaEditor({
             <span><span className="font-medium">Audit trail</span><span className="block text-[12.5px] text-text-faint">Records who changed what, with before and after values. Shows in the row's History tab.</span></span>
             <Switch checked={!!c.audit} onChange={(v) => patchContent({ audit: v })} label="Audit trail" />
           </label>
-          {c.audit && <p className="text-[12.5px] text-text-faint">To leave a field out of the history, or hide its value, open the field.</p>}
-          <label className="flex items-start justify-between gap-3 text-[13px]">
-            <span><span className="font-medium">Child table</span><span className="block text-[12.5px] text-text-faint">Rows live inside a parent's Child table field and have no list of their own.</span></span>
-            <Switch checked={!!c.child} onChange={(v) => patchContent({ child: v })} label="Child table" />
-          </label>
+          {!c.system && <label className="flex items-start justify-between gap-3 text-[13px]">
+            <span>
+              <span className="font-medium">Child table</span>
+              <span className="block text-[12.5px] text-text-faint">
+                {kindLocked
+                  ? c.child ? "This table was created as a child table, so it stays one." : "This table was created as a standard table, so it stays one. To use rows as a child table, make a new one."
+                  : "Rows live inside a parent's Child table field and have no list of their own. Several tables can use the same child table."}
+              </span>
+              {c.child && usedBy.length > 0 && <span className="mt-1 block text-[12.5px] text-text-muted">Used by <span className="font-medium">{usedBy.join(", ")}</span></span>}
+              {c.child && usedBy.length === 0 && <span className="mt-1 block text-[12.5px] text-text-muted">No table uses it yet. In a table, add a Child table field that points at this one.</span>}
+            </span>
+            <Switch checked={!!c.child} onChange={(v) => patchContent({ child: v })} label="Child table" disabled={kindLocked} />
+          </label>}
           {c.system && <p className="flex items-center gap-1.5 rounded-md bg-sunken px-2 py-1.5 text-[12.5px] text-text-muted"><Lock size={12} /> System table — declares its own primary key.</p>}
         </div>
       </Popover>

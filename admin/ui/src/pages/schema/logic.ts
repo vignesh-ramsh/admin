@@ -23,6 +23,10 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
   const base = isPatch ? all.find((f) => f.kind === "schemas" && f.name === file.name)?.content.fields ?? [] : [];
   for (const f of [...base, ...c.fields]) names.set(f.name, (names.get(f.name) ?? 0) + 1);
 
+  // A table can own a child table only once (the server refuses it too); another table may point at the same child.
+  const childLinks = new Map<string, string>();
+  for (const f of base) if (f.type === "TABLE" && f.target) childLinks.set(f.target, f.name);
+
   if (!c.fields.length) out.push({ level: "error", message: "Add at least one field.", area: "fields" });
   for (const f of c.fields) {
     const label = f.name || f.id;
@@ -39,6 +43,9 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
       else if (f.type === "TABLE") {
         const t = all.find((x) => x.kind === "schemas" && x.name === f.target);
         if (t && !t.content.child) out.push({ level: "error", message: `${label}: ${f.target} isn't marked as a child table.`, fieldId: f.id });
+        const first = childLinks.get(f.target);
+        if (first !== undefined) out.push({ level: "error", message: `${label}: this table already has a Child table field (${first}) for ${f.target}. A table can own a child table only once.`, fieldId: f.id });
+        else childLinks.set(f.target, f.name);
       }
       if (f.type === "REFERENCE" && f.target && f.target_field) {
         const t = all.find((x) => x.kind === "schemas" && x.name === f.target);
@@ -57,7 +64,8 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
   }
   if (!isPatch && !system && !c.child && !c.fields.some((f) => f.unique) && !(c.unique_together ?? []).length)
     out.push({ level: "error", message: "Mark one field Unique (or add a Unique together group) so every row has a natural key.", area: "fields" });
-  if (system && !c.fields.some((f) => f.primary_key)) out.push({ level: "warning", message: "System tables declare their own primary key — add a UUID id field.", area: "fields" });
+  const keys = c.fields.filter((f) => f.primary_key).length;
+  if (system && keys !== 1) out.push({ level: "error", message: keys ? "A system table has exactly one primary key." : "A system table declares its own primary key: add a UUID field and switch on Primary key.", area: "fields" });
 
   const fieldNames = new Set([...base, ...c.fields].map((f) => f.name));
   const checkGroups = (list: { key: string; fields: string[] }[] | undefined, what: string) => {

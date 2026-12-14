@@ -83,7 +83,7 @@ export function Popover({
 
   if (asSheet) {
     return createPortal(
-      <div className="fixed inset-0 z-[80] flex flex-col justify-end">
+      <div className="fixed inset-0 z-[95] flex flex-col justify-end">
         <div className="absolute inset-0 animate-fade-in bg-overlay" onClick={onClose} />
         <div ref={panel} role="dialog" aria-label={title} className="relative max-h-[85dvh] animate-sheet-up overflow-hidden rounded-t-2xl border-t border-border-strong bg-surface pb-[env(safe-area-inset-bottom)] shadow-float">
           <div className="flex justify-center pt-2 pb-1">
@@ -103,7 +103,7 @@ export function Popover({
       role="dialog"
       aria-label={title}
       style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, maxHeight: pos?.maxH, width }}
-      className={cn("scrollbar-thin fixed z-[80] animate-pop-in overflow-y-auto rounded-xl bg-surface shadow-pop", className)}
+      className={cn("scrollbar-thin fixed z-[95] animate-pop-in overflow-y-auto rounded-xl bg-surface shadow-pop", className)}
     >
       {children}
     </div>,

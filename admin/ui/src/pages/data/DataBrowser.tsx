@@ -9,6 +9,8 @@ import { cn } from "../../lib/cn";
 import { formatNumber, plainValue, plural } from "../../lib/format";
 import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone } from "../../lib/hooks";
 import { useWorkspace } from "../../data/workspace";
+import { loadFileNames } from "../../data/fileNames";
+import { loadParents } from "../../data/parents";
 import { loadRefLabels, useRefLabelVersion } from "../../data/refs";
 import { asDataRows, type DataRow } from "../../data/rows";
 import { useTable, useTableList, type TableInfo, type TableListItem } from "../../data/tables";
@@ -25,7 +27,7 @@ import { ColumnsMenu, type ColumnState } from "./Columns";
 import { DataGrid, type Density, type GridHandle } from "./DataGrid";
 import { AddFilter, FilterChip, newCondition } from "./Filters";
 import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, type ExportScope } from "./DataDialogs";
-import { EMPTY_QUERY, queryKey, queryOfView, requestOf, subtitleField, titleField, type Query } from "./model";
+import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, subtitleField, titleField, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
 import { TableExplorer } from "./TableExplorer";
 import { actionError, loadError } from "@/api/errors";
@@ -204,7 +206,12 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- columns ---------- */
-  const allCols: SchemaField[] = useMemo(() => [...table.fields.filter((f) => f.type !== "TABLE" && f.type !== "UUID"), ...table.systemFields], [table.fields, table.systemFields]);
+  // A child table's list is about whose rows they are: its parent column comes first, its position last.
+  const allCols: SchemaField[] = useMemo(() => {
+    const own = table.fields.filter((f) => f.type !== "TABLE" && !isKeyColumn(f));
+    const parent = table.systemFields.filter((f) => f.name === "parent");
+    return [...parent, ...own, ...table.systemFields.filter((f) => f.name !== "parent")];
+  }, [table.fields, table.systemFields]);
   const defaultCols: ColumnState = useMemo(() => ({ order: allCols.map((f) => f.name), hidden: allCols.filter((f) => f.list === false).map((f) => f.name), widths: {} }), [allCols]);
   const colState = colStates[table.table] ?? defaultCols;
   const setColState = (s: ColumnState) => setColStates((m) => ({ ...m, [table.table]: s }));
@@ -235,8 +242,11 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const filtered = request.filters !== null || request.search.length > 0;
 
   useEffect(() => {
-    if (rows.length) void loadRefLabels(table.fields, rows);
-  }, [rows, table.fields]);
+    if (!rows.length) return;
+    void loadRefLabels(table.fields, rows);
+    void loadFileNames(table.fields, rows);
+    if (table.child) void loadParents(table.parentTables, rows);
+  }, [rows, table.fields, table.child, table.parentTables]);
   useEffect(() => {
     setSelected(new Set());
     setAllMatching(false);
@@ -260,6 +270,14 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const panelRow: DataRow | null = rowQuery.data ? { ...rowQuery.data, id: String(rowQuery.data.id) } : null;
   const panelOpen = isNewRow || !!dataRow;
   const openRow = (id: string | null) => openTable(table.table, id);
+  /** A reference chip clicked: that row of the table it points at (or, for a reference to another column, the rows with that value). */
+  const openRef = (t: string, value: string, field?: string) => openTable(t, field && field !== "id" ? null : value, null, field && field !== "id" ? { field, value } : null);
+  /** A new row. In a child table opened with one parent's rows only (its filter says `parent is …`), it starts in that parent. */
+  const startNew = () => {
+    const parent = table.child ? (request.filters?.parent as { eq?: unknown } | undefined)?.eq : undefined;
+    setSeed(typeof parent === "string" ? { parent } : null);
+    openRow("new");
+  };
   const closePanel = () => {
     if (panelDirty.current) {
       toast.info("You have unsaved changes", "Save with ⌘S, or discard them first.");
@@ -284,7 +302,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
       if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === "f") { e.preventDefault(); setFilterOpen(true); }
-      else if (e.key === "n" && !table.readOnly && table.applied) { e.preventDefault(); setSeed(null); openRow("new"); }
+      else if (e.key === "n" && !table.readOnly && table.applied) { e.preventDefault(); startNew(); }
       else if (e.key === "Escape" && selected.size && !panelOpen) { setSelected(new Set()); setAllMatching(false); }
     };
     document.addEventListener("keydown", on);
@@ -459,7 +477,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           {!readOnly && table.applied && (
-            <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={() => { setSeed(null); openRow("new"); }}>
+            <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={startNew}>
               <span className="max-sm:hidden">New row</span>
             </Button>
           )}
@@ -551,7 +569,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                   <p className="max-w-sm text-[13px] text-text-muted">{filtered ? "Nothing passes the current filters or search." : "Add the first one, or import a file."}</p>
                   <div className="mt-1 flex gap-2">
                     {filtered ? <Button onClick={() => setQuery({ ...query, search: "", conditions: [] })}>Clear filters</Button> : !readOnly && <Button icon={<Upload size={14} />} onClick={() => setDialog("import")}>Import</Button>}
-                    {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={() => { setSeed(null); openRow("new"); }}>New row</Button>}
+                    {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={startNew}>New row</Button>}
                   </div>
                 </div>
               ) : phone ? (
@@ -574,7 +592,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                   openRowId={dataRow}
                   onOpen={openRow}
                   readOnly={readOnly}
-                  onOpenRef={(t, value, field) => openTable(t, field && field !== "id" ? null : value, null, field && field !== "id" ? { field, value } : null)}
+                  onOpenRef={openRef}
                   onHide={(n) => setColState({ ...colState, hidden: [...colState.hidden, n] })}
                   onFilter={(f) => setQuery({ ...query, conditions: [...query.conditions, newCondition(f)] })}
                 />
@@ -638,6 +656,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
               }}
               onDelete={(id) => { setDeleteIds([id]); setDialog("delete"); }}
               onOpenFiltered={(t, field, id) => openTable(t, null, null, { field, value: id })}
+              onOpenRef={openRef}
               onEditSchema={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}
             />
           ) : rowQuery.isError ? (

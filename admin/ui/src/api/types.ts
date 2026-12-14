@@ -92,9 +92,9 @@ export interface TableSchema {
   system: boolean;
   audit: boolean;
   child: boolean;
-  /** Physical table name of the parent that owns this child table, or null
-   *  when `child` is false (or, in principle, an orphaned child schema). */
-  parent_table: string | null;
+  /** Physical names of the tables that own this child table (each has a Child table field for it): none yet, one or
+   *  several. Empty when `child` is false. */
+  parent_tables: string[];
   fields: FieldMeta[];
   system_fields: FieldMeta[];
   /** How Row Details lays the table out; empty when the schema file has no layout breaks. */
@@ -213,6 +213,8 @@ export interface SchemaField {
   options?: string[];
   target?: string;
   target_field?: string;
+  /** A child table's `parent` column only: the physical names of the tables that own its rows (none, one or several). */
+  parents?: string[];
   list?: boolean;
   /** Audit trail, on an audited table (pgdb Field.audit_ignore / audit_hide): a change to only fields marked
    *  audit_ignore writes no history row; an audit_hide field's value never reaches the history. */
@@ -285,9 +287,9 @@ export interface TableMeta {
   system: boolean;
   child: boolean;
   audit: boolean;
-  /** For a child table, the physical table name of the parent that owns it
-   *  (resolved server-side from the parent's TABLE field). Null otherwise. */
-  parent_table: string | null;
+  /** For a child table, the physical names of the tables that own it (resolved server-side from their TABLE
+   *  fields): none yet, one or several. Empty otherwise. */
+  parent_tables: string[];
   /** False while the schema file exists only on disk (its table is not migrated yet). */
   applied: boolean;
   /** Rows cannot be written through the generic Data Browser (own screen or trigger-managed). */

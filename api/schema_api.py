@@ -41,6 +41,7 @@ from pgdb.model import (
     slugify_table_name,
 )
 
+from pgdb import SCHEMAS_REREAD_EVENT
 from admin._dataops import PROTECTED_WRITE_TABLES
 from admin._paths import PLUGINS_ROOT, patches_dir, require_plugin_dir, schema_file_path, schemas_dir
 
@@ -149,6 +150,34 @@ def _validate_targets(candidate, stem: str) -> None:
                 )
 
 
+def _validate_one_link_per_child(candidate, plugin: str, stem: str, *, is_patch: bool) -> None:
+    """A table can own a child table only once: two Child table fields of one table that point at the same child
+    would list the same rows twice. The same rule pgdb.migrate enforces at plan time (_resolve_child_parents),
+    answered here before the file is written. Another TABLE may point at the same child as well: a child table can
+    have several parents, or none yet."""
+    seen: dict[str, str] = {}  # child schema -> where this table already has a field for it
+    for other in _schemas_on_disk():
+        if other.table != candidate.table or (not is_patch and other.source_path.stem == stem and other.plugin == plugin):
+            continue
+        for f in other.child_fields():
+            seen.setdefault(f.target, f"field '{f.name}' of schema '{other.source_path.stem}'")
+    for other in _patches_on_disk():
+        if other.table != candidate.table or (is_patch and other.source_path.stem == stem and other.plugin == plugin):
+            continue
+        for f in other.child_fields():
+            seen.setdefault(f.target, f"field '{f.name}' of patch '{other.source_path.stem}' ({other.plugin})")
+    for f in candidate.child_fields():
+        if f.target in seen:
+            arc.relay.throw(
+                f"field '{f.name}': table '{candidate.table}' already has a Child table field for '{f.target}' "
+                f"({seen[f.target]}) — a table can own a child table only once. (Another table may point at "
+                f"'{f.target}' too.)",
+                status=400,
+                code="duplicate_child_table",
+            )
+        seen[f.target] = f"field '{f.name}'"
+
+
 def _validate_no_name_clash(candidate, plugin: str, stem: str, *, is_patch: bool) -> None:
     """A field NAME is a physical column. Two declarations of the same table
     using the same name with DIFFERENT field ids both try to create that
@@ -221,6 +250,7 @@ def _validated_candidate(
             except psqldb_migrate.MigrationError as exc:
                 arc.relay.throw(str(exc), status=400, code="own_table_patch")
         _validate_targets(schema, path.stem)
+        _validate_one_link_per_child(schema, plugin, path.stem, is_patch=is_patch)
         _validate_no_name_clash(schema, plugin, path.stem, is_patch=is_patch)
     return schema
 
@@ -290,15 +320,70 @@ async def save_patch_file(plugin: str, name: str, content: dict) -> dict:
     return {"ok": True, "path": str(path), "table": schema.table}
 
 
+def _fields_pointing_at(path: Path) -> list[str]:
+    """`table.field` of every other schema file and patch with a REFERENCE or TABLE field that targets the schema
+    file `path`. Such a target that resolves to nothing makes pgdb refuse every query at the next boot (see the
+    block above), so the file may not be deleted while one exists."""
+    stem = path.stem
+    found: list[str] = []
+    for other in [*_schemas_on_disk(), *_patches_on_disk()]:
+        if other.source_path == path:
+            continue
+        found += [f"{other.table}.{f.name}" for f in other.fields if f.type in ("REFERENCE", "TABLE") and f.target == stem]
+    return sorted(set(found))
+
+
+def _forget_deleted_file(path: Path) -> None:
+    """A schema or patch file is gone: this process stops serving it at once, and every other process on the server
+    is told to read the files again. Without this the file was deleted but each running process kept its copy of
+    the schema, so the Data Browser still listed the table and still took new rows for it until a restart. (Deleting
+    a file changes nothing in the database, so the reload stamp other processes poll never moves.)"""
+    arc.pgdb.forget_schema_file(path)
+    try:
+        arc.events.broadcast(SCHEMAS_REREAD_EVENT)
+    except Exception:  # noqa: BLE001 — this process is already correct; the others catch up at the next reload
+        _logger.warning("could not tell the other processes that %s was deleted; `arc reload` does", path.name, exc_info=True)
+
+
+async def _what_stays_in_the_database(table: str) -> dict:
+    """After a schema file is deleted its table is NOT dropped (`arc pgdb migrate --allow-drops` does that, saving the
+    rows to the Trash first): whether it is still there and how many rows it holds, for the caller to say so."""
+    try:
+        registered = await arc.relay.sql('SELECT 1 AS n FROM "_field_registry" WHERE "table" = $1 LIMIT 1', table)
+        if not registered:
+            return {"in_database": False, "rows": 0}
+        counted = await arc.relay.sql(f'SELECT count(*) AS n FROM "{table}"')
+        return {"in_database": True, "rows": int(counted[0]["n"])}
+    except Exception:  # noqa: BLE001 — a note for the caller, never a reason to fail the delete
+        return {"in_database": None, "rows": None}
+
+
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def delete_schema_file(plugin: str, name: str) -> dict:
+    """Deletes the schema file. The table and its rows stay in the database until `arc pgdb migrate --allow-drops`;
+    what this changes is that no process declares the table any more, so the Data Browser stops listing it and
+    refuses rows for it, here and in every other running process. Refused while another schema or patch still has a
+    REFERENCE or Child table field that points at it."""
     path = schema_file_path(plugin, name, kind="schemas")
     if not path.is_file():
         arc.relay.throw(
             f"no schema file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
         )
+    refs = _fields_pointing_at(path)
+    if refs:
+        arc.relay.throw(
+            f"cannot delete '{name}': still referenced by {', '.join(refs)}. Remove those fields first.",
+            status=409,
+            code="still_referenced",
+        )
+    try:
+        system = bool(json.loads(path.read_text()).get("system"))
+    except (ValueError, AttributeError, OSError):
+        system = False  # a file that cannot be read: the name alone decides the table
+    table = slugify_table_name(path.stem, system=system)
     path.unlink()
-    return {"ok": True}
+    _forget_deleted_file(path)
+    return {"ok": True, "table": table, **await _what_stays_in_the_database(table)}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -390,12 +475,14 @@ async def rename_schema_file(plugin: str, name: str, new_name: str, confirm: boo
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def delete_patch_file(plugin: str, name: str) -> dict:
+    """Deletes the patch file. The columns it added stay in the database; no process declares them any more."""
     path = schema_file_path(plugin, name, kind="patches")
     if not path.is_file():
         arc.relay.throw(
             f"no patch file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
         )
     path.unlink()
+    _forget_deleted_file(path)
     return {"ok": True}
 
 

@@ -11,9 +11,15 @@ import { Popover } from "../../ui/Popover";
 import { TypeTile } from "./FieldList";
 import type { Issue } from "./logic";
 
-export function TypePicker({ value, system, onPick, anchor, open, onClose }: { value: string; system: boolean; onPick: (t: string) => void; anchor: HTMLElement | null; open: boolean; onClose: () => void }) {
+/** The fields of a table a reference can store instead of its id: Postgres can only point a foreign key at a unique
+ *  column (pgdb.migrate.resolve_ref_columns refuses any other), and a TABLE field is not a column at all. */
+function keyFields(fields: SchemaField[]): SchemaField[] {
+  return fields.filter((x) => x.unique && x.type !== "TABLE" && x.type !== "JSON" && x.type !== "MULTIFILE");
+}
+
+export function TypePicker({ value, onPick, anchor, open, onClose }: { value: string; onPick: (t: string) => void; anchor: HTMLElement | null; open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
-  const list = TYPES.filter((t) => (system || !t.systemOnly) && (!q || `${t.type} ${t.label} ${t.hint}`.toLowerCase().includes(q.toLowerCase())));
+  const list = TYPES.filter((t) => !q || `${t.type} ${t.label} ${t.hint}`.toLowerCase().includes(q.toLowerCase()));
   const cats = [...new Set(list.map((t) => t.category))] as TypeCategory[];
   return (
     <Popover anchor={anchor} open={open} onClose={() => { onClose(); setQ(""); }} width={380} title="Field type" className="p-2">
@@ -154,7 +160,6 @@ export function Inspector({
           </Field>
           <TypePicker
             value={f.type}
-            system={system}
             anchor={typeBtn.current}
             open={typeOpen}
             onClose={() => setTypeOpen(false)}
@@ -206,10 +211,20 @@ export function Inspector({
                 </Select>
               </Field>
               {f.type === "REFERENCE" && target && (
-                <Field label="Shown as" hint={<>What pickers and the grid display instead of the id, e.g. <span className="font-mono">{physicalName(target.name)}.{f.target_field ?? "id"}</span></>}>
+                <Field
+                  label="Stores"
+                  hint={
+                    <>
+                      {f.target_field ? <>The value of <span className="font-mono">{physicalName(target.name)}.{f.target_field}</span> in the row it points at, not its id.</> : <>The id of the row it points at.</>}{" "}
+                      Only a unique field can be chosen instead{keyFields(target.content.fields).length ? "." : `: ${target.name} has none yet.`}
+                    </>
+                  }
+                >
                   <Select value={f.target_field ?? ""} onChange={(e) => onChange({ target_field: e.target.value || undefined })}>
-                    <option value="">id</option>
-                    {target.content.fields.filter((x) => ["STRING", "EMAIL", "SELECT"].includes(x.type)).map((x) => <option key={x.name} value={x.name}>{x.name}</option>)}
+                    <option value="">id (the row&apos;s own id)</option>
+                    {/* A value that is no longer valid stays visible, so choosing it again is not a mystery. */}
+                    {f.target_field && !keyFields(target.content.fields).some((x) => x.name === f.target_field) && <option value={f.target_field}>{f.target_field} (not unique)</option>}
+                    {keyFields(target.content.fields).map((x) => <option key={x.name} value={x.name}>{x.name} · {typeMeta(x.type).label}, unique</option>)}
                   </Select>
                 </Field>
               )}
@@ -240,6 +255,9 @@ export function Inspector({
               { k: "required" as const, label: "Required", hint: "Every row must have a value.", on: !!f.required, set: (v: boolean) => onChange({ required: v }) },
               { k: "unique" as const, label: "Unique", hint: "No two rows share a value. Adds a unique index.", on: !!f.unique, set: (v: boolean) => onChange({ unique: v }) },
               { k: "list" as const, label: "Show in Data Browser list", hint: "Off keeps it in the row panel only.", on: f.list !== false, set: (v: boolean) => onChange({ list: v }) },
+              ...(system && f.type === "UUID"
+                ? [{ k: "primary_key" as const, label: "Primary key", hint: "The id of each row, filled in for you. A system table has exactly one.", on: !!f.primary_key, set: (v: boolean) => onChange({ primary_key: v || undefined }) }]
+                : []),
               ...(audited && f.type !== "TABLE"
                 ? [
                     { k: "audit_ignore" as const, label: "Ignore in audit trail", hint: "Never recorded in the history, even when the row changes in other fields too. A change to only ignored fields writes no history.", on: !!f.audit_ignore, set: (v: boolean) => onChange({ audit_ignore: v || undefined }) },

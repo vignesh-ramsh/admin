@@ -4,18 +4,30 @@ import { Maximize2, Minimize2, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { IconButton } from "./Button";
 
+/** The open layers, oldest first: Escape closes only the newest, so a dialog over the row pop-up does not
+ *  close the pop-up with it. */
+const escapeStack: object[] = [];
+
 function useEscape(onClose: () => void, active = true) {
+  const token = useRef({}).current;
+  const latest = useRef(onClose);
+  latest.current = onClose;
   useEffect(() => {
     if (!active) return;
+    escapeStack.push(token);
     const on = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && escapeStack[escapeStack.length - 1] === token) {
         e.stopPropagation();
-        onClose();
+        latest.current();
       }
     };
     document.addEventListener("keydown", on);
-    return () => document.removeEventListener("keydown", on);
-  }, [onClose, active]);
+    return () => {
+      document.removeEventListener("keydown", on);
+      const i = escapeStack.indexOf(token);
+      if (i >= 0) escapeStack.splice(i, 1);
+    };
+  }, [active, token]);
 }
 
 function useFocusReturn() {

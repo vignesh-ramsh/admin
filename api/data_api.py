@@ -23,7 +23,7 @@ from admin._dataops import require_not_protected as _require_not_protected
 from admin._dataops import schema_or_throw as _schema_or_throw
 from admin._dataops import trash_ids_for as _trash_ids_for
 from admin._security import by_of, redact_row
-from admin._pagination import COUNT_CAP, _renumber, clamp_total, cursor_page
+from admin._pagination import COUNT_CAP, _renumber, all_of, clamp_total, cursor_page, split_id_sets
 
 #: Data Browser's own list-view column cap (format.ts's listColumns(schema, max=6))
 #: — kept in sync by hand since the two are independent implementations of the
@@ -127,10 +127,11 @@ async def _resolve_filtered_ids(table: str, schema, filters: dict | None, search
     list_rows uses) so the id set resolved here can never drift from what
     list_rows's own `total` showed the caller."""
     ref_columns = arc.pgdb.ref_columns()
+    filters, id_set = split_id_sets(table, filters)
     parsed, any_of = relay_query.parse_filters(schema, filters)
     where_sql, params = relay_query.render_where(table, parsed, any_of, ref_columns, start=1)
     clauses = [where_sql] if where_sql else []
-    search_sql, search_params = _search_where(schema, search)
+    search_sql, search_params = all_of(id_set, _search_where(schema, search))
     if search_sql:
         # _search_where numbers its own placeholders from $1 — renumber to
         # land after `params`, reusing the exact same shift cursor_page's own
@@ -194,7 +195,8 @@ async def list_rows(
     except CoercionError as exc:
         throw_coercion(exc)
     sort_col, desc = _single_order_by(order_by)
-    search_where, search_params = _search_where(schema, search)
+    filters, id_set = split_id_sets(table, filters)
+    search_where, search_params = all_of(id_set, _search_where(schema, search))
     try:
         # A generic Data Browser needs every column by design — that's
         # what "browse any table" means — so this is the one place in
