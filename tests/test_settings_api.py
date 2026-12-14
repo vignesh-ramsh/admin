@@ -104,3 +104,32 @@ def test_clearing_answers_when_it_is_used(monkeypatch):
     arc.settings.waiting["authn_session_ttl_hours"] = [{"pid": 12, "role": "lineup"}]
     answer = asyncio.run(api.clear_setting("authn_session_ttl_hours"))
     assert answer["cleared"] is True and answer["waiting"] == [{"pid": 12, "role": "lineup"}]
+
+
+def _with_set(monkeypatch):
+    api = _load(monkeypatch)
+    written = []
+    arc.settings.set = lambda key, value, **kw: written.append((key, value, kw))
+    arc.relay.context = lambda: SimpleNamespace(user="admin@example.com")
+    return api, written
+
+
+def test_a_new_setting_must_say_its_type(monkeypatch):
+    api, written = _with_set(monkeypatch)
+    with pytest.raises(Thrown) as e:
+        asyncio.run(api.set_setting("shop_banner", "hello", description="The banner text."))
+    assert (e.value.status, e.value.code) == (400, "type_required")
+    assert "str, int, float or bool" in str(e.value)
+    assert written == []
+
+
+def test_a_new_setting_with_its_type_and_description_is_created(monkeypatch):
+    api, written = _with_set(monkeypatch)
+    asyncio.run(api.set_setting("shop_banner", "hello", value_type="str", description="The banner text."))
+    assert written[0][0] == "shop_banner" and written[0][2]["type"] == "str"
+
+
+def test_changing_an_existing_setting_needs_no_type(monkeypatch):
+    api, written = _with_set(monkeypatch)
+    asyncio.run(api.set_setting("authn_session_ttl_hours", "48"))
+    assert written[0][:2] == ("authn_session_ttl_hours", "48")

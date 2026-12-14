@@ -86,8 +86,8 @@ async def set_setting(
     `secret` parameter exists only so a client written before that rule gets that answer, not an unknown-argument
     error.
 
-    Creating takes `value_type` (str, int, float or bool; none means text with no checking) and a `description`
-    that is required: every setting says what it is for. Both are fixed at creation, so a call that
+    Creating takes `value_type` (str, int, float or bool) and a `description`, both required: every setting says
+    what kind of value it holds and what it is for. Both are fixed at creation, so a call that
     names an existing key and also gives either is refused with 409: its type never changes, and its description
     is changed with set_setting_description. Changing only the value of an existing key takes just key and value.
     A value that is not of the key's type is refused with 400, and a refused call writes nothing."""
@@ -105,6 +105,13 @@ async def set_setting(
                 status=409,
                 code="key_exists",
             )
+    elif value_type is None:
+        arc.relay.throw(
+            f"Say what kind of value '{key}' holds: str, int, float or bool. It is fixed once the setting exists "
+            f"and every later value is checked against it.",
+            status=400,
+            code="type_required",
+        )
     elif description is None or not description.strip():
         arc.relay.throw(f"Say in a sentence what '{key}' is for.", status=400, code="description_required")
     try:
