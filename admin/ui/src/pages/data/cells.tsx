@@ -16,9 +16,10 @@ import { FilePicker, RefPicker } from "./pickers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function validateValue(f: SchemaField, v: unknown): string | null {
+/** `creating`: a new row. A required UUID that generates its own value may be left empty then: it is made on save. */
+export function validateValue(f: SchemaField, v: unknown, creating = false): string | null {
   const empty = v === null || v === undefined || v === "";
-  if (empty) return f.required ? "Required" : null;
+  if (empty) return f.required && !(creating && f.auto_generate) ? "Required" : null;
   if (f.type === "EMAIL" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v))) return "Not a valid email address";
   if (f.type === "UUID" && !UUID_RE.test(String(v).trim())) return "Not a valid UUID (8-4-4-4-12 hex digits)";
   if ((f.type === "INT" || f.type === "BIGINT") && !/^-?\d+$/.test(String(v))) return "Whole numbers only";
@@ -228,7 +229,7 @@ export function FormField({ field: f, value, onChange, error, changed, id, class
         <span className="font-mono text-text">{f.name}</span>
         {f.required && <span className="text-danger" aria-label="required">*</span>}
         {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-        <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : typeMeta(f.type).label}</span>
+        <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : f.auto_generate ? `${typeMeta(f.type).label} · auto` : typeMeta(f.type).label}</span>
       </label>
       <FieldControl id={id} field={f} value={value} invalid={!!error} onChange={onChange} />
       {error && <p className="text-[12px] text-danger">{error}</p>}
@@ -278,7 +279,7 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
             value={s}
             invalid={invalid}
             mono={f.type === "UUID"}
-            placeholder={f.type === "UUID" ? "00000000-0000-0000-0000-000000000000" : undefined}
+            placeholder={f.type === "UUID" ? (f.auto_generate ? "Generated when saved" : "00000000-0000-0000-0000-000000000000") : undefined}
             spellCheck={f.type === "UUID" ? false : undefined}
             type={f.type === "EMAIL" ? "email" : f.type === "PHONE" ? "tel" : "text"}
             inputMode={isNumeric(f.type) ? "decimal" : undefined}

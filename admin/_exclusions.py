@@ -53,6 +53,7 @@ DATA_BROWSER_EXCLUDED_PLUGINS = frozenset(
 SCHEMA_BUILDER_EXCLUDED_PLUGINS = frozenset(
     {
         "admin",
+        "authn",
         "gateway",
         "redix",
         "relay",

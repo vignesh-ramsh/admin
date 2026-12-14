@@ -173,7 +173,7 @@ export function RowPanel({
   const errors = useMemo(() => {
     const out: Record<string, string> = {};
     for (const f of formFields) {
-      const e = validateValue(f, coerce(f, values[f.name]));
+      const e = validateValue(f, coerce(f, values[f.name]), isNew);
       if (f.name === "parent") {
         if (!parentTables.length) out[f.name] = "No table has a Child table field for this one yet";
         else if (e) out[f.name] = "Choose the row this belongs to";
@@ -181,7 +181,7 @@ export function RowPanel({
       else if (e) out[f.name] = e;
     }
     return out;
-  }, [values, formFields, parentTables.length]);
+  }, [values, formFields, parentTables.length, isNew]);
   const errorCount = Object.keys(errors).length;
 
   const idx = row ? order.indexOf(row.id) : -1;

@@ -36,6 +36,7 @@ def _field_to_dict(f) -> dict:
         "precision": f.precision,
         "scale": f.scale,
         "default": f.default,
+        "auto_generate": f.auto_generate,
         "options": list(f.options) if f.options is not None else None,
         "target": f.target,
         "target_field": f.target_field,

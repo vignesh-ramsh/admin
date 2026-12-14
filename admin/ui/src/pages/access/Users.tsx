@@ -316,7 +316,7 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
                 </div>
               </div>
             </Section>
-            <KV items={[["Last sign-in", u.last_login_at ? `${rel(u.last_login_at)} · ${formatDateTime(u.last_login_at)}` : "Never"], ["Added by", u.created_by ?? "Unknown"], ["User id", <span className="flex items-center gap-1"><Mono>{u.id}</Mono><IconButton size="xs" label="Copy id" icon={<Copy size={12} />} onClick={() => copyText(u.id).then(() => toast.success("Copied user id"))} /></span>]]} />
+            <KV items={[["Last sign-in", u.last_login_at ? `${rel(u.last_login_at)} · ${formatDateTime(u.last_login_at)}` : "Never"], ["Failed sign-ins", u.failed_login_count ? `${u.failed_login_count} in a row` : "None"], ...(u.locked_until ? [["Locked until", formatDateTime(u.locked_until)] as [string, string]] : []), ["Theme", u.theme ?? "Default"], ["Added by", u.created_by ?? "Unknown"], ["Last changed by", u.updated_by ?? "Unknown"], ["User id", <span className="flex items-center gap-1"><Mono>{u.id}</Mono><IconButton size="xs" label="Copy id" icon={<Copy size={12} />} onClick={() => copyText(u.id).then(() => toast.success("Copied user id"))} /></span>]]} />
           </>
         )}
         {tab === "roles" && (

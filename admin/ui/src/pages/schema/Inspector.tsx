@@ -166,7 +166,7 @@ export function Inspector({
             onPick={(t) => {
               setTypeOpen(false);
               if (t === f.type) return;
-              onChange({ type: t, target: undefined, target_field: undefined, options: t === "SELECT" ? f.options ?? [] : undefined, length: usesLength(t) ? f.length ?? (t === "EMAIL" ? 254 : t === "PHONE" ? 32 : DEFAULT_LENGTH) : undefined, precision: t === "DECIMAL" ? 12 : undefined, scale: t === "DECIMAL" ? 2 : undefined, default: undefined });
+              onChange({ type: t, target: undefined, target_field: undefined, options: t === "SELECT" ? f.options ?? [] : undefined, length: usesLength(t) ? f.length ?? (t === "EMAIL" ? 254 : t === "PHONE" ? 32 : DEFAULT_LENGTH) : undefined, precision: t === "DECIMAL" ? 12 : undefined, scale: t === "DECIMAL" ? 2 : undefined, default: undefined, auto_generate: t === "UUID" && !f.primary_key ? true : undefined });
             }}
           />
           {typeChanged && (
@@ -252,11 +252,14 @@ export function Inspector({
 
           <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
             {[
+              ...(f.type === "UUID" && !f.primary_key
+                ? [{ k: "auto_generate" as const, label: "Auto Generate", hint: "Leave it empty on a new row and a unique id is made for you. Switch off to always enter it yourself.", on: !!f.auto_generate, set: (v: boolean) => onChange({ auto_generate: v || undefined }) }]
+                : []),
               { k: "required" as const, label: "Required", hint: "Every row must have a value.", on: !!f.required, set: (v: boolean) => onChange({ required: v }) },
               { k: "unique" as const, label: "Unique", hint: "No two rows share a value. Adds a unique index.", on: !!f.unique, set: (v: boolean) => onChange({ unique: v }) },
               { k: "list" as const, label: "Show in Data Browser list", hint: "Off keeps it in the row panel only.", on: f.list !== false, set: (v: boolean) => onChange({ list: v }) },
               ...(system && f.type === "UUID"
-                ? [{ k: "primary_key" as const, label: "Primary key", hint: "The id of each row, filled in for you. A system table has exactly one.", on: !!f.primary_key, set: (v: boolean) => onChange({ primary_key: v || undefined }) }]
+                ? [{ k: "primary_key" as const, label: "Primary key", hint: "The id of each row, filled in for you. A system table has exactly one.", on: !!f.primary_key, set: (v: boolean) => onChange(v ? { primary_key: true, auto_generate: undefined } : { primary_key: undefined }) }]
                 : []),
               ...(audited && f.type !== "TABLE"
                 ? [

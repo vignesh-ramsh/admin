@@ -60,6 +60,7 @@ export function fieldOf(f: FieldMeta): SchemaField {
     precision: f.precision ?? undefined,
     scale: f.scale ?? undefined,
     default: f.default ?? undefined,
+    auto_generate: f.auto_generate || undefined,
     options: f.options ?? undefined,
     target: f.target ?? undefined,
     target_field: f.target_field ?? undefined,

@@ -42,11 +42,14 @@ _USER_LIST_FIELDS = [
     "has_roles",
     "max_sessions",
     "allowed_ips",
+    "failed_login_count",
     "locked_until",
     "last_login_at",
+    "theme",
     "created_by",
     "updated_by",
 ]
+# password_hash is never in this list: a hash is not shown or sent to the browser, even to a Superuser.
 
 
 def _validate_allowed_ips(allowed_ips: list[str] | None) -> list[str] | None:

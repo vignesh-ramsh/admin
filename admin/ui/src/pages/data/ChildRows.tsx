@@ -188,11 +188,11 @@ function ChildRowDialog({ child, parentId, row, onClose, onSaved }: { child: Tab
   const errors = useMemo(() => {
     const out: Record<string, string> = {};
     for (const f of fields) {
-      const e = validateValue(f, coerce(f, values[f.name]));
+      const e = validateValue(f, coerce(f, values[f.name]), isNew);
       if (e) out[f.name] = e;
     }
     return out;
-  }, [fields, values]);
+  }, [fields, values, isNew]);
   const positionError = position.trim() !== "" && !/^\d+$/.test(position.trim()) ? "A whole number, 0 or more" : null;
   const invalid = Object.keys(errors).length + (positionError ? 1 : 0);
 

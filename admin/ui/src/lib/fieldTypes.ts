@@ -59,7 +59,7 @@ export const TYPES: TypeMeta[] = [
   { type: "FILE", label: "File", hint: "One uploaded file", category: "file", icon: Paperclip },
   { type: "MULTIFILE", label: "Files", hint: "Several uploaded files", category: "file", icon: Files },
   { type: "JSON", label: "JSON", hint: "Structured data", category: "advanced", icon: Braces },
-  { type: "UUID", label: "UUID", hint: "A unique identifier, e.g. an id from another system", category: "advanced", icon: KeyRound },
+  { type: "UUID", label: "UUID", hint: "A unique identifier. Generated for you on new rows, or entered by hand", category: "advanced", icon: KeyRound },
 ];
 
 const BY_TYPE = new Map(TYPES.map((t) => [t.type, t]));

@@ -59,6 +59,8 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
       if (p < 1 || p > 38) out.push({ level: "error", message: `${label}: precision must be 1–38.`, fieldId: f.id });
       if (s < 0 || s > p) out.push({ level: "error", message: `${label}: scale can't exceed precision.`, fieldId: f.id });
     }
+    if (f.auto_generate && f.type !== "UUID") out.push({ level: "error", message: `${label}: only a UUID field can generate its value.`, fieldId: f.id });
+    if (f.auto_generate && f.default != null && f.default !== "") out.push({ level: "error", message: `${label}: a field has either a default or Auto Generate, not both.`, fieldId: f.id });
     if (f.type === "TABLE" && (f.audit_ignore || f.audit_hide)) out.push({ level: "error", message: `${label}: a child table can't be ignored or hidden in the audit trail — set that on the child table's fields.`, fieldId: f.id });
     if (usesLength(f.type) && f.length !== undefined && (f.length < 1 || f.length > 10485760)) out.push({ level: "error", message: `${label}: length must be at least 1.`, fieldId: f.id });
   }
@@ -109,7 +111,7 @@ function auditFieldOps(before: SchemaField | undefined, f: SchemaField): PlanOp[
     the rows already in the table, come from the server when the review opens (preview_schema_plan and
     preview_schema_impact). */
 export interface PlanOp {
-  kind: "create_table" | "add_column" | "drop_column" | "rename_column" | "alter_type" | "set_not_null" | "drop_not_null" | "add_unique" | "drop_unique" | "options" | "foreign_key" | "create_index" | "drop_index" | "audit" | "metadata";
+  kind: "create_table" | "add_column" | "drop_column" | "rename_column" | "alter_type" | "set_not_null" | "drop_not_null" | "add_unique" | "drop_unique" | "options" | "foreign_key" | "create_index" | "drop_index" | "audit" | "metadata" | "set_default" | "drop_default";
   description: string;
   destructive: boolean;
 }
@@ -147,7 +149,7 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
         ops.push({ kind: "foreign_key", description: `Link child table ${f.target} through ${f.name}`, destructive: false });
         continue;
       }
-      ops.push({ kind: "add_column", description: `Add column ${col(f)} ${sqlType(f)}${f.required ? " NOT NULL" : ""}${f.default != null ? ` DEFAULT ${JSON.stringify(f.default)}` : ""}`, destructive: false });
+      ops.push({ kind: "add_column", description: `Add column ${col(f)} ${sqlType(f)}${f.required ? " NOT NULL" : ""}${f.auto_generate ? " DEFAULT generated UUID" : f.default != null ? ` DEFAULT ${JSON.stringify(f.default)}` : ""}`, destructive: false });
       if (f.unique) ops.push({ kind: "add_unique", description: `Add unique index on ${col(f)}`, destructive: false });
       continue;
     }
@@ -163,6 +165,8 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
       }
       if (usesReference(f.type) && f.target !== o.target) ops.push({ kind: "foreign_key", description: `Point ${col(f)} at ${f.target} instead of ${o.target}`, destructive: true });
     }
+    if (!o.auto_generate && f.auto_generate) ops.push({ kind: "set_default", description: `Generate a UUID for ${col(f)} when a new row leaves it empty (new rows only; existing rows keep their values)`, destructive: false });
+    if (o.auto_generate && !f.auto_generate) ops.push({ kind: "drop_default", description: `Stop generating ${col(f)} for new rows (existing rows keep their values)`, destructive: false });
     if (!o.required && f.required) ops.push({ kind: "set_not_null", description: `Make ${col(f)} required (NOT NULL)`, destructive: false });
     if (o.required && !f.required) ops.push({ kind: "drop_not_null", description: `Make ${col(f)} optional`, destructive: false });
     if (!o.unique && f.unique) ops.push({ kind: "add_unique", description: `Add unique index on ${col(f)}`, destructive: false });
@@ -314,6 +318,7 @@ export function parseQuickAdd(input: string, existing: SchemaField[], stems: str
       f.target = hit ?? tgt ?? "";
       if (type === "REFERENCE") f.target_field = tf || undefined;
     }
+    if (type === "UUID") f.auto_generate = true;
     if (isNumeric(type) && args && type !== "DECIMAL") void 0;
     fields.push(f);
     pool.push(f);

@@ -66,6 +66,8 @@ export interface FieldMeta {
   precision: number | null;
   scale: number | null;
   default: unknown;
+  /** UUID only: an empty value on a new row becomes a generated UUID (pgdb Field.auto_generate). */
+  auto_generate: boolean;
   options: string[] | null;
   target: string | null;
   target_field: string | null;
@@ -135,8 +137,10 @@ export interface User {
   has_roles: string[] | null;
   max_sessions: number | null;
   allowed_ips: string[] | null;
+  failed_login_count: number;
   locked_until: string | null;
   last_login_at: string | null;
+  theme: string | null;
   created_by: string | null;
   updated_by: string | null;
   /** Sessions that are neither revoked nor expired. */
@@ -210,6 +214,8 @@ export interface SchemaField {
   precision?: number;
   scale?: number;
   default?: unknown;
+  /** UUID only: leave it empty on a new row and one is generated (pgdb Field.auto_generate). Off when absent. */
+  auto_generate?: boolean;
   options?: string[];
   target?: string;
   target_field?: string;
