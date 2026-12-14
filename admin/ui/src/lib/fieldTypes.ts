@@ -29,7 +29,8 @@ export const CATEGORY_LABEL: Record<TypeCategory, string> = {
 };
 
 /* Category tint — semantic engine tokens only, so it re-themes with the
-   preset. Used for the small type glyph beside every field name. */
+   preset. Used for the small type glyph beside every field name: in the Schema Builder (field list, Field
+   Properties, the type drop-down) and in Row Details. */
 export const CATEGORY_TONE: Record<TypeCategory, string> = {
   text: "text-info bg-info-bg",
   number: "text-success bg-success-bg",
@@ -39,6 +40,19 @@ export const CATEGORY_TONE: Record<TypeCategory, string> = {
   file: "text-text-muted bg-active",
   advanced: "text-text-muted bg-active",
 };
+
+/** Types that are never a column of the Data Browser's list, so "Show in Data Browser list" does not apply to them:
+ *  a File and Files field are opened from the row, and a Child table field shows its rows inside the row. */
+const NOT_LISTABLE = new Set(["FILE", "MULTIFILE", "TABLE"]);
+export const isListable = (type: string): boolean => !NOT_LISTABLE.has(type);
+/** Whether a field is a column of the list: its type can be, and it has not been switched off. */
+export const isListed = (f: { type: string; list?: boolean }): boolean => isListable(f.type) && f.list !== false;
+
+/** The icon size for a type: the Short text "T" is a tall, heavy shape, so it is drawn a little smaller to look the
+ *  same size as the others. */
+export function glyphSize(type: string, size: number): number {
+  return type === "STRING" ? size - 1.5 : size;
+}
 
 export const TYPES: TypeMeta[] = [
   { type: "STRING", label: "Short text", hint: "One line, with a max length", category: "text", icon: Type },

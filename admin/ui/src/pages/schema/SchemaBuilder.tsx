@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { DEFAULT_LENGTH, nextFieldId, typeSummary } from "../../lib/fieldTypes";
+import { DEFAULT_LENGTH, isListable, nextFieldId, typeSummary } from "../../lib/fieldTypes";
 import { formatNumber, plural } from "../../lib/format";
 import { copyText, isEditableTarget, useBelowLg, useBelowXl, useDebounced, useLocalState, usePhone } from "../../lib/hooks";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -877,7 +877,7 @@ function TableSummary({ file, rowCount, isNew, applied, readOnly }: { file: Sche
     ["Required", fs.filter((f) => f.required).length],
     ["Unique", fs.filter((f) => f.unique).length],
     ["Links", fs.filter((f) => f.type === "REFERENCE" || f.type === "TABLE").length],
-    ["Hidden", fs.filter((f) => f.list === false).length],
+    ["Hidden", fs.filter((f) => f.list === false && isListable(f.type)).length],
   ];
   return (
     <div className="scrollbar-thin flex h-full flex-col gap-5 overflow-y-auto p-5">

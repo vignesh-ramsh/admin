@@ -52,8 +52,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 export const IconButton = forwardRef<
   HTMLButtonElement,
-  { label: string; icon: ReactNode; size?: "xs" | "sm" | "md"; active?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>
->(function IconButton({ label, icon, size = "sm", active, className, ...rest }, ref) {
+  { label: string; icon: ReactNode; size?: "xs" | "sm" | "md"; active?: boolean; /** A switched-on toggle: shown as selected. */ pressed?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>
+>(function IconButton({ label, icon, size = "sm", active, pressed, className, ...rest }, ref) {
   return (
     <button
       ref={ref}
@@ -61,11 +61,12 @@ export const IconButton = forwardRef<
       aria-label={label}
       title={label}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-hover hover:text-text active:bg-active disabled:opacity-40",
+        "inline-flex shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40",
+        pressed ? "bg-selected text-accent-700 hover:bg-selected dark:text-accent-300" : "text-text-muted hover:bg-hover hover:text-text active:bg-active",
         size === "xs" && "h-6 w-6",
         size === "sm" && "h-8 w-8 max-sm:h-10 max-sm:w-10",
         size === "md" && "h-9 w-9 max-sm:h-11 max-sm:w-11",
-        active && "bg-active text-text",
+        active && !pressed && "bg-active text-text",
         className,
       )}
       {...rest}

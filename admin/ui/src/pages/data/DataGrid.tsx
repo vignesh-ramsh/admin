@@ -1,5 +1,5 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, EyeOff, ListFilter, Maximize2 } from "lucide-react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, EyeOff, ListFilter, Maximize2, Pin, PinOff } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
@@ -40,6 +40,9 @@ interface Props {
 
 const SEL_W = 44;
 const ID_W = 116;
+const COL_W = 160;
+/** The id column's own entry in the column menu. */
+const ID_COLUMN = { id: "_id", name: "id", type: "UUID" } as SchemaField;
 
 export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) {
   const toast = useToast();
@@ -50,7 +53,28 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   const [menu, setMenu] = useState<{ el: HTMLElement; f: SchemaField } | null>(null);
   const rowH = p.density === "compact" ? 34 : 44;
   const shown = p.rows;
-  const totalW = SEL_W + ID_W + p.columns.reduce((s, c) => s + (p.widths[c.name] ?? 160), 0);
+  // Pinned columns stay in view while the grid scrolls sideways. Temporary on purpose: kept only while this grid is
+  // on screen (it is rebuilt for each table), never saved with the view. The id column starts pinned, as it always was.
+  const [pinnedNames, setPinnedNames] = useState<string[]>([]);
+  const pinned = useMemo(() => new Set(pinnedNames), [pinnedNames]);
+  const [idPinned, setIdPinned] = useState(true);
+  const width = (c: SchemaField) => p.widths[c.name] ?? COL_W;
+  // A pinned column moves to the front: the first one right after the checkbox and id columns, each later one next to
+  // the column pinned before it. The sticky offsets add up from there.
+  const pinnedCols = useMemo(() => pinnedNames.map((n) => p.columns.find((c) => c.name === n)).filter((c): c is SchemaField => !!c), [pinnedNames, p.columns]);
+  const ordered = useMemo(() => [...pinnedCols, ...p.columns.filter((c) => !pinned.has(c.name))], [p.columns, pinned, pinnedCols]);
+  const left = new Map<string, number>();
+  let edge = SEL_W;
+  if (idPinned) { left.set("id", edge); edge += ID_W; }
+  for (const c of pinnedCols) { left.set(c.name, edge); edge += width(c); }
+  // The right edge of the last pinned column gets the divider line.
+  const lastPinned = pinnedCols.length ? pinnedCols[pinnedCols.length - 1].name : idPinned ? "id" : null;
+  const isPinned = (name: string) => (name === "id" ? idPinned : pinned.has(name));
+  const togglePin = (name: string) => {
+    if (name === "id") { setIdPinned((v) => !v); return; }
+    setPinnedNames((cur) => (cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]));
+  };
+  const totalW = SEL_W + ID_W + p.columns.reduce((s, c) => s + width(c), 0);
 
   useImperativeHandle(ref, () => ({
     focus: () => {
@@ -148,7 +172,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
         <colgroup>
           <col style={{ width: SEL_W }} />
           <col style={{ width: ID_W }} />
-          {p.columns.map((c) => <col key={c.name} style={{ width: p.widths[c.name] ?? 160 }} />)}
+          {ordered.map((c) => <col key={c.name} style={{ width: width(c) }} />)}
         </colgroup>
         <thead>
           <tr>
@@ -159,18 +183,25 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
                 </div>
               )}
             </th>
-            <th className={cn(th, "z-30 px-3 shadow-[1px_0_0_var(--border)]")} style={{ position: "sticky", left: SEL_W }}>
-              <SortButton label="id" field="id" sort={p.sort} onSort={p.onSort} />
+            <th className={cn(th, "group px-0", idPinned && "z-30", lastPinned === "id" && "shadow-[1px_0_0_var(--border)]")} style={idPinned ? { position: "sticky", left: SEL_W } : undefined}>
+              <div className="flex h-full items-center gap-1 pl-3 pr-1">
+                <SortButton label="id" field="id" sort={p.sort} onSort={p.onSort} />
+                {idPinned && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}
+                <button type="button" aria-label="id column menu" onClick={(e) => setMenu({ el: e.currentTarget, f: ID_COLUMN })} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-faint opacity-0 hover:bg-active hover:text-text focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100">
+                  <ChevronDown size={13} />
+                </button>
+              </div>
             </th>
-            {p.columns.map((c) => (
-              <th key={c.name} className={cn(th, "group relative px-0")} aria-sort={p.sort?.field === c.name ? (p.sort.desc ? "descending" : "ascending") : "none"}>
+            {ordered.map((c) => (
+              <th key={c.name} className={cn(th, "group relative px-0", pinned.has(c.name) && "z-30", lastPinned === c.name && "shadow-[1px_0_0_var(--border)]")} style={pinned.has(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined} aria-sort={p.sort?.field === c.name ? (p.sort.desc ? "descending" : "ascending") : "none"}>
                 <div className={cn("flex h-full items-center gap-1 pl-3 pr-1", alignRight(c) && "flex-row-reverse pl-1 pr-3")}>
                   <SortButton label={c.name} field={c.name} type={c.type} sort={p.sort} onSort={p.onSort} right={alignRight(c)} required={c.required} />
+                  {pinned.has(c.name) && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}
                   <button type="button" aria-label={`${c.name} column menu`} onClick={(e) => setMenu({ el: e.currentTarget, f: c })} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-faint opacity-0 hover:bg-active hover:text-text focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100">
                     <ChevronDown size={13} />
                   </button>
                 </div>
-                <span role="separator" aria-label={`Resize ${c.name}`} onPointerDown={startResize(c.name, p.widths[c.name] ?? 160)} onDoubleClick={() => p.onResize(c.name, 0)} className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize after:absolute after:inset-y-1.5 after:left-[3px] after:w-0.5 after:rounded after:bg-accent-action after:opacity-0 hover:after:opacity-100" />
+                <span role="separator" aria-label={`Resize ${c.name}`} onPointerDown={startResize(c.name, width(c))} onDoubleClick={() => p.onResize(c.name, 0)} className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize after:absolute after:inset-y-1.5 after:left-[3px] after:w-0.5 after:rounded after:bg-accent-action after:opacity-0 hover:after:opacity-100" />
               </th>
             ))}
           </tr>
@@ -200,14 +231,14 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
                     </div>
                   )}
                 </td>
-                <td className={cn(td, "sticky z-10 shadow-[1px_0_0_var(--border)]")} style={{ left: SEL_W }}>
+                <td className={cn(td, idPinned && "sticky z-10", lastPinned === "id" && "shadow-[1px_0_0_var(--border)]")} style={idPinned ? { left: SEL_W } : undefined}>
                   <span className="flex h-full w-full items-center justify-between gap-1 px-3 font-mono text-[12px] text-text-muted group-hover/row:text-accent-700 dark:group-hover/row:text-accent-300" title="Open row (↵)">
                     {shortId(row.id)}
                     <Maximize2 size={12} className="opacity-0 group-hover/row:opacity-70" />
                   </span>
                 </td>
-                {p.columns.map((c) => (
-                  <td key={c.name} role="gridcell" className={cn(td, "relative")}>
+                {ordered.map((c) => (
+                  <td key={c.name} role="gridcell" className={cn(td, pinned.has(c.name) ? "sticky z-10" : "relative", lastPinned === c.name && "shadow-[1px_0_0_var(--border)]")} style={pinned.has(c.name) ? { left: left.get(c.name) } : undefined}>
                     <div className={cn("flex h-full items-center overflow-hidden whitespace-nowrap px-3 [&>*]:truncate", alignRight(c) && "justify-end")}>
                       <CellView field={c} row={row} onOpenRef={p.onOpenRef} />
                     </div>
@@ -228,9 +259,10 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
         <Popover anchor={menu.el} open onClose={() => setMenu(null)} width={220} title={menu.f.name} className="p-1">
           <MenuItem icon={<ArrowUp size={14} />} onSelect={() => { p.onSort(menu.f.name, false); setMenu(null); }}>Sort ascending</MenuItem>
           <MenuItem icon={<ArrowDown size={14} />} onSelect={() => { p.onSort(menu.f.name, true); setMenu(null); }}>Sort descending</MenuItem>
-          <MenuItem icon={<ListFilter size={14} />} onSelect={() => { p.onFilter(menu.f); setMenu(null); }}>Filter by {menu.f.name}</MenuItem>
+          {menu.f.name !== "id" && <MenuItem icon={<ListFilter size={14} />} onSelect={() => { p.onFilter(menu.f); setMenu(null); }}>Filter by {menu.f.name}</MenuItem>}
           <MenuSep />
-          <MenuItem icon={<EyeOff size={14} />} onSelect={() => { p.onHide(menu.f.name); setMenu(null); }}>Hide column</MenuItem>
+          <MenuItem icon={isPinned(menu.f.name) ? <PinOff size={14} /> : <Pin size={14} />} onSelect={() => { togglePin(menu.f.name); setMenu(null); }}>{isPinned(menu.f.name) ? "Unpin column" : "Pin column"}</MenuItem>
+          {menu.f.name !== "id" && <MenuItem icon={<EyeOff size={14} />} onSelect={() => { p.onHide(menu.f.name); setMenu(null); }}>Hide column</MenuItem>}
         </Popover>
       )}
     </div>

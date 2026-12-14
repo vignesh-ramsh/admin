@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Pencil, Plus, Rows3, Trash2 } from "lucide-react";
+import { Plus, Rows3, Trash2 } from "lucide-react";
 import { rows as rowsApi, trash as trashApi } from "@/api/endpoints";
 import { actionError } from "@/api/errors";
 import { keys } from "@/api/query";
 import type { Row, SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
+import { isListed } from "../../lib/fieldTypes";
 import { plural } from "../../lib/format";
 import { asDataRows, type DataRow } from "../../data/rows";
 import { loadFileNames } from "../../data/fileNames";
@@ -14,12 +15,14 @@ import { loadRefLabels, tableOfStem, useRefLabelVersion } from "../../data/refs"
 import { useTable, type TableInfo } from "../../data/tables";
 import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { Input } from "../../ui/Inputs";
+import { Checkbox, Input } from "../../ui/Inputs";
 import { useToast } from "../../ui/Toast";
 import { CellView, coerce, FormField, validateValue } from "./cells";
 import { isKeyColumn } from "./model";
 
 /* The rows of a Child table field, inside the parent row they belong to: a small table with Add, Edit and Delete.
+   A row is edited by clicking it. The Delete icon in the header turns the position column into checkboxes (with a
+   select-all), and a bar at the bottom of the table shows how many are selected, with Confirm delete and Cancel.
    Each change is saved on its own, at once, the way the rest of the Data Browser saves a row; it does not wait for
    the parent's own Save. A child row is `parent = <this row's id>`, listed by its `idx`. */
 
@@ -28,7 +31,7 @@ const LIMIT = 200;
 
 const columnsOf = (child: TableInfo): SchemaField[] => {
   const own = child.fields.filter((f) => f.type !== "TABLE" && !isKeyColumn(f));
-  const listed = own.filter((f) => f.list !== false);
+  const listed = own.filter(isListed);
   return (listed.length ? listed : own).slice(0, 6);
 };
 
@@ -42,6 +45,9 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
   const childName = tableOfStem(field.target);
   const { table: child, loading: childLoading, error: childError } = useTable(childName ?? null);
   const [dialog, setDialog] = useState<null | { row: DataRow | null }>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
   const rowsKey = ["row-children", parentTable, field.name, parentId] as const;
   const list = useQuery({
     queryKey: rowsKey,
@@ -64,15 +70,35 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
   const total = list.data?.total ?? rows.length;
   const writable = canEdit && !!child && !child.readOnly && !!parentId;
 
-  const remove = async (row: DataRow) => {
-    if (!childName) return;
+  const cancelSelecting = () => { setSelecting(false); setSel(new Set()); };
+  // A different parent row, or no rows left to select: back to the normal table.
+  useEffect(cancelSelecting, [parentId]);
+  useEffect(() => { if (selecting && !list.isPending && rows.length === 0) cancelSelecting(); }, [selecting, list.isPending, rows.length]);
+  // Esc cancels the selection first, instead of closing the whole row.
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); cancelSelecting(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selecting]);
+  const toggleRow = (id: string) => setSel((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allSelected = rows.length > 0 && rows.every((r) => sel.has(r.id));
+  const someSelected = !allSelected && rows.some((r) => sel.has(r.id));
+
+  const removeSelected = async () => {
+    if (!childName || sel.size === 0) return;
+    const ids = [...sel];
+    setDeleting(true);
     try {
-      const done = await rowsApi.remove(childName, row.id);
+      const done = ids.length === 1 ? await rowsApi.remove(childName, ids[0]) : await rowsApi.removeMany(childName, ids);
       await refresh();
+      cancelSelecting();
       const undo = Object.values(done.trash_ids);
-      toast.success("Row moved to Trash", "Restore it from Trash.", undo.length ? { label: "Undo", run: () => void Promise.all(undo.map((t) => trashApi.restore(t))).then(refresh).catch((e) => toast.error("Could not restore", actionError(e))) } : undefined);
+      toast.success(`${plural(ids.length, "row")} moved to Trash`, "Restore them from Trash.", undo.length ? { label: "Undo", run: () => void Promise.all(undo.map((t) => trashApi.restore(t))).then(refresh).catch((e) => toast.error("Could not restore", actionError(e))) } : undefined);
     } catch (e) {
       toast.error("Could not delete", actionError(e));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -81,21 +107,23 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
       <Rows3 size={14} className="text-text-faint" />
       <h3 className="text-[13px] font-semibold"><span className="font-mono">{field.name}</span></h3>
       <span className="text-[12.5px] text-text-faint">
-        {field.target}
+        {parentId && childName && child && total > 0 ? (
+          <button type="button" onClick={() => onOpenAll(childName, parentId)} title={`Open ${field.target} as a list, with this row's rows only`} className="font-medium text-accent-700 hover:underline dark:text-accent-300">{field.target}</button>
+        ) : field.target}
         {parentId && child ? ` · ${list.isPending ? "loading" : plural(total, "row")}` : ""}
       </span>
-      <span className="ml-auto flex items-center gap-1.5">
-        {parentId && childName && total > 0 && (
-          <Button size="xs" variant="ghost" icon={<ArrowUpRight size={12} />} onClick={() => onOpenAll(childName, parentId)} title={`Open ${field.target} with this row's rows only`}>
-            Open as list
-          </Button>
-        )}
-        {writable && (
-          <Button size="xs" icon={<Plus size={12} />} onClick={() => setDialog({ row: null })}>
-            Add row
-          </Button>
-        )}
-      </span>
+      {!selecting && (
+        <span className="ml-auto flex items-center gap-1.5">
+          {writable && total > 0 && (
+            <IconButton label="Delete rows…" icon={<Trash2 size={14} />} onClick={() => setSelecting(true)} className="hover:text-danger" />
+          )}
+          {writable && (
+            <Button size="xs" icon={<Plus size={12} />} onClick={() => setDialog({ row: null })}>
+              Add row
+            </Button>
+          )}
+        </span>
+      )}
     </div>
   );
 
@@ -120,38 +148,47 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
     <div>
       {heading}
       {editing && writable && <p className="mb-2 text-[12px] text-text-faint">Changes to these rows are saved as you make them, not with this row&apos;s Save.</p>}
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div className="relative rounded-lg border border-border">
+      <div className={cn("overflow-x-auto rounded-lg", selecting && "pb-14")}>
         <table className="w-full text-[12.5px]">
           <thead className="bg-sunken text-left text-text-muted">
             <tr>
-              <th scope="col" className="w-10 border-b border-border px-2.5 py-1.5 text-right font-mono font-medium">#</th>
+              <th scope="col" className={cn("w-10 border-b border-border py-1.5 font-mono font-medium", selecting ? "px-0" : "px-2.5 text-right")}>
+                {selecting ? <div className="flex justify-center"><Checkbox checked={allSelected} indeterminate={someSelected} onChange={() => setSel(allSelected ? new Set() : new Set(rows.map((r) => r.id)))} label="Select all rows" /></div> : "#"}
+              </th>
               {cols.map((f, i) => <th key={f.name} scope="col" className={cn("whitespace-nowrap border-b border-border px-2.5 py-1.5 font-mono font-medium", i >= NARROW_COLS && "hidden @[520px]:table-cell")}>{f.name}</th>)}
-              {writable && <th scope="col" className="sticky right-0 w-px border-b border-border bg-sunken px-1.5 py-1.5"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody>
-            {(childLoading || list.isPending) && <tr><td colSpan={cols.length + 2} className="px-2.5 py-3 text-text-faint">Loading…</td></tr>}
+            {(childLoading || list.isPending) && <tr><td colSpan={cols.length + 1} className="px-2.5 py-3 text-text-faint">Loading…</td></tr>}
             {rows.map((r) => (
-              <tr key={r.id} onClick={writable ? () => setDialog({ row: r }) : undefined} className={cn("group border-b border-border last:border-0", writable && "cursor-pointer hover:bg-hover")}>
-                <td className="tnum px-2.5 py-1.5 text-right text-text-faint">{String(r.idx ?? "")}</td>
-                {cols.map((f, i) => <td key={f.name} className={cn("max-w-[260px] whitespace-nowrap px-2.5 py-1.5 text-text-muted", i >= NARROW_COLS && "hidden @[520px]:table-cell")}><span className="block truncate"><CellView field={f} row={r} /></span></td>)}
-                {writable && (
-                  <td className="sticky right-0 whitespace-nowrap bg-surface px-1 py-0.5 text-right group-hover:bg-hover" onClick={(e) => e.stopPropagation()}>
-                    <IconButton label={`Edit row ${r.idx ?? ""}`} icon={<Pencil size={13} />} onClick={() => setDialog({ row: r })} />
-                    <IconButton label={`Delete row ${r.idx ?? ""}`} icon={<Trash2 size={13} />} onClick={() => void remove(r)} className="hover:text-danger" />
-                  </td>
+              <tr key={r.id} onClick={selecting ? () => toggleRow(r.id) : writable ? () => setDialog({ row: r }) : undefined} aria-selected={selecting ? sel.has(r.id) : undefined} className={cn("group border-b border-border last:border-0", (writable || selecting) && "cursor-pointer hover:bg-hover", selecting && sel.has(r.id) && "bg-selected")}>
+                {selecting ? (
+                  <td className="px-0 py-1.5" onClick={(e) => e.stopPropagation()}><div className="flex justify-center"><Checkbox checked={sel.has(r.id)} onChange={() => toggleRow(r.id)} label={`Select row ${r.idx ?? ""}`} /></div></td>
+                ) : (
+                  <td className="tnum px-2.5 py-1.5 text-right text-text-faint">{String(r.idx ?? "")}</td>
                 )}
+                {cols.map((f, i) => <td key={f.name} className={cn("max-w-[260px] whitespace-nowrap px-2.5 py-1.5 text-text-muted", i >= NARROW_COLS && "hidden @[520px]:table-cell")}><span className="block truncate"><CellView field={f} row={r} /></span></td>)}
               </tr>
             ))}
             {!list.isPending && !childLoading && rows.length === 0 && (
               <tr>
-                <td colSpan={cols.length + 2} className="px-2.5 py-3 text-text-faint">
+                <td colSpan={cols.length + 1} className="px-2.5 py-3 text-text-faint">
                   No rows yet.{writable && <> <button type="button" onClick={() => setDialog({ row: null })} className="font-medium text-accent-700 hover:underline dark:text-accent-300">Add the first one</button>.</>}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
+      </div>
+      {selecting && (
+        <div className="absolute bottom-2 left-1/2 z-10 flex max-w-[calc(100%-16px)] animate-slide-up items-center gap-1 rounded-xl bg-surface p-1.5 shadow-float" style={{ transform: "translateX(-50%)" }} role="group" aria-label="Delete selected rows">
+          <span className="whitespace-nowrap px-2 text-[13px] font-medium tnum">{sel.size} selected</span>
+          <span className="mx-1 h-5 w-px bg-border" />
+          <Button size="xs" variant="danger" icon={<Trash2 size={13} />} disabled={sel.size === 0 || deleting} onClick={() => void removeSelected()}>Confirm delete</Button>
+          <Button size="xs" variant="ghost" disabled={deleting} onClick={cancelSelecting}>Cancel</Button>
+        </div>
+      )}
       </div>
       {total > rows.length && (
         <p className="mt-1.5 text-[12px] text-text-faint">

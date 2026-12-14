@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, Copy, Info, Search, Trash2, X } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { CATEGORY_LABEL, DEFAULT_LENGTH, physicalName, sanitizeFieldName, typeMeta, TYPES, usesDecimal, usesLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
+import { CATEGORY_LABEL, DEFAULT_LENGTH, isListable, physicalName, sanitizeFieldName, typeMeta, TYPES, usesDecimal, usesLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
 import { formatNumber } from "../../lib/format";
 import type { SchemaFile } from "../../data/schemaFiles";
 import { Button, IconButton } from "../../ui/Button";
@@ -257,7 +257,9 @@ export function Inspector({
                 : []),
               { k: "required" as const, label: "Required", hint: "Every row must have a value.", on: !!f.required, set: (v: boolean) => onChange({ required: v }) },
               { k: "unique" as const, label: "Unique", hint: "No two rows share a value. Adds a unique index.", on: !!f.unique, set: (v: boolean) => onChange({ unique: v }) },
-              { k: "list" as const, label: "Show in Data Browser list", hint: "Off keeps it in the row panel only.", on: f.list !== false, set: (v: boolean) => onChange({ list: v }) },
+              isListable(f.type)
+                ? { k: "list" as const, label: "Show in Data Browser list", hint: "Off keeps it in the row panel only.", on: f.list !== false, set: (v: boolean) => onChange({ list: v }), off: false }
+                : { k: "list" as const, label: "Show in Data Browser list", hint: `Not applicable: a ${typeMeta(f.type).label} field is never a column of the list.`, on: false, set: () => undefined, off: true },
               ...(system && f.type === "UUID"
                 ? [{ k: "primary_key" as const, label: "Primary key", hint: "The id of each row, filled in for you. A system table has exactly one.", on: !!f.primary_key, set: (v: boolean) => onChange(v ? { primary_key: true, auto_generate: undefined } : { primary_key: undefined }) }]
                 : []),
@@ -268,12 +270,12 @@ export function Inspector({
                   ]
                 : []),
             ].map((x) => (
-              <label key={x.k} className="flex cursor-pointer items-start gap-3 px-3 py-2.5 hover:bg-hover">
+              <label key={x.k} className={cn("flex items-start gap-3 px-3 py-2.5", "off" in x && x.off ? "cursor-not-allowed" : "cursor-pointer hover:bg-hover")}>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-medium">{x.label}</span>
+                  <span className={cn("block text-[13px] font-medium", "off" in x && x.off && "text-text-faint")}>{x.label}</span>
                   <span className="block text-[12px] text-text-faint">{x.hint}</span>
                 </span>
-                <Switch checked={x.on} onChange={x.set} label={x.label} />
+                <Switch checked={x.on} onChange={x.set} label={x.label} disabled={"off" in x && x.off} />
               </label>
             ))}
           </div>

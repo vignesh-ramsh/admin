@@ -15,7 +15,9 @@ import { Button, IconButton, Kbd } from "../../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { CellView, coerce, FormField, TypeGlyph, validateValue } from "./cells";
+import { CellView, coerce, FormField, TypeBadge, validateValue } from "./cells";
+import { FieldDiff } from "./HistoryDiff";
+import { MultiFileView } from "./MultiFile";
 import { ChildRows } from "./ChildRows";
 import { ParentControl } from "./pickers";
 import { MaximizeButton, useDetailModal } from "../../ui/Dialog";
@@ -278,23 +280,24 @@ export function RowPanel({
   /** One field read-only; `flow` lets a long text take the whole row of a flowing grid. */
   const viewCell = (f: SchemaField, flow: boolean) => {
     if (!row) return null;
-    const wide = f.type === "TEXT" || f.type === "JSON";
-    const empty = f.type !== "BOOLEAN" && (row[f.name] === null || row[f.name] === undefined || row[f.name] === "");
+    const wide = f.type === "TEXT" || f.type === "JSON" || f.type === "MULTIFILE";
+    const stored = row[f.name];
+    const empty = f.type !== "BOOLEAN" && (stored === null || stored === undefined || stored === "" || (f.type === "MULTIFILE" && Array.isArray(stored) && stored.length === 0));
     return (
       <div key={f.name} className={cn("flex min-w-0 flex-col gap-1", flow && wide && "@[500px]:col-span-2", flow && wide && maximized && "@[900px]:col-span-3")}>
         <dt className="flex items-center gap-1.5 text-[12px] text-text-faint">
-          <TypeGlyph type={f.type} size={11} />
+          <TypeBadge type={f.type} />
           <span className="font-mono">{f.name}</span>
         </dt>
         <dd className={cn("min-w-0 text-left text-[13.5px]", wide ? "whitespace-pre-wrap break-words" : "truncate", empty && "text-text-faint")}>
-          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} onOpenRef={onOpenRef} />}
+          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : f.type === "MULTIFILE" ? <MultiFileView value={stored} /> : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} onOpenRef={onOpenRef} />}
         </dd>
       </div>
     );
   };
   /** One field as a form control, with its error once the user has tried to save or touched it. */
   const editCell = (f: SchemaField, flow: boolean) => {
-    const wide = f.type === "TEXT" || f.type === "JSON";
+    const wide = f.type === "TEXT" || f.type === "JSON" || f.type === "MULTIFILE";
     return (
       <FormField
         key={f.name}
@@ -330,7 +333,7 @@ export function RowPanel({
           {!none && editing && parentField && (
             <div className="flex min-w-0 flex-col gap-1.5">
               <label htmlFor="rp-parent" className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
-                <TypeGlyph type="REFERENCE" size={12} />
+                <TypeBadge type="REFERENCE" />
                 <span className="font-mono text-text">parent</span>
                 <span className="text-danger" aria-label="required">*</span>
                 {dirty.some((f) => f.name === "parent") && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
@@ -342,7 +345,7 @@ export function RowPanel({
           )}
           {!none && !editing && parentField && (
             <div className="flex min-w-0 flex-col gap-1">
-              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeGlyph type="REFERENCE" size={11} /><span className="font-mono">parent</span></dt>
+              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeBadge type="REFERENCE" /><span className="font-mono">parent</span></dt>
               <dd className="min-w-0 truncate text-[13.5px]">{row ? <CellView field={parentField} row={row} onOpenRef={onOpenRef} /> : "—"}</dd>
             </div>
           )}
@@ -350,7 +353,7 @@ export function RowPanel({
             <FormField id="rp-idx" field={idxField} value={values.idx} error={tried || dirty.some((f) => f.name === "idx") ? errors.idx : undefined} changed={dirty.some((f) => f.name === "idx")} onChange={(v) => setValues((cur) => ({ ...cur, idx: v }))} />
           ) : (
             <div className="flex min-w-0 flex-col gap-1">
-              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeGlyph type="INT" size={11} /><span className="font-mono">idx</span></dt>
+              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeBadge type="INT" /><span className="font-mono">idx</span></dt>
               <dd className="tnum text-[13.5px]">{row && row.idx !== null && row.idx !== undefined ? String(row.idx) : "—"}</dd>
             </div>
           ))}
@@ -511,19 +514,11 @@ export function RowPanel({
                         <span className="text-text-faint" title={formatDateTime(e.at)}> · {relativeTime(e.at)}</span>
                       </p>
                       {e.changes.length > 0 && (
-                        <ul className="mt-1.5 flex flex-col gap-1 rounded-lg border border-border bg-sunken p-2">
-                          {e.changes.map((c) => {
-                            const f = table.fields.find((x) => x.name === c.field) ?? ({ name: c.field, type: "STRING" } as SchemaField);
-                            return (
-                              <li key={c.field} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12.5px]">
-                                <span className="font-mono text-text-muted">{c.field}</span>
-                                <span className="rounded bg-danger-bg px-1 text-danger line-through decoration-danger/50">{plainValue(f, c.before) || "empty"}</span>
-                                <span className="text-text-faint">→</span>
-                                <span className="rounded bg-success-bg px-1 text-success">{plainValue(f, c.after) || "empty"}</span>
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        <div className="mt-2 flex flex-col gap-2">
+                          {e.changes.map((c) => (
+                            <FieldDiff key={c.field} field={table.fields.find((x) => x.name === c.field) ?? ({ name: c.field, type: "STRING" } as SchemaField)} before={c.before} after={c.after} />
+                          ))}
+                        </div>
                       )}
                     </div>
                   </li>

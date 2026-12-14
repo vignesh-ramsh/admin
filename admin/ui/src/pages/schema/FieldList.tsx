@@ -2,7 +2,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { AlertCircle, Columns2, EyeOff, Folder, GripVertical, Heading, RotateCcw, Trash2 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { CATEGORY_TONE, typeMeta, typeSummary } from "../../lib/fieldTypes";
+import { CATEGORY_TONE, glyphSize, isListable, typeMeta, typeSummary } from "../../lib/fieldTypes";
 import { Badge } from "../../ui/Badge";
 import { IconButton } from "../../ui/Button";
 import type { Issue } from "./logic";
@@ -12,7 +12,7 @@ export function TypeTile({ type, size = "md" }: { type: string; size?: "sm" | "m
   const m = typeMeta(type);
   return (
     <span className={cn("flex shrink-0 items-center justify-center rounded-md", CATEGORY_TONE[m.category], size === "md" ? "h-7 w-7" : "h-6 w-6")} aria-hidden="true">
-      <m.icon size={size === "md" ? 14 : 12} />
+      <m.icon size={glyphSize(type, size === "md" ? 14 : 12)} />
     </span>
   );
 }
@@ -217,7 +217,7 @@ export function FieldList({
               {f.primary_key && <Badge tone="accent" title="The table's primary key">primary key</Badge>}
               {f.unique && <Badge tone="accent">unique</Badge>}
               {f.auto_generate && <Badge title="Left empty on a new row, a unique id is generated">auto generate</Badge>}
-              {f.list === false && <span title="Hidden from Data Browser's list" className="text-text-faint"><EyeOff size={13} /></span>}
+              {f.list === false && isListable(f.type) && <span title="Hidden from Data Browser's list" className="text-text-faint"><EyeOff size={13} /></span>}
               {audited && f.audit_ignore && <Badge title="Ignored in the audit trail: this field is never recorded in the history">audit ignored</Badge>}
               {audited && f.audit_hide && <Badge title="Hidden in the audit trail: a change is recorded, its value is shown as ****">audit hidden</Badge>}
             </div>

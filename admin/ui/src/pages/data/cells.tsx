@@ -3,13 +3,14 @@ import { Check, Link2, Minus, Paperclip, Rows3 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatBytes, formatDate, formatDateTime, formatMoney, formatNumber, relativeTime } from "../../lib/format";
-import { isNumeric, typeMeta } from "../../lib/fieldTypes";
+import { CATEGORY_TONE, glyphSize, isNumeric, typeMeta } from "../../lib/fieldTypes";
 import type { Row } from "@/api/types";
 import { refLabel, shortId, tableOfStem, useRefLabelVersion } from "../../data/refs";
 import { fileName } from "../../data/fileNames";
 import { parentRef } from "../../data/parents";
 import { OptionPill } from "../../ui/Badge";
 import { Input, Select, Switch, Textarea } from "../../ui/Inputs";
+import { cleanEntries, MultiFileEditor } from "./MultiFile";
 import { FilePicker, RefPicker } from "./pickers";
 
 /* ---------- validation (same rules as admin's pages/data/validate.ts) ---------- */
@@ -18,8 +19,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** `creating`: a new row. A required UUID that generates its own value may be left empty then: it is made on save. */
 export function validateValue(f: SchemaField, v: unknown, creating = false): string | null {
-  const empty = v === null || v === undefined || v === "";
+  const empty = v === null || v === undefined || v === "" || (f.type === "MULTIFILE" && cleanEntries(v) === null);
   if (empty) return f.required && !(creating && f.auto_generate) ? "Required" : null;
+  if (f.type === "MULTIFILE" && Array.isArray(v)) {
+    // a row with a label but no file is the mistake; a completely blank row is just dropped on save
+    const missing = v.findIndex((e: { label?: unknown; fileid?: unknown } | null) => !e?.fileid && String(e?.label ?? "").trim() !== "");
+    return missing >= 0 ? `Row ${missing + 1}: choose a file` : null;
+  }
   if (f.type === "EMAIL" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v))) return "Not a valid email address";
   if (f.type === "UUID" && !UUID_RE.test(String(v).trim())) return "Not a valid UUID (8-4-4-4-12 hex digits)";
   if ((f.type === "INT" || f.type === "BIGINT") && !/^-?\d+$/.test(String(v))) return "Whole numbers only";
@@ -41,6 +47,7 @@ export function validateValue(f: SchemaField, v: unknown, creating = false): str
 
 /** Turn an input's raw string back into the column's value. */
 export function coerce(f: SchemaField, raw: unknown): unknown {
+  if (f.type === "MULTIFILE") return cleanEntries(raw);
   if (raw === "" || raw === undefined) return null;
   if (f.type === "UUID" && typeof raw === "string") return raw.trim().toLowerCase() || null;
   if (isNumeric(f.type) && typeof raw === "string") return Number.isNaN(Number(raw)) ? raw : Number(raw);
@@ -225,7 +232,7 @@ export function FormField({ field: f, value, onChange, error, changed, id, class
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       <label htmlFor={id} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
-        <TypeGlyph type={f.type} size={12} />
+        <TypeBadge type={f.type} />
         <span className="font-mono text-text">{f.name}</span>
         {f.required && <span className="text-danger" aria-label="required">*</span>}
         {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
@@ -270,6 +277,8 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
       return <RefPicker id={id} field={f} value={value as string | null} onChange={onChange} invalid={invalid} />;
     case "FILE":
       return <FilePicker id={id} value={(value as string | null) || null} onChange={onChange} invalid={invalid} required={f.required} />;
+    case "MULTIFILE":
+      return <MultiFileEditor id={id} value={value} onChange={onChange} invalid={invalid} />;
     default: {
       const counter = f.length && (f.type === "STRING" || f.type === "EMAIL" || f.type === "PHONE");
       return (
@@ -297,7 +306,17 @@ export function FieldControl({ field: f, value, onChange, invalid, id }: { field
   }
 }
 
+/** The type icon as the Schema Builder draws it: a small tile in the type's category colour. Used inside Row Details. */
+export function TypeBadge({ type, size = 11 }: { type: string; size?: number }) {
+  const m = typeMeta(type);
+  return (
+    <span className={cn("flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded", CATEGORY_TONE[m.category])} aria-hidden="true">
+      <m.icon size={glyphSize(type, size)} />
+    </span>
+  );
+}
+
 export function TypeGlyph({ type, size = 13, className }: { type: string; size?: number; className?: string }) {
   const M = typeMeta(type).icon;
-  return <M size={size} className={cn("shrink-0 text-text-faint", className)} aria-hidden="true" />;
+  return <M size={glyphSize(type, size)} className={cn("shrink-0 text-text-faint", className)} aria-hidden="true" />;
 }

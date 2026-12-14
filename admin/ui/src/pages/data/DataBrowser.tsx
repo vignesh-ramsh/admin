@@ -6,6 +6,7 @@ import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from 
 import { keys } from "@/api/query";
 import type { Row, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
+import { isListable, isListed } from "../../lib/fieldTypes";
 import { formatNumber, plainValue, plural } from "../../lib/format";
 import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone } from "../../lib/hooks";
 import { useWorkspace } from "../../data/workspace";
@@ -18,7 +19,6 @@ import { Badge } from "../../ui/Badge";
 import { Button, IconButton, Kbd } from "../../ui/Button";
 import { SearchInput } from "../../ui/Inputs";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
-import { Segmented } from "../../ui/Tabs";
 import { Sheet } from "../../ui/Dialog";
 import { useToast } from "../../ui/Toast";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -214,11 +214,11 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   /* ---------- columns ---------- */
   // A child table's list is about whose rows they are: its parent column comes first, its position last.
   const allCols: SchemaField[] = useMemo(() => {
-    const own = table.fields.filter((f) => f.type !== "TABLE" && !isKeyColumn(f));
+    const own = table.fields.filter((f) => isListable(f.type) && !isKeyColumn(f));
     const parent = table.systemFields.filter((f) => f.name === "parent");
     return [...parent, ...own, ...table.systemFields.filter((f) => f.name !== "parent")];
   }, [table.fields, table.systemFields]);
-  const defaultCols: ColumnState = useMemo(() => ({ order: allCols.map((f) => f.name), hidden: allCols.filter((f) => f.list === false).map((f) => f.name), widths: {} }), [allCols]);
+  const defaultCols: ColumnState = useMemo(() => ({ order: allCols.map((f) => f.name), hidden: allCols.filter((f) => !isListed(f)).map((f) => f.name), widths: {} }), [allCols]);
   const colState = colStates[table.table] ?? defaultCols;
   const setColState = (s: ColumnState) => setColStates((m) => ({ ...m, [table.table]: s }));
   const columns = useMemo(() => {
@@ -572,7 +572,13 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
             {!phone && (
               <div className="ml-auto flex items-center gap-1.5">
                 <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} compact={belowXl} />
-                <Segmented label="Row density" value={density} onChange={setDensity} items={[{ value: "compact", label: <Rows3 size={14} />, title: "Compact rows" }, { value: "comfortable", label: <Table2 size={14} />, title: "Comfortable rows" }]} />
+                <IconButton
+                  label={density === "comfortable" ? "Comfortable rows: on (click for compact rows)" : "Comfortable rows"}
+                  icon={<Rows3 size={15} />}
+                  pressed={density === "comfortable"}
+                  aria-pressed={density === "comfortable"}
+                  onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
+                />
                 <IconButton label="Refresh" icon={<RefreshCw size={15} className={cn(rowsQuery.isFetching && "animate-spin")} />} onClick={() => void rowsQuery.refetch()} />
               </div>
             )}
@@ -599,6 +605,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                 <CardList table={table} rows={rows} hasMore={!!rowsQuery.hasNextPage} total={total} onOpen={openRow} onMore={loadMore} openId={dataRow} />
               ) : (
                 <DataGrid
+                  key={table.table}
                   ref={grid}
                   rows={rows}
                   hasMore={!!rowsQuery.hasNextPage}
@@ -739,7 +746,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
 function CardList({ table, rows, hasMore, total, onOpen, onMore, openId }: { table: TableInfo; rows: DataRow[]; hasMore: boolean; total: number | null; onOpen: (id: string) => void; onMore: () => void; openId: string | null }) {
   const tf = titleField(table);
   const sf = subtitleField(table);
-  const facts = table.fields.filter((f) => f.list !== false && f !== tf && f !== sf && ["SELECT", "REFERENCE", "DATE", "DECIMAL", "BOOLEAN"].includes(f.type)).slice(0, 4);
+  const facts = table.fields.filter((f) => isListed(f) && f !== tf && f !== sf && ["SELECT", "REFERENCE", "DATE", "DECIMAL", "BOOLEAN"].includes(f.type)).slice(0, 4);
   return (
     <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3">
       <ul className="flex flex-col gap-2">
