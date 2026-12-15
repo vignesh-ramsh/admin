@@ -129,6 +129,10 @@ export type Appearance = "light" | "dark";
  *  gray so the ramp still reads as "that color", faintly, end to end. */
 const CHROMA_FLOOR = 0.03;
 
+/** An accent with less chroma than this is meant to be a true black, white or gray: it gets no tint at all, and its
+ *  solid fill is the color itself (a black button, white text), not a mid-lightness one. */
+const ACHROMATIC = 0.012;
+
 // Target lightness per step — a fixed perceptual ramp independent of hue.
 const STEP_LIGHTNESS: Record<AccentStep, number> = {
   50: 0.98,
@@ -200,7 +204,7 @@ const DARK_STEP_CHROMA_FACTOR: Record<AccentStep, number> = {
  *  into every component's Tailwind classes. */
 export function generateAccentScale(hex: string, appearance: Appearance = "light"): Record<AccentStep, string> {
   const { c, h } = hexToOklch(hex);
-  const baseChroma = Math.max(c, CHROMA_FLOOR);
+  const baseChroma = c < ACHROMATIC ? 0 : Math.max(c, CHROMA_FLOOR);
   const lightness = appearance === "dark" ? DARK_STEP_LIGHTNESS : STEP_LIGHTNESS;
   const chroma = appearance === "dark" ? DARK_STEP_CHROMA_FACTOR : STEP_CHROMA_FACTOR;
   const out = {} as Record<AccentStep, string>;
@@ -234,6 +238,7 @@ function isBrightHue(h: number): boolean {
  *  both. */
 export function accentAction(hex: string, appearance: Appearance = "light"): { bg: string; fg: string } {
   const { c, h } = hexToOklch(hex);
+  if (c < ACHROMATIC) return { bg: hex, fg: contrastFg(hex) };
   const baseChroma = Math.max(c, CHROMA_FLOOR);
   // Dark already sits above the bright-hue floor, so only light needs the lift.
   const lightness = appearance === "light" && isBrightHue(h) ? BRIGHT_ACTION_LIGHTNESS : ACTION_LIGHTNESS[appearance];
