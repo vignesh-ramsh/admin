@@ -80,8 +80,8 @@ export function tableInfoOf(meta: TableListItem, schema: TableSchema): TableInfo
     systemFields: schema.system_fields
       .filter((f) => f.name !== "id" && f.name !== "_state")
       .map((f) => {
-        if (!meta.child || (f.name !== "parent" && f.name !== "idx")) return { ...fieldOf(f), list: false };
-        return f.name === "parent" ? { ...fieldOf(f), list: true, required: true, parents: meta.parentTables } : { ...fieldOf(f), list: true };
+        if (!meta.child || f.name !== "parent") return { ...fieldOf(f), list: false };
+        return { ...fieldOf(f), list: true, required: true, parents: meta.parentTables };
       }),
     layout: schema.layout ?? [],
     patches: schema.patches ?? [],

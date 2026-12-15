@@ -97,5 +97,11 @@ export function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** True when a dialog is open on top of the detail pop-up a handler lives in. */
-export const modalAbove = () => document.querySelectorAll("[aria-modal='true']").length > 1;
+/** True when a dialog is open on top of the detail pop-up a handler lives in. Given the element the handler's pop-up
+ *  contains, it is true only for a dialog opened after that pop-up, so a pop-up opened over another one still
+ *  answers its own keys while the one underneath stays quiet. */
+export const modalAbove = (from?: Element | null) => {
+  const all = [...document.querySelectorAll("[aria-modal='true']")];
+  const own = from?.closest("[aria-modal='true']");
+  return own ? all.indexOf(own) < all.length - 1 : all.length > 1;
+};

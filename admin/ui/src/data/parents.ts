@@ -1,4 +1,3 @@
-import { rows as rowsApi } from "@/api/endpoints";
 import type { Row } from "@/api/types";
 import { fetchRowsById, knownLabel, notifyRefLabels, shortId } from "./refs";
 
@@ -45,10 +44,4 @@ export async function loadParents(parentTables: string[], rows: Row[]): Promise<
   } finally {
     for (const id of asked) pending.delete(id);
   }
-}
-
-/** The number to give a new row of a child table so it comes last among its parent's rows. */
-export async function nextIdx(childTable: string, parentId: string): Promise<number> {
-  const page = await rowsApi.list({ table: childTable, filters: { parent: { eq: parentId } }, limit: 1, with_total: true });
-  return (page.total ?? 0) + 1;
 }

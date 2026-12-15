@@ -7,7 +7,6 @@ import { cn } from "../../lib/cn";
 import { copyText, isEditableTarget, modalAbove } from "../../lib/hooks";
 import { formatDateTime, initials, plainValue, relativeTime, shortId } from "../../lib/format";
 import type { DataRow } from "../../data/rows";
-import { nextIdx } from "../../data/parents";
 import { useRefLabelVersion } from "../../data/refs";
 import type { TableInfo } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
@@ -28,7 +27,7 @@ import { useRef } from "react";
 /** "l0", "l1", ...: the table's own layout tabs (lib/layout); then Related and History. */
 type Tab = `l${number}` | "related" | "history";
 
-const SYSTEM_COLUMNS = new Set(["parent", "idx", "id", "created_at", "created_by", "updated_at", "updated_by"]);
+const SYSTEM_COLUMNS = new Set(["parent", "id", "created_at", "created_by", "updated_at", "updated_by"]);
 
 /** Under the title: who created and last changed the row, when (exact time on hover). The id sits above
  *  the title, so the server-set fields are never shown twice. */
@@ -103,6 +102,7 @@ export function RowPanel({
   onOpenFiltered,
   onOpenRef,
   onEditSchema,
+  lockedParent,
 }: {
   table: TableInfo;
   tables: TableMeta[];
@@ -129,6 +129,8 @@ export function RowPanel({
   /** A reference (or a child's parent) clicked in view mode: open the row it points at. */
   onOpenRef: (table: string, value: string, field?: string) => void;
   onEditSchema: () => void;
+  /** A child row opened from its parent's own Row Details: the parent is fixed, so it is shown and not chosen. */
+  lockedParent?: boolean;
 }) {
   const toast = useToast();
   useRefLabelVersion();
@@ -136,12 +138,11 @@ export function RowPanel({
   // table fields, which show their rows in place. `fields` is what the form edits and saves: the columns alone.
   const placed = useMemo(() => table.fields.filter((f) => !isKeyColumn(f)), [table.fields]);
   const fields = useMemo(() => placed.filter((f) => f.type !== "TABLE"), [placed]);
-  // A child table's rows belong to a parent row (and sit at a position in its list): two more things to edit.
+  // A child table's rows belong to a parent row ): one more thing to edit.
   const isChild = table.child;
   const parentField = useMemo(() => table.systemFields.find((f) => f.name === "parent"), [table.systemFields]);
-  const idxField = useMemo(() => table.systemFields.find((f) => f.name === "idx"), [table.systemFields]);
   const parentTables = table.parentTables;
-  const formFields = useMemo(() => (isChild ? [...fields, ...[parentField, idxField].filter((f): f is SchemaField => !!f)] : fields), [isChild, fields, parentField, idxField]);
+  const formFields = useMemo(() => (isChild ? [...fields, ...[parentField].filter((f): f is SchemaField => !!f)] : fields), [isChild, fields, parentField]);
   // Tabs → cards → columns, from the schema file's layout breaks (or its older groups).
   const laid = useMemo(() => rowLayout(placed, table.layout, table.patches), [placed, table.layout, table.patches]);
   const initial = useMemo<Record<string, unknown>>(() => {
@@ -153,6 +154,7 @@ export function RowPanel({
   const [tried, setTried] = useState(false);
   // The slot at the bottom of the pop-up where a Child table draws its delete-confirmation bar.
   const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<Tab>("l0");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState(false);
@@ -181,8 +183,7 @@ export function RowPanel({
       if (f.name === "parent") {
         if (!parentTables.length) out[f.name] = "No table has a Child table field for this one yet";
         else if (e) out[f.name] = "Choose the row this belongs to";
-      } else if (f.name === "idx" && e) out[f.name] = "A whole number, 0 or more";
-      else if (e) out[f.name] = e;
+      } else if (e) out[f.name] = e;
     }
     return out;
   }, [values, formFields, parentTables.length, isNew]);
@@ -210,13 +211,10 @@ export function RowPanel({
     // Only the columns the form edits go back; the server keeps the rest.
     const out: Row = { ...(row ? { id: row.id } : {}), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) };
     if (isChild) {
-      // A new child row names its parent, and goes last unless it was given a position; an existing one sends
-      // them only when changed (moving a row to another parent is allowed).
+      // A new child row names its parent; an existing one sends it only when changed (moving a row to another
+      // parent is allowed).
       const parentId = coerce(parentField!, values.parent) as string | null;
-      const position = coerce(idxField!, values.idx);
       if (!row || dirty.some((f) => f.name === "parent")) out.parent = parentId;
-      if (!row) out.idx = position ?? (await nextIdx(table.table, String(parentId)));
-      else if (dirty.some((f) => f.name === "idx")) out.idx = position;
     }
     const ok = await onSave(out, { another, close });
     if (ok && !isNew && !close) setMode("view");
@@ -239,7 +237,7 @@ export function RowPanel({
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (modalAbove()) return;
+      if (modalAbove(root.current)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (editing) save();
@@ -316,7 +314,7 @@ export function RowPanel({
   /** A Child table field: its rows in place, with Add / Edit / Delete (once this row is saved). */
   const childCell = (f: SchemaField) => (
     <div key={f.name} className="col-span-full min-w-0">
-      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} overlayHost={overlayHost} onOpenAll={(t, id) => onOpenFiltered(t, "parent", id)} />
+      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} overlayHost={overlayHost} tables={tables} onOpenRef={onOpenRef} onOpenFiltered={onOpenFiltered} onEditSchema={onEditSchema} onOpenAll={(t, id) => onOpenFiltered(t, "parent", id)} />
     </div>
   );
   /** A child table's parent row and position: first on the first tab. */
@@ -332,7 +330,7 @@ export function RowPanel({
               <Button size="xs" className="ml-2 align-middle" onClick={onEditSchema}>Open schema</Button>
             </p>
           )}
-          {!none && editing && parentField && (
+          {!none && editing && !lockedParent && parentField && (
             <div className="flex min-w-0 flex-col gap-1.5">
               <label htmlFor="rp-parent" className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
                 <TypeBadge type="REFERENCE" />
@@ -345,27 +343,19 @@ export function RowPanel({
               {tried && errors.parent && <p className="text-[12px] text-danger">{errors.parent}</p>}
             </div>
           )}
-          {!none && !editing && parentField && (
+          {!none && (!editing || lockedParent) && parentField && (
             <div className="flex min-w-0 flex-col gap-1">
               <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeBadge type="REFERENCE" /><span className="font-mono">parent</span></dt>
-              <dd className="min-w-0 truncate text-[13.5px]">{row ? <CellView field={parentField} row={row} onOpenRef={onOpenRef} /> : "—"}</dd>
+              <dd className="min-w-0 truncate text-[13.5px]">{row || (lockedParent && values.parent) ? <CellView field={parentField} row={(row ?? { id: "", parent: values.parent }) as DataRow} onOpenRef={onOpenRef} /> : "—"}</dd>
             </div>
           )}
-          {idxField && (editing ? (
-            <FormField id="rp-idx" field={idxField} value={values.idx} error={tried || dirty.some((f) => f.name === "idx") ? errors.idx : undefined} changed={dirty.some((f) => f.name === "idx")} onChange={(v) => setValues((cur) => ({ ...cur, idx: v }))} />
-          ) : (
-            <div className="flex min-w-0 flex-col gap-1">
-              <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeBadge type="INT" /><span className="font-mono">idx</span></dt>
-              <dd className="tnum text-[13.5px]">{row && row.idx !== null && row.idx !== undefined ? String(row.idx) : "—"}</dd>
-            </div>
-          ))}
         </div>
       </section>
     );
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
+    <div ref={root} className="flex h-full min-h-0 flex-col bg-surface">
       <header className="shrink-0 border-b border-border px-4 pt-3">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">

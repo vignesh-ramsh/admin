@@ -5,34 +5,33 @@ import { ChevronDown, Pin, PinOff, Plus, Rows3, Search, Trash2 } from "lucide-re
 import { rows as rowsApi, trash as trashApi } from "@/api/endpoints";
 import { actionError } from "@/api/errors";
 import { keys } from "@/api/query";
-import type { Row, SchemaField } from "@/api/types";
+import type { Row, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { isListed } from "../../lib/fieldTypes";
 import { plainValue, plural, shortId } from "../../lib/format";
-import { asDataRows, type DataRow } from "../../data/rows";
+import { asDataRows } from "../../data/rows";
 import { loadFileNames } from "../../data/fileNames";
-import { nextIdx } from "../../data/parents";
 import { loadRefLabels, tableOfStem, useRefLabelVersion } from "../../data/refs";
 import { useTable, type TableInfo } from "../../data/tables";
 import { Button, IconButton } from "../../ui/Button";
-import { Dialog } from "../../ui/Dialog";
 import { Checkbox, Input } from "../../ui/Inputs";
 import { MenuItem, Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/Toast";
-import { alignRight, CellView, coerce, FormField, validateValue } from "./cells";
+import { alignRight, CellView } from "./cells";
 import { isKeyColumn } from "./model";
 import { TABLE_MAX_H } from "./tableBox";
 import { useHeaderWheel } from "./headerWheel";
 import { ScrollBars } from "./ScrollBars";
+import { ChildSheet } from "./ChildSheet";
 
 /* The rows of a Child table field, inside the parent row they belong to: a small table with Add, Edit and Delete.
-   A row is edited by clicking it. The Delete icon in the header turns the position column into checkboxes (with a
-   select-all), and a bar at the bottom of the pop-up (not of the table) shows how many are selected, with Confirm
-   delete and Cancel. The header has Add row, Delete and a search of the rows already loaded, in that order, icons only
-   on a phone. The table scrolls sideways like the main list, with a truncated id and columns that can be pinned, and
+   A row is edited by clicking it. The first column is a checkbox column, with a select-all in its header, as in the
+   main list; ticking any row shows a bar at the bottom of the pop-up (not of the table) with how many are selected,
+   Confirm delete and Cancel. The header has Add row (solid, icon only on a phone) and a search of the rows already
+   loaded. The table scrolls sideways like the main list, with a truncated id and columns that can be pinned, and
    up and down inside a box of limited height. Each change is saved on its own, at once, the way the rest of the Data
-   Browser saves a row; it does not wait for the parent's own Save. A child row is `parent = <this row's id>`, listed by
-   its `idx`. */
+   Browser saves a row; it does not wait for the parent's own Save. A child row is `parent = <this row's id>`, listed
+   newest first. */
 
 /** The most rows listed; a table with more is opened whole (filtered to this parent) from the header. */
 const LIMIT = 200;
@@ -52,15 +51,16 @@ const ROW_HOVER = "bg-surface group-hover/row:bg-[color-mix(in_oklab,var(--text)
 const ROW_SELECTED = "bg-[color-mix(in_oklab,var(--accent-action)_7%,var(--surface))]";
 const TH = "sticky top-0 z-20 h-8 border-b border-r border-border bg-sunken text-left text-[12px] font-medium text-text-muted";
 
-export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOpenAll, overlayHost }: { field: SchemaField; parentTable: string; parentId: string | null; canEdit: boolean; editing: boolean; onOpenAll: (childTable: string, parentId: string) => void; /** Where the delete-confirmation bar is drawn: the bottom of the pop-up. */ overlayHost: HTMLElement | null }) {
+export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOpenAll, overlayHost, tables, onOpenRef, onOpenFiltered, onEditSchema }: { field: SchemaField; parentTable: string; parentId: string | null; canEdit: boolean; editing: boolean; onOpenAll: (childTable: string, parentId: string) => void; /** Where the delete-confirmation bar is drawn: the bottom of the pop-up. */ overlayHost: HTMLElement | null; tables: TableMeta[]; onOpenRef: (table: string, value: string, field?: string) => void; onOpenFiltered: (table: string, field: string, id: string) => void; onEditSchema: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   useRefLabelVersion();
   const childName = tableOfStem(field.target);
   const { table: child, loading: childLoading, error: childError } = useTable(childName ?? null);
-  const [dialog, setDialog] = useState<null | { row: DataRow | null }>(null);
-  const [selecting, setSelecting] = useState(false);
+  const [panel, setPanel] = useState<null | { id: string; seed: Row | null }>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
+  // Ticking a row's box is what starts a delete: the delete bar shows while anything is ticked.
+  const selecting = sel.size > 0;
   const [deleting, setDeleting] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -76,7 +76,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
     queryKey: rowsKey,
     enabled: !!parentId && !!childName && !!child,
     staleTime: 15_000,
-    queryFn: () => rowsApi.list({ table: childName!, filters: { parent: { eq: parentId } }, order_by: ["idx"], limit: LIMIT, with_total: true }),
+    queryFn: () => rowsApi.list({ table: childName!, filters: { parent: { eq: parentId } }, order_by: ["-id"], limit: LIMIT, with_total: true }),
   });
   const rows = useMemo(() => asDataRows(list.data?.rows ?? []), [list.data]);
   const cols = useMemo(() => (child ? columnsOf(child) : []), [child]);
@@ -93,10 +93,9 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
   const total = list.data?.total ?? rows.length;
   const writable = canEdit && !!child && !child.readOnly && !!parentId;
 
-  const cancelSelecting = () => { setSelecting(false); setSel(new Set()); };
-  // A different parent row, or no rows left to select: back to the normal table.
+  const cancelSelecting = () => setSel(new Set());
+  // A different parent row: nothing stays ticked.
   useEffect(cancelSelecting, [parentId]);
-  useEffect(() => { if (selecting && !list.isPending && rows.length === 0) cancelSelecting(); }, [selecting, list.isPending, rows.length]);
   // Esc cancels the selection first, instead of closing the whole row.
   useEffect(() => {
     if (!selecting) return;
@@ -109,7 +108,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return rows;
-    return rows.filter((r) => r.id.toLowerCase().includes(q) || String(r.idx ?? "").includes(q) || cols.some((f) => plainValue(f, r[f.name]).toLowerCase().includes(q)));
+    return rows.filter((r) => r.id.toLowerCase().includes(q) || cols.some((f) => plainValue(f, r[f.name]).toLowerCase().includes(q)));
   }, [rows, cols, query]);
   // A row the search hides cannot stay selected: Confirm delete would remove rows that are not on screen.
   useEffect(() => {
@@ -167,18 +166,13 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
           {parentId && child ? ` · ${list.isPending ? "loading" : plural(total, "row")}` : ""}
         </span>
       </div>
-      {!selecting && (
-        <span className="flex shrink-0 items-center gap-1">
-          {writable && <Button icon={<Plus size={14} />} onClick={() => setDialog({ row: null })} className="max-sm:hidden">Add row</Button>}
-          {writable && <IconButton label="Add row" icon={<Plus size={15} />} onClick={() => setDialog({ row: null })} className="sm:hidden" />}
-          {writable && total > 0 && (
-            <IconButton label="Delete rows…" icon={<Trash2 size={14} />} onClick={() => setSelecting(true)} className="hover:text-danger" />
-          )}
-          {rows.length > 0 && (
-            <IconButton label="Search these rows" icon={<Search size={14} />} pressed={searching} onClick={() => { if (searching) setQuery(""); setSearching(!searching); }} />
-          )}
-        </span>
-      )}
+      <span className="flex shrink-0 items-center gap-1">
+        {writable && <Button icon={<Plus size={14} />} onClick={() => setPanel({ id: "new", seed: null })} className="max-sm:hidden">Add row</Button>}
+        {writable && <Button variant="primary" icon={<Plus size={16} />} aria-label="Add row" title="Add row" onClick={() => setPanel({ id: "new", seed: null })} className="sm:hidden" />}
+        {rows.length > 0 && (
+          <IconButton label="Search these rows" icon={<Search size={14} />} pressed={searching} onClick={() => { if (searching) setQuery(""); setSearching(!searching); }} />
+        )}
+      </span>
     </div>
   );
 
@@ -235,7 +229,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
           <thead ref={head}>
             <tr>
               <th scope="col" className={cn(TH, "left-0 z-30 px-0 font-mono")} style={{ position: "sticky" }}>
-                {selecting ? <div className="flex justify-center"><Checkbox checked={allSelected} indeterminate={someSelected} onChange={() => setSel(allSelected ? new Set() : new Set(visible.map((r) => r.id)))} label="Select all rows" /></div> : <span className="block px-2.5 text-right">#</span>}
+                <div className="flex justify-center"><Checkbox checked={allSelected} indeterminate={someSelected} onChange={() => setSel(allSelected ? new Set() : new Set(visible.map((r) => r.id)))} label="Select all rows" /></div>
               </th>
               <th scope="col" className={th("id")} style={idPinned ? { position: "sticky", left: SEL_W } : undefined}>
                 <div className="flex h-full items-center gap-1 pl-3 pr-1">
@@ -258,17 +252,13 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
           <tbody>
             {(childLoading || list.isPending) && <tr><td colSpan={cols.length + 2} className="px-3 py-3 text-text-faint">Loading…</td></tr>}
             {visible.map((r) => {
-              const chosen = selecting && sel.has(r.id);
+              const chosen = sel.has(r.id);
               const bg = chosen ? ROW_SELECTED : ROW_HOVER;
               const td = cn("border-b border-r border-border p-0 last:border-r-0", bg);
               return (
-                <tr key={r.id} onClick={selecting ? () => toggleRow(r.id) : writable ? () => setDialog({ row: r }) : undefined} aria-selected={selecting ? chosen : undefined} className={cn("group/row", (writable || selecting) && "cursor-pointer")} style={{ height: ROW_H }}>
-                  <td className={cn(td, "sticky left-0 z-10")} onClick={selecting ? (e) => e.stopPropagation() : undefined}>
-                    {selecting ? (
-                      <div className="flex justify-center"><Checkbox checked={sel.has(r.id)} onChange={() => toggleRow(r.id)} label={`Select row ${r.idx ?? ""}`} /></div>
-                    ) : (
-                      <span className="tnum block px-2.5 text-right text-text-faint">{String(r.idx ?? "")}</span>
-                    )}
+                <tr key={r.id} onClick={selecting ? () => toggleRow(r.id) : writable ? () => setPanel({ id: r.id, seed: null }) : undefined} aria-selected={selecting ? chosen : undefined} className={cn("group/row", (writable || selecting) && "cursor-pointer")} style={{ height: ROW_H }}>
+                  <td className={cn(td, "sticky left-0 z-10")} onClick={(e) => e.stopPropagation()}>
+                    <div className="flex justify-center"><Checkbox checked={chosen} onChange={() => toggleRow(r.id)} label={`Select row ${r.id}`} /></div>
                   </td>
                   <td className={cn(td, idPinned && "sticky z-10", lastPinned === "id" && "shadow-[1px_0_0_var(--border)]")} style={idPinned ? { left: SEL_W } : undefined}>
                     <span className="block truncate px-3 font-mono text-[12px] text-text-muted" title={r.id}>{shortId(r.id)}</span>
@@ -286,7 +276,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
             {!list.isPending && !childLoading && rows.length === 0 && (
               <tr>
                 <td colSpan={cols.length + 2} className="px-3 py-3 text-text-faint">
-                  No rows yet.{writable && <> <button type="button" onClick={() => setDialog({ row: null })} className="font-medium text-accent-700 hover:underline dark:text-accent-300">Add the first one</button>.</>}
+                  No rows yet.{writable && <> <button type="button" onClick={() => setPanel({ id: "new", seed: null })} className="font-medium text-accent-700 hover:underline dark:text-accent-300">Add the first one</button>.</>}
                 </td>
               </tr>
             )}
@@ -318,100 +308,23 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
           <button type="button" onClick={() => onOpenAll(childName, parentId)} className="font-medium text-accent-700 hover:underline dark:text-accent-300">Open all as a list</button>
         </p>
       )}
-      {dialog && child && (
-        <ChildRowDialog
+      {panel && child && parentId && (
+        <ChildSheet
           child={child}
+          tables={tables}
           parentId={parentId}
-          row={dialog.row}
-          onClose={() => setDialog(null)}
-          onSaved={async (another) => {
-            await refresh();
-            if (!another) setDialog(null);
-            else setDialog({ row: null });
-          }}
+          id={panel.id}
+          seed={panel.seed}
+          order={rows.map((r) => r.id)}
+          rows={rows}
+          onOpen={(id, seed) => setPanel({ id, seed: seed ?? null })}
+          onClose={() => setPanel(null)}
+          onChanged={refresh}
+          onOpenRef={onOpenRef}
+          onOpenFiltered={onOpenFiltered}
+          onEditSchema={onEditSchema}
         />
       )}
     </div>
-  );
-}
-
-/** The form for one child row: its own columns, and its place in the list. Saved straight to the server. */
-function ChildRowDialog({ child, parentId, row, onClose, onSaved }: { child: TableInfo; parentId: string; row: DataRow | null; onClose: () => void; onSaved: (another: boolean) => Promise<void> }) {
-  const toast = useToast();
-  const fields = useMemo(() => child.fields.filter((f) => f.type !== "TABLE" && !isKeyColumn(f)), [child.fields]);
-  const isNew = !row;
-  const [values, setValues] = useState<Record<string, unknown>>(() => (row ? { ...row } : Object.fromEntries(fields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)]))));
-  const [position, setPosition] = useState<string>(row?.idx != null ? String(row.idx) : "");
-  const [tried, setTried] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const errors = useMemo(() => {
-    const out: Record<string, string> = {};
-    for (const f of fields) {
-      const e = validateValue(f, coerce(f, values[f.name]), isNew);
-      if (e) out[f.name] = e;
-    }
-    return out;
-  }, [fields, values, isNew]);
-  const positionError = position.trim() !== "" && !/^\d+$/.test(position.trim()) ? "A whole number, 0 or more" : null;
-  const invalid = Object.keys(errors).length + (positionError ? 1 : 0);
-
-  const save = async (another: boolean) => {
-    setTried(true);
-    if (invalid) return;
-    setBusy(true);
-    try {
-      const idx = position.trim() === "" ? (isNew ? await nextIdx(child.table, parentId) : row!.idx) : Number(position);
-      const data: Row = { ...(isNew ? { parent: parentId } : { id: row!.id }), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])), idx };
-      await rowsApi.save(child.table, data);
-      toast.success(isNew ? "Row added" : "Row saved");
-      await onSaved(another && isNew);
-    } catch (e) {
-      toast.error("Could not save", actionError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog
-      title={isNew ? `Add a ${child.stem} row` : `Edit ${child.stem} row`}
-      icon={<Rows3 size={16} />}
-      size="md"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          {isNew && <Button disabled={busy} onClick={() => void save(true)} className="max-sm:hidden">Save and add another</Button>}
-          <Button variant="primary" disabled={busy} onClick={() => void save(false)} kbd="⌘S">{isNew ? "Add row" : "Save"}</Button>
-        </>
-      }
-    >
-      <form
-        className="grid grid-cols-1 gap-x-5 gap-y-3.5 pt-1 sm:grid-cols-2"
-        onSubmit={(e) => { e.preventDefault(); void save(false); }}
-        onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void save(false); } }}
-      >
-        {fields.map((f) => (
-          <FormField
-            key={f.name}
-            id={`cr-${f.name}`}
-            field={f}
-            value={values[f.name]}
-            error={tried ? errors[f.name] : undefined}
-            className={f.type === "TEXT" || f.type === "JSON" ? "sm:col-span-2" : undefined}
-            onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))}
-          />
-        ))}
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <label htmlFor="cr-idx" className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
-            <span className="font-mono text-text">idx</span>
-            <span className="ml-auto text-[12px] font-normal text-text-faint">Position</span>
-          </label>
-          <Input id="cr-idx" value={position} inputMode="numeric" invalid={tried && !!positionError} placeholder={isNew ? "Last" : undefined} onChange={(e) => setPosition(e.target.value)} className="tnum" />
-          {tried && positionError ? <p className="text-[12px] text-danger">{positionError}</p> : <p className="text-[12px] text-text-faint">Rows are listed by this number{isNew ? "; empty puts it last." : "."}</p>}
-        </div>
-        <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
-      </form>
-    </Dialog>
   );
 }
