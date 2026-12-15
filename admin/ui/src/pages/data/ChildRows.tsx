@@ -8,6 +8,7 @@ import { keys } from "@/api/query";
 import type { Row, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { isListed } from "../../lib/fieldTypes";
+import { useLongPress, usePhone } from "../../lib/hooks";
 import { plainValue, plural, shortId } from "../../lib/format";
 import { asDataRows } from "../../data/rows";
 import { loadFileNames } from "../../data/fileNames";
@@ -135,6 +136,9 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
     if (name === "id") { setIdPinned((v) => !v); return; }
     setPinnedNames((cur) => (cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]));
   };
+  // On a phone, holding a header pins or unpins its column.
+  const phone = usePhone();
+  const holdBind = useLongPress(togglePin, phone);
   const totalW = SEL_W + ID_W + cols.length * COL_W;
 
   const removeSelected = async () => {
@@ -231,7 +235,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
               <th scope="col" className={cn(TH, "left-0 z-30 px-0 font-mono")} style={{ position: "sticky" }}>
                 <div className="flex justify-center"><Checkbox checked={allSelected} indeterminate={someSelected} onChange={() => setSel(allSelected ? new Set() : new Set(visible.map((r) => r.id)))} label="Select all rows" /></div>
               </th>
-              <th scope="col" className={th("id")} style={idPinned ? { position: "sticky", left: SEL_W } : undefined}>
+              <th scope="col" className={th("id", phone ? "select-none" : undefined)} {...holdBind("id")} style={idPinned ? { position: "sticky", left: SEL_W } : undefined}>
                 <div className="flex h-full items-center gap-1 pl-3 pr-1">
                   <span className="min-w-0 flex-1 truncate font-mono">id</span>
                   {idPinned && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}
@@ -239,7 +243,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
                 </div>
               </th>
               {ordered.map((c) => (
-                <th key={c.name} scope="col" className={th(c.name)} style={pinnedNames.includes(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined}>
+                <th key={c.name} scope="col" className={th(c.name, phone ? "select-none" : undefined)} {...holdBind(c.name)} style={pinnedNames.includes(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined}>
                   <div className={cn("flex h-full items-center gap-1 pl-3 pr-1", alignRight(c) && "flex-row-reverse pl-1 pr-3")}>
                     <span className="min-w-0 flex-1 truncate font-mono" title={c.name}>{c.name}</span>
                     {pinnedNames.includes(c.name) && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}

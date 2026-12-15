@@ -22,12 +22,12 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Sheet } from "../../ui/Dialog";
 import { useToast } from "../../ui/Toast";
 import { usePageCrumb } from "../../shell/crumbs";
-import { CellView, defaultWidth } from "./cells";
+import { defaultWidth } from "./cells";
 import { ColumnsMenu, type ColumnState } from "./Columns";
 import { DataGrid, type Density, type GridHandle } from "./DataGrid";
 import { AddFilter, FilterChip, newCondition } from "./Filters";
 import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, UnsavedDialog, type ExportScope } from "./DataDialogs";
-import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, subtitleField, titleField, type Query } from "./model";
+import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
 import { TableExplorer } from "./TableExplorer";
 import { actionError, loadError } from "@/api/errors";
@@ -547,8 +547,9 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
 
           {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-            <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className="w-full sm:w-60" onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />
-            <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap")}>
+            <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className="min-w-0 flex-1 sm:w-60 sm:flex-none" onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />
+            {phone && <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact />}
+            <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap", phone && !query.conditions.length && !sortLabel && !query.search && "hidden")}>
               {query.conditions.map((cd) => (
                 <FilterChip
                   key={cd.id}
@@ -558,7 +559,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                   onRemove={() => setQuery({ ...query, conditions: query.conditions.filter((x) => x.id !== cd.id) })}
                 />
               ))}
-              <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact={phone && query.conditions.length > 0} />
+              {!phone && <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} />}
               {sortLabel && (
                 <span className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-strong pl-2 text-[12.5px] text-text-muted max-sm:h-10">
                   Sorted by <span className="font-mono text-text">{sortLabel}</span>
@@ -601,8 +602,6 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                     {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={startNew}>New row</Button>}
                   </div>
                 </div>
-              ) : phone ? (
-                <CardList table={table} rows={rows} hasMore={!!rowsQuery.hasNextPage} total={total} onOpen={openRow} onMore={loadMore} openId={dataRow} />
               ) : (
                 <DataGrid
                   key={table.table}
@@ -628,7 +627,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                 />
               )}
 
-              {!phone && (
+              {(
                 <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[12px] text-text-faint">
                   <span className="tnum">
                     Showing <span className="text-text-muted">{formatNumber(rows.length)}</span>{total !== null && <> of <span className="text-text-muted">{matchingLabel}</span></>} rows
@@ -739,42 +738,5 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       {leaving !== null && <UnsavedDialog isNew={isNewRow} stem={table.stem} count={leaving} saving={leaveSaving} onKeep={() => setLeaving(null)} onDiscard={closePanelNow} onSave={() => void saveAndLeave()} />}
       {dialog === "delete" && <DeleteDialog count={allMatching ? selectedCount : deleteIds.length} table={table.table} onClose={() => setDialog(null)} onConfirm={() => void doDelete(deleteIds)} />}
     </>
-  );
-}
-
-/* Phones: a row is a card — title, key facts, tap to open. */
-function CardList({ table, rows, hasMore, total, onOpen, onMore, openId }: { table: TableInfo; rows: DataRow[]; hasMore: boolean; total: number | null; onOpen: (id: string) => void; onMore: () => void; openId: string | null }) {
-  const tf = titleField(table);
-  const sf = subtitleField(table);
-  const facts = table.fields.filter((f) => isListed(f) && f !== tf && f !== sf && ["SELECT", "REFERENCE", "DATE", "DECIMAL", "BOOLEAN"].includes(f.type)).slice(0, 4);
-  return (
-    <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3">
-      <ul className="flex flex-col gap-2">
-        {rows.map((r) => (
-          <li key={r.id}>
-            <button type="button" onClick={() => onOpen(r.id)} className={cn("w-full rounded-xl border bg-surface p-3 text-left shadow-card active:bg-hover", openId === r.id ? "border-accent-500" : "border-border")}>
-              <div className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{tf ? plainValue(tf, r[tf.name]) || "Untitled" : r.id.slice(0, 8)}</span>
-                <span className="shrink-0 font-mono text-[12px] text-text-faint">{r.id.slice(0, 6)}</span>
-              </div>
-              {sf && <p className="truncate text-[13px] text-text-muted">{plainValue(sf, r[sf.name])}</p>}
-              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
-                {facts.map((f) => (
-                  <div key={f.name} className="min-w-0">
-                    <dt className="font-mono text-[11.5px] text-text-faint">{f.name}</dt>
-                    <dd className="truncate text-[13px]"><CellView field={f} row={r} /></dd>
-                  </div>
-                ))}
-              </dl>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {hasMore ? (
-        <Button className="mt-3 w-full" onClick={onMore}>Load more{total !== null ? ` · ${formatNumber(Math.max(0, total - rows.length))} left` : ""}</Button>
-      ) : (
-        <p className="py-4 text-center text-[12.5px] text-text-faint">{plural(rows.length, "row")}</p>
-      )}
-    </div>
   );
 }

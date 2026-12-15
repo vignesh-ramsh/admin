@@ -7,14 +7,14 @@ import { keys } from "@/api/query";
 import type { EventRegistry, EventRow, HookRow } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
-import { useLocalState } from "../../lib/hooks";
+import { useLocalState, usePhone } from "../../lib/hooks";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Badge } from "../../ui/Badge";
-import { Button } from "../../ui/Button";
+import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { SearchInput, Select } from "../../ui/Inputs";
 import { Tabs } from "../../ui/Tabs";
-import { DataTable, EmptyState, KV, Mono, PageFrame, Section, Toolbar } from "../kit";
+import { DataTable, EmptyState, KV, Mono, PageFrame, Section, TabsBar, Toolbar } from "../kit";
 
 /* Everything registered that runs when something happens, in the process serving this page:
      table hooks   what runs when a row is saved or deleted (plugins' hooks/<Table>.py, via relay)
@@ -33,6 +33,7 @@ const matches = (text: string, q: string) => !q || text.toLowerCase().includes(q
 
 export function EventsPage() {
   usePageCrumb(null, []);
+  const phone = usePhone();
   const [tab, setTab] = useLocalState<Tab>("admin-events-tab", "hooks");
   const [q, setQ] = useState("");
   const [plugin, setPlugin] = useState(ALL);
@@ -55,22 +56,27 @@ export function EventsPage() {
     { label: "Undeclared", value: data ? undeclared : "—", sub: undeclared ? "listened to, emitter unknown" : data ? "Every event has an owner" : "", warn: undeclared > 0, icon: <CircleAlert size={15} /> },
   ];
 
-  return (
-    <PageFrame
-      title="Events"
-      description="Everything registered that runs when something happens: table hooks, event-bus events and the signals that push a reload."
-      actions={<Button variant="ghost" icon={<RefreshCw size={15} className={query.isFetching ? "animate-spin" : ""} />} onClick={() => void query.refetch()}>Refresh</Button>}
-      tabs={<div className="-mt-2 border-b border-border"><Tabs value={tab} onChange={setTab} items={[{ value: "hooks", label: "Table hooks", count: data?.hooks?.length }, { value: "events", label: "Events", count: data?.events.length }]} /></div>}
-    >
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+  const tilesEl = (
+    <div className={cn(phone ? "scrollbar-none -mx-4 flex gap-3 overflow-x-auto px-4" : "grid grid-cols-2 gap-3 lg:grid-cols-4")}>
         {tiles.map((t) => (
-          <div key={t.label} className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface p-3.5 shadow-card">
+          <div key={t.label} className="flex min-w-0 flex-col gap-1 max-sm:w-40 max-sm:shrink-0 rounded-xl border border-border bg-surface p-3.5 shadow-card">
             <span className="flex items-center gap-1.5 text-[12.5px] text-text-muted"><span className={cn(t.warn ? "text-warning" : "text-text-faint")}>{t.icon}</span>{t.label}</span>
             <span className="tnum text-[22px] font-semibold leading-tight">{t.value}</span>
             <span className="truncate text-[12px] text-text-faint">{t.sub}</span>
           </div>
         ))}
       </div>
+  );
+
+  return (
+    <PageFrame
+      title="Events"
+      description="Everything registered that runs when something happens: table hooks, event-bus events and the signals that push a reload."
+      actions={!phone && <Button variant="ghost" icon={<RefreshCw size={15} className={query.isFetching ? "animate-spin" : ""} />} onClick={() => void query.refetch()}>Refresh</Button>}
+      lead={phone ? tilesEl : undefined}
+      tabs={<TabsBar end={phone ? <IconButton label="Refresh" icon={<RefreshCw size={16} className={query.isFetching ? "animate-spin" : ""} />} onClick={() => void query.refetch()} /> : undefined}><Tabs value={tab} onChange={setTab} items={[{ value: "hooks", label: "Table hooks", count: data?.hooks?.length }, { value: "events", label: "Events", count: data?.events.length }]} /></TabsBar>}
+    >
+      {!phone && tilesEl}
 
       {query.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load what is registered" action={<Button onClick={() => void query.refetch()}>Try again</Button>}>{loadError(query.error)}</EmptyState>
@@ -78,13 +84,9 @@ export function EventsPage() {
         <p className="flex items-center gap-2 text-[13px] text-text-faint"><Loader2 size={14} className="animate-spin" /> Loading…</p>
       ) : (
         <>
-          <Toolbar right={<span>{tab === "hooks" ? plural(hooks.length, "hook") : plural(events.length, "event")}</span>}>
-            <SearchInput value={q} onChange={setQ} placeholder={tab === "hooks" ? "Search table, event, handler or file…" : "Search event, plugin or handler…"} className="w-full sm:w-[320px]" />
-            <Select value={plugin} onChange={(e) => setPlugin(e.target.value)} aria-label="Plugin" className="w-[180px]">
+          <Toolbar right={<span>{tab === "hooks" ? plural(hooks.length, "hook") : plural(events.length, "event")}</span>} search={<SearchInput value={q} onChange={setQ} placeholder={tab === "hooks" ? "Search table, event, handler or file…" : "Search event, plugin or handler…"} className="w-44 sm:w-[320px]" />} filters={<><Select value={plugin} onChange={(e) => setPlugin(e.target.value)} aria-label="Plugin" className="w-[180px]">
               <option value={ALL}>All plugins</option>
-              {plugins.map((p) => <option key={p} value={p}>{p}</option>)}
-            </Select>
-          </Toolbar>
+              {plugins.map((p) => <option key={p} value={p}>{p}</option>)}</Select></>} active={plugin ? 1 : 0} onClear={() => setPlugin(ALL)} />
           {tab === "hooks" ? <HooksTab data={data!} rows={hooks} filtered={!!q || !!plugin} /> : <EventsTab rows={events} onOpen={setOpen} filtered={!!q || !!plugin} />}
           {tab === "events" && <PushedSection pushed={data!.pushed} />}
         </>

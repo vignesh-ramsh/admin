@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArchiveRestore, CircleAlert, ListFilter, Loader2, Trash2 } from "lucide-react";
+import { AlertTriangle, ArchiveRestore, CircleAlert, Eraser, ListFilter, Loader2, Trash2 } from "lucide-react";
 import { trash as trashApi } from "@/api/endpoints";
 import { actionError, loadError } from "@/api/errors";
 import { keys } from "@/api/query";
 import type { DropType, TrashRow, TrashRowDetail } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatDateTime, plural } from "../../lib/format";
-import { useDebounced } from "../../lib/hooks";
+import { useDebounced, usePhone } from "../../lib/hooks";
 import { loadRefLabels } from "../../data/refs";
 import { useTable } from "../../data/tables";
 import { useWorkspace } from "../../data/workspace";
 import { CellView } from "../data/cells";
 import { usePageCrumb } from "../../shell/crumbs";
-import { Button } from "../../ui/Button";
+import { Button, IconButton } from "../../ui/Button";
 import { Field, Input, SearchInput, Select } from "../../ui/Inputs";
 import { Badge, type Tone } from "../../ui/Badge";
 import { Popover } from "../../ui/Popover";
@@ -21,7 +21,7 @@ import { Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock, CopyButton } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, DataTable, EmptyState, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col } from "../kit";
+import { BulkBar, DataTable, EmptyState, FilterButton, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col } from "../kit";
 
 const DAY = 86400000;
 
@@ -77,6 +77,7 @@ export function TrashPage() {
   const [filter, setFilterState] = useState<TrashFilter>(NO_FILTER);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterBtn, setFilterBtn] = useState<HTMLButtonElement | null>(null);
+  const phone = usePhone();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -171,15 +172,16 @@ export function TrashPage() {
       title="Trash"
       description={retention > 0 ? <>Deleted rows, and the values of dropped columns and tables, stay here for {plural(retention, "day")}, then they are removed for good.</> : "Deleted rows, and the values of dropped columns and tables, stay here until they are removed."}
     >
-      <Toolbar right={total === null ? undefined : plural(total, "row")}>
-        <SearchInput value={q} onChange={setQ} placeholder="Search table, ID, deleted by or date…" className="w-full sm:w-72" />
-        <Button ref={setFilterBtn} icon={<ListFilter size={14} />} onClick={() => setFilterOpen((v) => !v)} aria-expanded={filterOpen} className={cn(activeFilters > 0 && "border-accent-500")}>
+      <Toolbar right={total === null ? undefined : plural(total, "row")} search={<SearchInput value={q} onChange={setQ} placeholder="Search table, ID, deleted by or date…" className="w-44 sm:w-72" />}>
+        {phone ? <FilterButton btnRef={setFilterBtn} active={activeFilters} open={filterOpen} onClick={() => setFilterOpen((v) => !v)} /> : (
+          <Button ref={setFilterBtn} icon={<ListFilter size={14} />} onClick={() => setFilterOpen((v) => !v)} aria-expanded={filterOpen} className={cn(activeFilters > 0 && "border-accent-500")}>
           Filter
           {activeFilters > 0 && <span className="rounded bg-accent-action px-1.5 text-[11.5px] font-semibold text-white tnum">{activeFilters}</span>}
         </Button>
-        {activeFilters > 0 && <Button variant="ghost" size="sm" onClick={() => setFilter(NO_FILTER)}>Clear filters</Button>}
+        )}
+        {activeFilters > 0 && (phone ? <IconButton label="Clear filters" icon={<Eraser size={17} />} onClick={() => setFilter(NO_FILTER)} className="border border-border-strong bg-surface shadow-card" /> : <Button variant="ghost" size="sm" onClick={() => setFilter(NO_FILTER)}>Clear filters</Button>)}
       </Toolbar>
-      <Popover anchor={filterBtn} open={filterOpen} onClose={() => setFilterOpen(false)} width={320} title="Filter trash" className="p-4">
+      <Popover anchor={filterBtn} open={filterOpen} onClose={() => setFilterOpen(false)} width={320} title="Filter trash" className="p-4" sheetClassName="px-4 pb-5 pt-1">
         <div className="flex flex-col gap-4">
           <Field label="Table" htmlFor="trash-table">
             <Select id="trash-table" value={filter.table} onChange={(e) => setFilter({ table: e.target.value })}>

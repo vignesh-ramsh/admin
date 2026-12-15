@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
 
 export function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
@@ -14,6 +14,34 @@ export function useMediaQuery(query: string): boolean {
 
 /** Breakpoints shared by every responsive decision in the shell. */
 export const usePhone = () => useMediaQuery("(max-width: 639px)");
+/** Touch-and-hold: after `ms` without moving, calls `onLong(key)` and swallows the click that follows the release.
+ *  `bind(key)` gives the props for one element; with `enabled` off it gives none. */
+export function useLongPress(onLong: (key: string) => void, enabled: boolean, ms = 450) {
+  const timer = useRef(0);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const cancel = () => { window.clearTimeout(timer.current); start.current = null; };
+  useEffect(() => cancel, []);
+  return (key: string): HTMLAttributes<HTMLElement> => {
+    if (!enabled) return {};
+    return {
+      onPointerDown: (e) => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest("[role=separator]")) return;
+        fired.current = false;
+        start.current = { x: e.clientX, y: e.clientY };
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => { fired.current = true; start.current = null; navigator.vibrate?.(12); onLong(key); }, ms);
+      },
+      onPointerMove: (e) => { const s = start.current; if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) cancel(); },
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+      onPointerLeave: cancel,
+      onClickCapture: (e) => { if (fired.current) { fired.current = false; e.preventDefault(); e.stopPropagation(); } },
+      onContextMenu: (e) => e.preventDefault(),
+    };
+  };
+}
+
 export const useBelowLg = () => useMediaQuery("(max-width: 1023px)");
 export const useBelowXl = () => useMediaQuery("(max-width: 1279px)");
 

@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Eraser, Info, ListFilter, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { initials, relativeTime } from "../lib/format";
 import { usePhone } from "../lib/hooks";
@@ -7,23 +7,58 @@ import { Button, IconButton } from "../ui/Button";
 import { Checkbox, Input } from "../ui/Inputs";
 import { Dialog, MaximizeButton } from "../ui/Dialog";
 import type { Tone } from "../ui/Badge";
+import { Popover } from "../ui/Popover";
 
 /* The building blocks every list screen shares, so Users, Sessions,
    Trash and the rest read as one product: a page header, filter pills
    with counts, a table that turns into cards on phones, a floating bulk
    bar and a typed confirm. */
 
-export function PageFrame({ title, description, actions, children, tabs, width = "max-w-7xl" }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; tabs?: ReactNode; width?: string }) {
+/** A page's title and what it is for. On a phone the description hides behind an (i) pill beside the title, and a
+ *  tap on the pill shows it as a tooltip. */
+export function PageTitle({ title, description, descriptionClass = "text-[13.5px]" }: { title: ReactNode; description?: ReactNode; descriptionClass?: string }) {
+  const phone = usePhone();
+  const [pill, setPill] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-2">
+        <h1 className="text-[22px] font-semibold tracking-[-0.015em]">{title}</h1>
+        {phone && description && (
+          <button ref={setPill} type="button" aria-label="About this page" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border-strong text-text-muted transition-colors", open && "bg-active text-text")}>
+            <Info size={13} />
+          </button>
+        )}
+      </div>
+      {description && !phone && <p className={cn("mt-1 max-w-2xl text-text-muted", descriptionClass)}>{description}</p>}
+      {phone && description && (
+        <Popover anchor={pill} open={open} onClose={() => setOpen(false)} sheetOnPhone={false} width={Math.min(300, window.innerWidth - 32)} className="px-3 py-2.5 text-[13px] leading-snug text-text-muted">
+          {description}
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+/** The row under a page header that holds its tabs. `end` sits at the right end of the same row. */
+export function TabsBar({ children, end }: { children: ReactNode; end?: ReactNode }) {
+  return (
+    <div className="-mt-2 flex items-center gap-2 border-b border-border">
+      <div className="min-w-0 flex-1">{children}</div>
+      {end && <span className="shrink-0 pb-1">{end}</span>}
+    </div>
+  );
+}
+
+export function PageFrame({ title, description, actions, children, tabs, lead, width = "max-w-7xl" }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; tabs?: ReactNode; /** Shown right under the header, above the tabs (used on a phone). */ lead?: ReactNode; width?: string }) {
   return (
     <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
       <div className={cn("mx-auto flex w-full flex-col gap-5 p-4 pb-24 sm:p-6 sm:pb-24 lg:px-8", width)}>
         <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
-          <div className="min-w-0">
-            <h1 className="text-[22px] font-semibold tracking-[-0.015em]">{title}</h1>
-            {description && <p className="mt-1 max-w-2xl text-[13.5px] text-text-muted">{description}</p>}
-          </div>
+          <PageTitle title={title} description={description} />
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
+        {lead}
         {tabs}
         {children}
       </div>
@@ -31,12 +66,81 @@ export function PageFrame({ title, description, actions, children, tabs, width =
   );
 }
 
-export function Toolbar({ children, right }: { children: ReactNode; right?: ReactNode }) {
+/** A list page's search and filters. On a wider screen everything sits in one wrapping row, as given. On a phone:
+ *  the search and a Filter button share the first row (the button opens a sheet with `filters`, and shows how many
+ *  are set), the status pills get a row of their own under it and scroll sideways, and `right` is dropped unless
+ *  `rightOnPhone` puts it into the Filter sheet. */
+export function Toolbar({ children, right, search, pills, filters, active = 0, onClear, rightOnPhone }: {
+  children?: ReactNode;
+  right?: ReactNode;
+  search?: ReactNode;
+  pills?: ReactNode;
+  /** Extra filters (dropdowns, switches): inline on a wide screen, in the Filter sheet on a phone. */
+  filters?: ReactNode;
+  /** How many of `filters` are set, for the Filter button's badge. */
+  active?: number;
+  onClear?: () => void;
+  rightOnPhone?: boolean;
+}) {
+  const phone = usePhone();
+  const [btn, setBtn] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  if (!phone) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {search}
+        {pills}
+        {filters}
+        {children}
+        {right && <div className="ml-auto flex items-center gap-2 text-[12.5px] text-text-faint">{right}</div>}
+      </div>
+    );
+  }
+  const sheet = filters || (rightOnPhone && right);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {children}
-      {right && <div className="ml-auto flex items-center gap-2 text-[12.5px] text-text-faint">{right}</div>}
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-center gap-2">
+        {search && <div className="min-w-0 flex-1 [&>*]:w-full!">{search}</div>}
+        {sheet && (
+          <FilterButton btnRef={setBtn} active={active} open={open} onClick={() => setOpen((v) => !v)} />
+        )}
+        {children}
+      </div>
+      {pills && <div className="-mx-4 [&>*]:mx-0! [&>*]:px-4!">{pills}</div>}
+      {sheet && (
+        <Popover anchor={btn} open={open} onClose={() => setOpen(false)} title="Filters" className="p-4" sheetClassName="px-4 pb-5 pt-1">
+          <div className="flex flex-col gap-3 [&_select]:w-full!">
+            {filters}
+            {rightOnPhone && right && <div className="flex items-center text-[13.5px] text-text-muted">{right}</div>}
+          </div>
+          {onClear && active > 0 && (
+            <Button variant="ghost" icon={<Eraser size={15} />} onClick={() => { onClear(); setOpen(false); }} className="mt-4 w-full">Clear filters</Button>
+          )}
+        </Popover>
+      )}
     </div>
+  );
+}
+
+/** The phone's square Filter button, with a badge for how many filters are set. */
+export function FilterButton({ btnRef, active, open, onClick }: { btnRef: (el: HTMLButtonElement | null) => void; active: number; open: boolean; onClick: () => void }) {
+  return (
+    <button ref={btnRef} type="button" aria-label={active ? `Filters, ${active} set` : "Filters"} aria-expanded={open} onClick={onClick} className={cn("relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-surface shadow-card transition-colors active:bg-active", active ? "border-accent-500 text-accent-700 dark:text-accent-300" : "border-border-strong text-text-muted")}>
+      <ListFilter size={17} />
+      {active > 0 && <span className="tnum absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-action px-1 text-[11px] font-semibold text-accent-fg">{active}</span>}
+    </button>
+  );
+}
+
+/** A "Clear ended" / "Clear old" action: a labelled button on a wide screen, an eraser icon (with a count) on a phone. */
+export function PurgeButton({ label, count, disabled, onClick }: { label: string; count?: number; disabled?: boolean; onClick: () => void }) {
+  const phone = usePhone();
+  if (!phone) return <Button icon={<Eraser size={14} />} disabled={disabled} onClick={onClick}>{label}{count ? ` (${count})` : ""}</Button>;
+  return (
+    <span className="relative">
+      <IconButton label={count ? `${label} (${count})` : label} icon={<Eraser size={17} />} disabled={disabled} onClick={onClick} className="border border-border-strong bg-surface shadow-card" />
+      {!disabled && count ? <span className="tnum pointer-events-none absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-text-muted px-1 text-[11px] font-semibold text-surface">{count}</span> : null}
+    </span>
   );
 }
 

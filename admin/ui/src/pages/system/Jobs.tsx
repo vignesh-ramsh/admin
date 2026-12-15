@@ -7,17 +7,17 @@ import { keys } from "@/api/query";
 import type { JobRun, RecentRun, ScheduledJob } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatDateTime, plural } from "../../lib/format";
-import { copyText, useDebounced, useLocalState } from "../../lib/hooks";
+import { copyText, useDebounced, useLocalState, usePhone } from "../../lib/hooks";
 import { POLL_MS, RUN_LABEL, RUN_TONE, inFlight, lastLine, useJobStats, whenOf } from "../../data/jobs";
 import { usePageCrumb } from "../../shell/crumbs";
 import type { Tone } from "../../ui/Badge";
-import { Button } from "../../ui/Button";
+import { Button, IconButton } from "../../ui/Button";
 import { Field, Input, SearchInput, Select } from "../../ui/Inputs";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col } from "../kit";
+import { DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, TabsBar, Toolbar, rel, type Col } from "../kit";
 import { describeCron, fmtDuration, fmtUtc, nextRuns, parseCron } from "./cron";
 
 type Tab = "scheduled" | "log";
@@ -36,6 +36,7 @@ function RunStrip({ runs, n = 12 }: { runs: RecentRun[]; n?: number }) {
 
 export function JobsPage() {
   usePageCrumb(null, []);
+  const phone = usePhone();
   const [tab, setTab] = useLocalState<Tab>("admin-jobs-tab", "scheduled");
   const stats = useJobStats();
   const sched = useQuery({ queryKey: keys.scheduledJobs, queryFn: jobsApi.scheduled, staleTime: 15_000, refetchInterval: (q) => (q.state.data?.some((s) => s.recent_runs.some(inFlight)) ? POLL_MS : false) });
@@ -56,14 +57,8 @@ export function JobsPage() {
     { label: "Next up", value: next ? rel(next.at!.toISOString()).replace(/^in /, "") : "—", sub: next?.j.task_name ?? "", icon: <CalendarClock size={15} />, onClick: next ? () => { setTab("scheduled"); setOpenTask(next.j.task_name); } : undefined },
   ];
 
-  return (
-    <PageFrame
-      title="Jobs"
-      description="Scheduled tasks and every run of them, from both relay and lineup workers."
-      actions={<Button variant="ghost" icon={<Wand2 size={15} />} onClick={() => setTester(true)}>Cron helper</Button>}
-      tabs={<div className="-mt-2 border-b border-border"><Tabs value={tab} onChange={setTab} items={[{ value: "scheduled", label: "Scheduled", count: sched.data?.length }, { value: "log", label: "Execution log", count: logCount }]} /></div>}
-    >
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+  const tilesEl = (
+    <div className={cn(phone ? "scrollbar-none -mx-4 flex gap-3 overflow-x-auto px-4" : "grid grid-cols-2 gap-3 lg:grid-cols-4")}>
         {tiles.map((t) => {
           const body = (
             <>
@@ -73,10 +68,21 @@ export function JobsPage() {
             </>
           );
           return t.onClick
-            ? <button key={t.label} type="button" onClick={t.onClick} className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface p-3.5 text-left shadow-card transition-colors hover:border-border-strong">{body}</button>
-            : <div key={t.label} className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface p-3.5 shadow-card">{body}</div>;
+            ? <button key={t.label} type="button" onClick={t.onClick} className="flex min-w-0 flex-col gap-1 max-sm:w-40 max-sm:shrink-0 rounded-xl border border-border bg-surface p-3.5 text-left shadow-card transition-colors hover:border-border-strong">{body}</button>
+            : <div key={t.label} className="flex min-w-0 flex-col gap-1 max-sm:w-40 max-sm:shrink-0 rounded-xl border border-border bg-surface p-3.5 shadow-card">{body}</div>;
         })}
       </div>
+  );
+
+  return (
+    <PageFrame
+      title="Jobs"
+      description="Scheduled tasks and every run of them, from both relay and lineup workers."
+      actions={!phone && <Button variant="ghost" icon={<Wand2 size={15} />} onClick={() => setTester(true)}>Cron helper</Button>}
+      lead={phone ? tilesEl : undefined}
+      tabs={<TabsBar end={phone ? <IconButton label="Cron helper" icon={<Wand2 size={16} />} onClick={() => setTester(true)} /> : undefined}><Tabs value={tab} onChange={setTab} items={[{ value: "scheduled", label: "Scheduled", count: sched.data?.length }, { value: "log", label: "Execution log", count: logCount }]} /></TabsBar>}
+    >
+      {!phone && tilesEl}
       {tab === "scheduled"
         ? <ScheduledTab query={sched} onOpen={setOpenTask} active={openTask} />
         : <LogTab stats={s} task={taskFilter} onTask={setTaskFilter} onOpen={(r) => setOpenRun({ id: r.id, initial: r })} active={openRun?.id ?? null} />}
@@ -131,10 +137,7 @@ function ScheduledTab({ query, onOpen, active }: { query: ReturnType<typeof useQ
           ))}
         </div>
       )}
-      <Toolbar right={<span>Times are UTC · schedules are declared in code</span>}>
-        <SearchInput value={q} onChange={setQ} placeholder="Task or schedule…" className="w-full sm:w-72" />
-        {queues.length > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">All queues</option>{queues.map((x) => <option key={x}>{x}</option>)}</Select>}
-      </Toolbar>
+      <Toolbar right={<span>Times are UTC · schedules are declared in code</span>} search={<SearchInput value={q} onChange={setQ} placeholder="Task or schedule…" className="w-44 sm:w-72" />} filters={queues.length > 1 ? <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">All queues</option>{queues.map((x) => <option key={x}>{x}</option>)}</Select> : undefined} active={queue ? 1 : 0} onClear={() => setQueue("")} />
       <DataTable label="Scheduled tasks" rows={rows} cols={cols} rowKey={(s) => s.task_name} onOpen={(s) => onOpen(s.task_name)} active={active} defaultSort={{ key: "next", desc: false }}
         empty={all.length === 0
           ? <EmptyState icon={<CalendarClock size={20} />} title="No scheduled tasks">Tasks that run on a cron schedule appear here. Nothing is scheduled, or the job queue (lineup) is not installed.</EmptyState>
@@ -224,14 +227,7 @@ function LogTab({ stats, task, onTask, onOpen, active }: { stats: ReturnType<typ
   ];
   return (
     <>
-      <Toolbar right={total === null ? undefined : <span className="tnum">{plural(total, "run")}</span>}>
-        <SearchInput value={q} onChange={setQ} placeholder="Task or error text…" className="w-full sm:w-64" />
-        <FilterPills label="Result" value={st} onChange={setSt} items={[{ value: "all", label: "All" }, { value: "failed", label: "Failed", count: c?.failed, tone: "danger" }, { value: "Running", label: "Running", count: c?.Running }, { value: "Queued", label: "Queued", count: c?.Queued }, { value: "success", label: "Succeeded", count: c?.success }]} />
-        <Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Started by" className="!w-auto"><option value="">Schedule or manual</option><option value="Scheduler">Schedule</option><option value="Task">Manual / queued</option></Select>
-        <Select value={exec} onChange={(e) => setExec(e.target.value)} aria-label="Worker" className="!w-auto"><option value="">Any worker</option><option value="lineup">lineup</option><option value="relay">relay</option></Select>
-        {(stats?.queues.length ?? 0) > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">Any queue</option>{stats!.queues.map((x) => <option key={x}>{x}</option>)}</Select>}
-        {task && <button type="button" onClick={() => onTask("")} className="flex h-8 items-center gap-1.5 rounded-full border border-accent-500 bg-selected px-3 font-mono text-[12.5px]">{task}<X size={12} /></button>}
-      </Toolbar>
+      <Toolbar right={total === null ? undefined : <span className="tnum">{plural(total, "run")}</span>} search={<SearchInput value={q} onChange={setQ} placeholder="Task or error text…" className="w-44 sm:w-64" />} pills={<FilterPills label="Result" value={st} onChange={setSt} items={[{ value: "all", label: "All" }, { value: "failed", label: "Failed", count: c?.failed, tone: "danger" }, { value: "Running", label: "Running", count: c?.Running }, { value: "Queued", label: "Queued", count: c?.Queued }, { value: "success", label: "Succeeded", count: c?.success }]} />} filters={<><Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Started by" className="!w-auto"><option value="">Schedule or manual</option><option value="Scheduler">Schedule</option><option value="Task">Manual / queued</option></Select><Select value={exec} onChange={(e) => setExec(e.target.value)} aria-label="Worker" className="!w-auto"><option value="">Any worker</option><option value="lineup">lineup</option><option value="relay">relay</option></Select>{(stats?.queues.length ?? 0) > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">Any queue</option>{stats!.queues.map((x) => <option key={x}>{x}</option>)}</Select>}{task && <button type="button" onClick={() => onTask("")} className="flex h-8 items-center gap-1.5 rounded-full border border-accent-500 bg-selected px-3 font-mono text-[12.5px]">{task}<X size={12} /></button>}</>} active={(type ? 1 : 0) + (exec ? 1 : 0) + (queue ? 1 : 0) + (task ? 1 : 0)} onClear={() => { setType(""); setExec(""); setQueue(""); onTask(""); }} />
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the execution log" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
       ) : list.isPending ? (

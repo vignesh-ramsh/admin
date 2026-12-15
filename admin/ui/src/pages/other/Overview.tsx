@@ -10,6 +10,7 @@ import { usePageCrumb } from "../../shell/crumbs";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { loadError } from "@/api/errors";
+import { PageTitle } from "../kit";
 
 /* Health shows two things: the framework's own services, then what each plugin says about itself.
    Both come from one report (admin_health_report, format in docs/health-format.md). This page never
@@ -68,10 +69,7 @@ export function Overview() {
     <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 pb-16 sm:gap-6 sm:p-6 lg:p-8">
         <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-[-0.015em]">Health</h1>
-            <p className="mt-1 text-[13px] text-text-muted">The framework's own services, then what each plugin reports about itself.</p>
-          </div>
+          <PageTitle title="Health" description="The framework's own services, then what each plugin reports about itself." descriptionClass="text-[13px]" />
           <span className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-text-faint">
             {report && <span title={new Date(report.checked_at).toLocaleString()}>Last checked <span className="tnum font-medium text-text-muted">{new Date(report.checked_at).toLocaleTimeString()}</span></span>}
             <Button

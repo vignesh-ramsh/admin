@@ -117,9 +117,7 @@ export function UsersPage() {
       description="Everyone who can sign in to this console or call the API, the roles they hold and where they're signed in."
       actions={<Button variant="primary" icon={<UserPlus size={15} />} kbd="N" onClick={() => setInvite(true)}>Add user</Button>}
     >
-      <Toolbar right={total === null ? undefined : <span className="tnum">{formatNumber(total)}{filtered && everyone !== undefined ? ` of ${formatNumber(everyone)}` : ""}</span>}>
-        <SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Search name, email, username…" kbd="/" className="w-full sm:w-72" />
-        <FilterPills
+      <Toolbar right={total === null ? undefined : <span className="tnum">{formatNumber(total)}{filtered && everyone !== undefined ? ` of ${formatNumber(everyone)}` : ""}</span>} search={<SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Search name, email, username…" kbd="/" className="w-44 sm:w-72" />} pills={<FilterPills
           label="Status"
           value={filter}
           onChange={(f) => { setFilter(f); setSelected(new Set()); }}
@@ -129,13 +127,11 @@ export function UsersPage() {
             { value: "Inactive", label: "Inactive", count: byStatus?.Inactive, tone: "neutral" },
             { value: "Locked", label: "Locked", count: byStatus?.Locked, tone: "danger" },
           ]}
-        />
-        <Select value={role} onChange={(e) => { setRole(e.target.value); setSelected(new Set()); }} aria-label="Role" className="!w-auto">
+        />} filters={<Select value={role} onChange={(e) => { setRole(e.target.value); setSelected(new Set()); }} aria-label="Role" className="!w-auto">
           <option value="">Any role</option>
           {(roles.data?.rows ?? []).map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
           <option value="-">No role</option>
-        </Select>
-      </Toolbar>
+        </Select>} active={role ? 1 : 0} onClear={() => { setRole(""); setSelected(new Set()); }} />
 
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the users" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>

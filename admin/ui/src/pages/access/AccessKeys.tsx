@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Check, CircleAlert, Copy, Eraser, Eye, EyeOff, KeyRound, Loader2, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, CircleAlert, Copy, Eye, EyeOff, KeyRound, Loader2, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { accessKeys as keysApi, users as usersApi } from "@/api/endpoints";
 import { actionError, loadError } from "@/api/errors";
 import { keys } from "@/api/query";
@@ -18,7 +18,7 @@ import { Checkbox, Field, Input, SearchInput } from "../../ui/Inputs";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col } from "../kit";
+import { Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton } from "../kit";
 import { PruneDialog, RolePills, UserCell } from "./common";
 
 const LABEL: Record<KeyState, string> = { active: "Active", expiring: "Expiring soon", expired: "Expired", revoked: "Revoked" };
@@ -77,19 +77,16 @@ export function AccessKeysPage() {
       title="Access keys"
       description="Long-lived credentials for scripts, CI and integrations. A key acts as its owner, limited to its scopes, and can never carry Superuser."
       actions={<>
-        <Button icon={<Eraser size={14} />} disabled={!ended} onClick={() => setDialog("prune")}>Clear ended{ended ? ` (${ended})` : ""}</Button>
+        <PurgeButton label="Clear ended" count={ended} disabled={!ended} onClick={() => setDialog("prune")} />
         <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={() => setDialog("create")}>Create key</Button>
       </>}
     >
-      <Toolbar right={total === null ? undefined : plural(total, "key")}>
-        <SearchInput value={q} onChange={setQ} placeholder="Label, prefix or owner…" className="w-full sm:w-72" />
-        <FilterPills label="Status" value={filter} onChange={setFilter} items={[
+      <Toolbar right={total === null ? undefined : plural(total, "key")} search={<SearchInput value={q} onChange={setQ} placeholder="Label, prefix or owner…" className="w-44 sm:w-72" />} pills={<FilterPills label="Status" value={filter} onChange={setFilter} items={[
           { value: "live", label: "In use", count: c?.active, tone: "success" },
           { value: "expiring", label: "Expiring soon", count: c?.expiring, tone: "warning" },
           { value: "ended", label: "Expired or revoked", count: c ? ended : undefined },
           { value: "all", label: "All", count: c ? c.active + ended : undefined },
-        ]} />
-      </Toolbar>
+        ]} />} />
 
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the access keys" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>

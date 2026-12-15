@@ -21,7 +21,7 @@ import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { Confirm, DataTable, EmptyState, FilterPills, KV, Meter, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col } from "../kit";
+import { Confirm, DataTable, EmptyState, FilterPills, KV, Meter, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton } from "../kit";
 
 const TONE: Record<JobStatus, Tone> = { Queued: "neutral", PendingReview: "warning", Running: "accent", Completed: "success", CompletedWithErrors: "warning", Failed: "danger" };
 const LABEL: Record<JobStatus, string> = { Queued: "Queued", PendingReview: "Needs review", Running: "Running", Completed: "Completed", CompletedWithErrors: "Completed with errors", Failed: "Failed" };
@@ -104,7 +104,7 @@ export function DataJobsPage() {
       title="Import & export"
       description="Every bulk import and export across all tables, as background jobs. Start one here or from any table in the Data Browser."
       actions={<>
-        <Button icon={<Eraser size={14} />} onClick={() => setDialog("prune")} className="max-sm:hidden">Clear old</Button>
+        <PurgeButton label="Clear old" onClick={() => setDialog("prune")} />
         <Button icon={<ArrowUpFromLine size={14} />} onClick={() => setDialog("Export")}>Export</Button>
         <Button variant="primary" icon={<ArrowDownToLine size={14} />} onClick={() => setDialog("Import")}>Import</Button>
       </>}
@@ -133,16 +133,12 @@ export function DataJobsPage() {
           })}
         </div>
       )}
-      <Toolbar right={total === null ? undefined : plural(total, "job")}>
-        <SearchInput value={q} onChange={setQ} placeholder="Table or person…" className="w-full sm:w-64" />
-        <FilterPills label="Status" value={filter} onChange={setFilter} items={[
+      <Toolbar right={total === null ? undefined : plural(total, "job")} search={<SearchInput value={q} onChange={setQ} placeholder="Table or person…" className="w-44 sm:w-64" />} pills={<FilterPills label="Status" value={filter} onChange={setFilter} items={[
           { value: "all", label: "All", count: countOf("all") },
           { value: "live", label: "Running", count: countOf("live"), tone: "accent" },
           { value: "attention", label: "Needs attention", count: countOf("attention"), tone: "warning" },
           { value: "done", label: "Completed", count: countOf("done"), tone: "success" },
-        ]} />
-        <Segmented label="Direction" value={dir} onChange={setDir} items={[{ value: "all", label: "Both" }, { value: "Import", label: "Imports" }, { value: "Export", label: "Exports" }]} />
-      </Toolbar>
+        ]} />} filters={<Segmented label="Direction" value={dir} onChange={setDir} items={[{ value: "all", label: "Both" }, { value: "Import", label: "Imports" }, { value: "Export", label: "Exports" }]} />} active={dir !== "all" ? 1 : 0} onClear={() => setDir("all")} />
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the jobs" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
       ) : list.isPending ? (

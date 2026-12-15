@@ -18,6 +18,7 @@ export function Popover({
   sheetOnPhone = true,
   title,
   width,
+  sheetClassName,
 }: {
   anchor: HTMLElement | null;
   open: boolean;
@@ -28,6 +29,8 @@ export function Popover({
   sheetOnPhone?: boolean;
   title?: string;
   width?: number;
+  /** Classes for the content when it opens as a bottom sheet on a phone. */
+  sheetClassName?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
@@ -90,7 +93,7 @@ export function Popover({
             <span className="h-1 w-10 rounded-full bg-border-strong" />
           </div>
           {title && <p className="px-4 pb-2 text-[15px] font-semibold">{title}</p>}
-          <div className="scrollbar-thin max-h-[calc(85dvh-48px)] overflow-y-auto">{children}</div>
+          <div className={cn("scrollbar-thin max-h-[calc(85dvh-48px)] overflow-y-auto", sheetClassName)}>{children}</div>
         </div>
       </div>,
       document.body,

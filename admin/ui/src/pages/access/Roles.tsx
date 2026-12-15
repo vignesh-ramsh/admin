@@ -51,9 +51,7 @@ export function RolesPage() {
       description="Each plugin decides what a role may do; here you decide who holds it. A role can also scope an access key."
       actions={<Button variant="primary" icon={<Plus size={15} />} onClick={() => setDialog("new")}>New role</Button>}
     >
-      <Toolbar right={list.data ? plural(list.data.total, "role") : undefined}>
-        <SearchInput value={q} onChange={setQ} placeholder="Find a role…" className="w-full sm:w-72" />
-      </Toolbar>
+      <Toolbar right={list.data ? plural(list.data.total, "role") : undefined} search={<SearchInput value={q} onChange={setQ} placeholder="Find a role…" className="w-44 sm:w-72" />} />
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the roles" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
       ) : list.isPending ? (

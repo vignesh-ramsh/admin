@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { CircleAlert, Clock, Eraser, Loader2, LogOut, Monitor, Terminal } from "lucide-react";
+import { CircleAlert, Clock, Loader2, LogOut, Monitor, Terminal } from "lucide-react";
 import { sessions as sessionsApi } from "@/api/endpoints";
 import { actionError, loadError } from "@/api/errors";
 import { keys } from "@/api/query";
@@ -14,7 +14,7 @@ import { usePageCrumb } from "../../shell/crumbs";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select, Switch } from "../../ui/Inputs";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col } from "../kit";
+import { BulkBar, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton } from "../kit";
 import { PruneDialog, UserCell, useIsMe } from "./common";
 
 type Filter = "active" | "online" | "expired" | "revoked" | "all";
@@ -135,22 +135,17 @@ export function SessionsPage() {
     <PageFrame
       title="Sessions"
       description="Every signed-in browser and API client. End one when a laptop goes missing; it stops working on its next request."
-      actions={<Button icon={<Eraser size={14} />} disabled={!ended} onClick={() => setConfirm("prune")}>Clear ended{ended ? ` (${ended})` : ""}</Button>}
+      actions={<PurgeButton label="Clear ended" count={ended} disabled={!ended} onClick={() => setConfirm("prune")} />}
     >
-      <Toolbar right={<label className="flex items-center gap-2 text-[13px] text-text-muted">Group by user <Switch size="sm" checked={group} onChange={setGroup} label="Group by user" /></label>}>
-        <SearchInput value={q} onChange={setQ} placeholder="User or IP address…" className="w-full sm:w-64" />
-        <FilterPills label="State" value={state} onChange={(v) => { setState(v); setSelected(new Set()); }} items={[
+      <Toolbar right={<label className="flex items-center gap-2 text-[13px] text-text-muted">Group by user <Switch size="sm" checked={group} onChange={setGroup} label="Group by user" /></label>} search={<SearchInput value={q} onChange={setQ} placeholder="User or IP address…" className="w-44 sm:w-64" />} pills={<FilterPills label="State" value={state} onChange={(v) => { setState(v); setSelected(new Set()); }} items={[
           { value: "active", label: "Active", count: c?.active, tone: "success" },
           { value: "online", label: "Online now", count: c?.online, tone: "success" },
           { value: "expired", label: "Expired", count: c?.expired },
           { value: "revoked", label: "Revoked", count: c?.revoked, tone: "danger" },
           { value: "all", label: "All", count: c ? c.active + c.expired + c.revoked : undefined },
-        ]} />
-        <Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Session type" className="!w-auto">
+        ]} />} filters={<><Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Session type" className="!w-auto">
           <option value="">Any type</option><option value="Fixed">Fixed</option><option value="Extended">Extended</option>
-        </Select>
-        {total !== null && <span className="tnum text-[13px] text-text-faint">{plural(total, "session")}</span>}
-      </Toolbar>
+        </Select>{total !== null && <span className="tnum text-[13px] text-text-faint max-sm:hidden">{plural(total, "session")}</span>}</>} active={type ? 1 : 0} onClear={() => setType("")} rightOnPhone />
 
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the sessions" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
