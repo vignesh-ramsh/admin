@@ -32,7 +32,7 @@ export function Tabs<T extends string>({ value, onChange, items, className, size
 
 export function Segmented<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; title?: string }[]; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex h-8 shrink-0 items-center rounded-md border border-border-strong bg-sunken p-0.5 max-sm:h-10">
+    <div role="radiogroup" aria-label={label} className="inline-flex h-8 w-fit max-w-full shrink-0 items-center self-start rounded-md border border-border-strong bg-sunken p-0.5 max-sm:h-10">
       {items.map((it) => (
         <button
           key={it.value}
