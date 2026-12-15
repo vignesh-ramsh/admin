@@ -47,12 +47,8 @@ export function RolePills({ roles, max = 2 }: { roles: string[]; max?: number })
 }
 
 /* ---- passwords ---- */
-const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?";
-export function generatePassword(n = 18) {
-  const a = new Uint32Array(n);
-  crypto.getRandomValues(a);
-  return Array.from(a, (x) => CHARS[x % CHARS.length]).join("");
-}
+import { generatePassword } from "../../lib/password";
+export { generatePassword };
 /** A hint while typing. The server judges the real strength and says why when it refuses a password. */
 const HINT_MIN_LENGTH = 12;
 export function strength(pw: string): { score: number; label: string; tone: Tone } {
