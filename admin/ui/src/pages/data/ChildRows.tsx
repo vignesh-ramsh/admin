@@ -205,7 +205,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
   );
 
   return (
-    <div className={cn(selecting && "pb-14")}>
+    <div data-no-swipe className={cn(selecting && "pb-14")}>
       {heading}
       {editing && writable && <p className="mb-2 text-[12px] text-text-faint">Changes to these rows are saved as you make them, not with this row&apos;s Save.</p>}
       {searching && (

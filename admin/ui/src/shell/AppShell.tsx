@@ -34,8 +34,35 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [help, setHelp] = useState(false);
   const themeBtn = useRef<HTMLButtonElement>(null);
   const gPressed = useRef(0);
+  const closeFrom = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => setDrawer(false), [page]);
+  // On a small screen, a swipe to the right on a part of the page that does nothing with it opens the drawer.
+  useEffect(() => {
+    if (!tablet || drawer) return;
+    let from: { x: number; y: number; t: number } | null = null;
+    const blocked = (el: Element | null): boolean => {
+      for (let n = el; n && n !== document.body; n = n.parentElement) {
+        if (n.matches("input, textarea, select, [contenteditable='true'], [role='grid'], [role='slider'], [role='dialog'], [aria-modal='true'], [data-no-swipe]")) return true;
+        if (n instanceof HTMLElement && n.scrollWidth > n.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)) return true;
+      }
+      return false;
+    };
+    const down = (e: TouchEvent) => { from = e.touches.length === 1 && !blocked(e.target as Element | null) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; };
+    const up = (e: TouchEvent) => {
+      const s = from;
+      from = null;
+      if (!s) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - s.x, dy = t.clientY - s.y;
+      if (dx > 70 && Math.abs(dy) < dx * 0.5 && Date.now() - s.t < 800 && window.getSelection()?.isCollapsed !== false) setDrawer(true);
+    };
+    const cancel = () => { from = null; };
+    document.addEventListener("touchstart", down, { passive: true });
+    document.addEventListener("touchend", up, { passive: true });
+    document.addEventListener("touchcancel", cancel, { passive: true });
+    return () => { document.removeEventListener("touchstart", down); document.removeEventListener("touchend", up); document.removeEventListener("touchcancel", cancel); };
+  }, [tablet, drawer]);
   useEffect(() => {
     const open = () => setStudio(true);
     window.addEventListener(OPEN_THEME_STUDIO, open);
@@ -81,7 +108,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     <Sidebar
       mode={mode}
       onToggle={() => (tablet ? setDrawer(false) : setRailPref(!rail))}
-      onSearch={() => setPalette(true)}
       onTheme={() => setStudio(true)}
       onHelp={() => setHelp(true)}
       closeLabel={tablet ? "Close navigation" : undefined}
@@ -92,7 +118,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex h-full overflow-hidden bg-canvas">
       {!tablet && <aside className={cn("relative z-20 flex shrink-0 flex-col border-r border-border bg-surface transition-[width] duration-200", rail ? "w-[60px]" : "w-[244px]")}>{sidebar(rail ? "rail" : "full")}</aside>}
       {tablet && drawer && (
-        <div className="fixed inset-0 z-[75] flex">
+        <div className="fixed inset-0 z-[75] flex" onTouchStart={(e) => { closeFrom.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }} onTouchEnd={(e) => {
+          const f = closeFrom.current;
+          closeFrom.current = null;
+          const t = e.changedTouches[0];
+          if (f && t && f.x - t.clientX > 60 && Math.abs(t.clientY - f.y) < (f.x - t.clientX) * 0.6) setDrawer(false);
+        }}>
           <div className="absolute inset-0 animate-fade-in bg-overlay" onClick={() => setDrawer(false)} />
           <aside className="relative flex w-[284px] max-w-[86vw] animate-sheet-right flex-col border-r border-border bg-surface shadow-float">
             {sidebar("full")}
@@ -167,7 +198,7 @@ function Breadcrumbs({ page }: { page: Page }) {
   );
 }
 
-function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mode: "rail" | "full"; onToggle: () => void; onSearch: () => void; onTheme: () => void; onHelp: () => void; closeLabel?: string }) {
+function Sidebar({ mode, onToggle, onTheme, onHelp, closeLabel }: { mode: "rail" | "full"; onToggle: () => void; onTheme: () => void; onHelp: () => void; closeLabel?: string }) {
   const { page, go } = useWorkspace();
   const badges = useNavBadges();
   const rail = mode === "rail";
@@ -238,11 +269,6 @@ function Sidebar({ mode, onToggle, onSearch, onTheme, onHelp, closeLabel }: { mo
       </nav>
 
       <div className={cn("shrink-0 border-t border-border", rail ? "p-2" : "p-2.5")}>
-        {!rail && (
-          <button type="button" onClick={onSearch} className="mb-2 flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-text-muted hover:bg-hover hover:text-text md:hidden">
-            <Search size={15} className="text-text-faint" /> Search
-          </button>
-        )}
         <button
           ref={userBtn}
           type="button"
