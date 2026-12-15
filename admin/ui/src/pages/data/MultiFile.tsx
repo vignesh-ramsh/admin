@@ -9,6 +9,7 @@ import { Button, IconButton } from "../../ui/Button";
 import { Input } from "../../ui/Inputs";
 import { useToast } from "../../ui/Toast";
 import { FilePicker } from "./pickers";
+import { TABLE_MAX_H } from "./tableBox";
 
 /* A MULTIFILE field is a list of {"label", "fileid"}: shown and edited as a table with the headers Label and File.
    The File of every row is always a Filer file: it is chosen from the files already uploaded (or uploaded on the
@@ -38,7 +39,7 @@ export function cleanEntries(v: unknown): { label: string; fileid: string | null
   return kept.length ? kept : null;
 }
 
-const TH = "px-2 py-1.5 text-left text-[12px] font-medium text-text-muted";
+const TH = "sticky top-0 z-10 bg-sunken px-2 py-1.5 text-left text-[12px] font-medium text-text-muted shadow-[0_1px_0_var(--border)]";
 
 /** The file's name, fetched once when it is not already known. */
 function useFileName(fileid: string | null): string | null {
@@ -86,7 +87,7 @@ function FileLink({ fileid }: { fileid: string }) {
 export function MultiFileView({ value }: { value: unknown }) {
   const rows = entriesOf(value);
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-surface">
+    <div className={`scrollbar-thin overflow-y-auto rounded-lg border border-border bg-surface ${TABLE_MAX_H}`}>
       <table className="w-full table-fixed border-collapse text-[13px]">
         <thead>
           <tr className="border-b border-border bg-sunken">
@@ -118,13 +119,14 @@ export function MultiFileEditor({ id, value, onChange, invalid }: { id: string; 
   const update = (i: number, patch: Partial<FileEntry>) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   return (
     <div id={id} className={`overflow-hidden rounded-lg border bg-surface ${invalid ? "border-danger" : "border-border"}`}>
+      <div className={`scrollbar-thin overflow-y-auto ${TABLE_MAX_H}`}>
       <table className="w-full table-fixed border-collapse text-[13px]">
         <thead>
           <tr className="border-b border-border bg-sunken">
             <th className={`${TH} w-9 text-right max-sm:hidden`}>#</th>
             <th className={TH}>Label</th>
             <th className={TH}>File</th>
-            <th className="w-11"><span className="sr-only">Remove</span></th>
+            <th className={`${TH} w-11`}><span className="sr-only">Remove</span></th>
           </tr>
         </thead>
         <tbody>
@@ -147,6 +149,7 @@ export function MultiFileEditor({ id, value, onChange, invalid }: { id: string; 
           ))}
         </tbody>
       </table>
+      </div>
       <div className="border-t border-border bg-sunken/50 px-2 py-1.5">
         <Button size="xs" variant="ghost" icon={<Plus size={13} />} onClick={() => onChange([...rows, { label: "", fileid: null }])}>Add a file</Button>
       </div>

@@ -9,6 +9,8 @@ import { Checkbox } from "../../ui/Inputs";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/Toast";
 import { alignRight, CellView, TypeGlyph } from "./cells";
+import { useHeaderWheel } from "./headerWheel";
+import { ScrollBars } from "./ScrollBars";
 
 export type Density = "compact" | "comfortable";
 
@@ -48,6 +50,8 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   const toast = useToast();
   const scroller = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLTableRowElement>(null);
+  const head = useRef<HTMLTableSectionElement>(null);
+  useHeaderWheel(scroller, head);
   // Keyboard cursor is a row, not a cell: a click anywhere on a row opens it.
   const [active, setActive] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; f: SchemaField } | null>(null);
@@ -156,6 +160,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   const th = "sticky top-0 z-20 h-9 border-b border-r border-border bg-sunken text-left text-[12.5px] font-medium text-text-muted last:border-r-0";
 
   return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
     <div
       ref={scroller}
       role="grid"
@@ -165,7 +170,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
       tabIndex={0}
       onKeyDown={onKeyDown}
       onFocus={() => active === null && shown.length && setActive(0)}
-      className="grid-scroll scrollbar-thin relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-none"
+      className="grid-scroll scrollbar-none relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-none"
       style={{ scrollPaddingTop: 40 }}
     >
       <table className="border-separate border-spacing-0 text-[13px]" style={{ width: totalW, tableLayout: "fixed" }}>
@@ -174,7 +179,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
           <col style={{ width: ID_W }} />
           {ordered.map((c) => <col key={c.name} style={{ width: width(c) }} />)}
         </colgroup>
-        <thead>
+        <thead ref={head}>
           <tr>
             <th className={cn(th, "left-0 z-30 px-0")} style={{ position: "sticky" }}>
               {!p.readOnly && (
@@ -265,6 +270,8 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
           {menu.f.name !== "id" && <MenuItem icon={<EyeOff size={14} />} onSelect={() => { p.onHide(menu.f.name); setMenu(null); }}>Hide column</MenuItem>}
         </Popover>
       )}
+    </div>
+    <ScrollBars target={scroller} />
     </div>
   );
 });

@@ -151,6 +151,8 @@ export function RowPanel({
   }, [row?.id, row?.updated_at, isNew, table.table, seed]);
   const [values, setValues] = useState<Record<string, unknown>>(initial);
   const [tried, setTried] = useState(false);
+  // The slot at the bottom of the pop-up where a Child table draws its delete-confirmation bar.
+  const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
   const [tab, setTab] = useState<Tab>("l0");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState(false);
@@ -314,7 +316,7 @@ export function RowPanel({
   /** A Child table field: its rows in place, with Add / Edit / Delete (once this row is saved). */
   const childCell = (f: SchemaField) => (
     <div key={f.name} className="col-span-full min-w-0">
-      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} onOpenAll={(t, id) => onOpenFiltered(t, "parent", id)} />
+      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} overlayHost={overlayHost} onOpenAll={(t, id) => onOpenFiltered(t, "parent", id)} />
     </div>
   );
   /** A child table's parent row and position: first on the first tab. */
@@ -367,12 +369,12 @@ export function RowPanel({
       <header className="shrink-0 border-b border-border px-4 pt-3">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-1.5 text-[12px] text-text-faint">
-              <span className="font-mono">{table.table}</span>
+            <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-faint">
+              <span className="min-w-0 truncate font-mono" title={table.table}>{table.table}</span>
               {!isNew && row && (
                 <>
-                  <span>·</span>
-                  <button type="button" onClick={() => copyText(row.id).then((ok) => ok && toast.info("Row id copied", row.id))} className="inline-flex items-center gap-1 font-mono hover:text-text" title="Copy row id">
+                  <span className="shrink-0">·</span>
+                  <button type="button" onClick={() => copyText(row.id).then((ok) => ok && toast.info("Row id copied", row.id))} className="inline-flex shrink-0 items-center gap-1 font-mono hover:text-text" title="Copy row id">
                     {shortId(row.id)} <Copy size={11} />
                   </button>
                 </>
@@ -380,7 +382,7 @@ export function RowPanel({
             </p>
             <h2 className="mt-0.5 truncate text-[17px] font-semibold leading-snug text-text">{title}</h2>
           </div>
-          <div className="-mr-1.5 flex items-center">
+          <div className="-mr-1.5 flex shrink-0 items-center">
             {!isNew && !editing && (
               <>
                 {canEdit && <Button size="sm" icon={<Pencil size={13} />} onClick={() => { if (!tab.startsWith("l")) setTab("l0"); setMode("edit"); }} className="mr-1" kbd="E">Edit</Button>}
@@ -422,6 +424,7 @@ export function RowPanel({
         </div>
       </header>
 
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="scrollbar-thin @container min-h-0 flex-1 overflow-y-auto">
         {tab.startsWith("l") && (
           <div className="flex flex-col gap-3 bg-canvas p-3 @[500px]:p-4">
@@ -528,6 +531,9 @@ export function RowPanel({
           </div>
         )}
 
+      </div>
+      {/* Where a Child table draws its "delete these rows?" bar: the bottom of this pop-up, above its footer. */}
+      <div ref={setOverlayHost} className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3" />
       </div>
 
       {editing && (
