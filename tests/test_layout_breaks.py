@@ -78,7 +78,34 @@ def test_two_tabs_with_one_label_are_refused(tmp_path):
         load_schema_file(_write(tmp_path, [{"break": "tab", "label": "Main"}, BASE[0], {"break": "tab", "label": "main"}, BASE[1]]), plugin="crm")
 
 
-def test_a_patch_cannot_lay_a_table_out(tmp_path):
-    path = _write(tmp_path, [{"break": "section", "label": "Extra"}, {"id": "PA01", "name": "loyalty", "type": "INT"}], name="customer.json")
-    with pytest.raises(SchemaError, match="patch cannot hold layout breaks"):
-        load_patch_file(path, plugin="loyalty")
+def test_a_patch_lays_out_the_fields_it_adds(tmp_path):
+    fields = [
+        {"break": "tab", "label": "Loyalty"},
+        {"break": "section", "label": "Points"},
+        {"id": "PA01", "name": "points", "type": "INT"},
+        {"break": "column"},
+        {"id": "PA02", "name": "tier", "type": "STRING"},
+    ]
+    patch = load_patch_file(_write(tmp_path, fields, name="customer.json"), plugin="loyalty")
+    assert [f.name for f in patch.fields] == ["points", "tier"]  # no break is a field
+    assert patch.layout == (
+        {"break": "tab", "label": "Loyalty"},
+        {"break": "section", "label": "Points"},
+        {"field": "points"},
+        {"break": "column"},
+        {"field": "tier"},
+    )
+
+
+def test_a_patch_with_no_breaks_has_no_layout(tmp_path):
+    patch = load_patch_file(_write(tmp_path, [{"id": "PA01", "name": "points", "type": "INT"}], name="customer.json"), plugin="loyalty")
+    assert patch.layout == ()
+
+
+def test_a_patch_is_held_to_the_same_break_rules(tmp_path):
+    two_tabs = [{"break": "tab", "label": "A"}, {"id": "PA01", "name": "points", "type": "INT"}, {"break": "tab", "label": "a"}]
+    with pytest.raises(SchemaError, match="two tabs"):
+        load_patch_file(_write(tmp_path, two_tabs, name="customer.json"), plugin="loyalty")
+    unlabelled = [{"break": "tab"}, {"id": "PA01", "name": "points", "type": "INT"}]
+    with pytest.raises(SchemaError, match="needs a label"):
+        load_patch_file(_write(tmp_path, unlabelled, name="customer.json"), plugin="loyalty")

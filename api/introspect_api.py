@@ -131,6 +131,10 @@ async def get_table_schema(table: str) -> dict:
     except SchemaError as exc:
         arc.relay.throw(str(exc), status=404, code="unknown_table")
     parent_tables = _parent_tables_by_stem().get(schema.source_path.stem, []) if schema.child else []
+    # The plugins that patch this table, in plugin-name order, each with the fields it adds and its own layout
+    # breaks. Row Details shows a patch's fields in its own tab (its tab breaks) or in the shared Addons tab.
+    patches = sorted((p for p in arc.pgdb.patches() if p.table == schema.table and p.plugin != schema.plugin), key=lambda p: p.plugin)
+    declared_by = {f.id: p.plugin for p in patches for f in p.fields}
     return {
         "table": schema.table,
         "plugin": schema.plugin,
@@ -138,10 +142,11 @@ async def get_table_schema(table: str) -> dict:
         "audit": schema.audit,
         "child": schema.child,
         "parent_tables": parent_tables,
-        "fields": [_field_to_dict(f) for f in schema.fields],
+        "fields": [{**_field_to_dict(f), "declared_by": declared_by.get(f.id, schema.plugin)} for f in schema.fields],
         # UI-only: how Row Details lays the table out (tabs, sections, columns), in file order;
         # [] when the schema file has no layout breaks. See pgdb.model._split_layout.
         "layout": list(getattr(schema, "layout", ())),
+        "patches": [{"plugin": p.plugin, "fields": [f.name for f in p.fields], "layout": list(p.layout)} for p in patches],
         "system_fields": [_field_to_dict(f) for f in schema.system_fields],
         "indexes": schema.indexes,
     }

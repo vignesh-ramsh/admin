@@ -17,6 +17,8 @@ export interface FileEntry {
   file: SchemaFile;
   status: FileStatus;
   changes: number;
+  /** A patch: the plugin that owns the table it patches, or null when no schema file for that table is loaded. */
+  target?: string | null;
 }
 
 export const STATUS_META: Record<FileStatus, { label: string; dot: string }> = {
@@ -79,6 +81,7 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
                   <button key={e.key} type="button" onClick={() => onSelect(e.key)} aria-current={on ? "true" : undefined} title={STATUS_META[e.status].label} className={cn("flex h-8 w-full items-center gap-2 rounded-md pl-2 pr-2 text-left text-[13px] max-lg:h-10", on ? "bg-selected text-text" : "text-text-muted hover:bg-hover hover:text-text")}>
                     <Icon size={14} className={cn("shrink-0", on ? "text-accent-700 dark:text-accent-300" : "text-text-faint")} />
                     <span className="min-w-0 flex-1 truncate">{e.file.name}</span>
+                    {e.file.kind === "patches" && (e.target ? <span className="truncate text-[11.5px] text-text-faint" title={`Patches ${e.target}'s table`}>→ {e.target}</span> : <span className="shrink-0 rounded bg-warning-bg px-1 text-[11px] font-medium text-warning" title="No schema file for this table is loaded">Target missing</span>)}
                     {e.status === "draft" && <span className="text-[11.5px] text-warning tnum">{e.changes}</span>}
                     {e.status === "new" && <span className="rounded bg-success-bg px-1 text-[11px] font-medium text-success">new</span>}
                     {e.status === "unmigrated" && <span className="rounded bg-info-bg px-1 text-[11px] font-medium text-info">not migrated</span>}

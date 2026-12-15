@@ -50,6 +50,14 @@ try {
   /* ignore */
 }
 
+/* The service worker (public/sw.js) only makes the console installable — it caches nothing. Production builds
+   only, so the dev server never has one. Registration failing (an insecure origin, a blocked browser) is harmless. */
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).catch(() => {});
+  });
+}
+
 /* basename must match vite.config.ts's `base` and the prefix admin mounts the SPA under. */
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -31,6 +31,7 @@ import { IndexesPanel, JsonPanel, RelationsPanel, ReviewDialog } from "./Panels"
 import { layoutIssues, needsIdentifier, parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
 import { breakKey, deriveRows, extractFields, isBreakId, rowId, type Row } from "./rows";
 import { BreakBar, BreakInspector, LayoutPanel } from "./Layout";
+import { declaredElsewhere, PatchedFields, PatchesPanel, patchesOn } from "./Patches";
 import { actionError, loadError } from "@/api/errors";
 
 /* Drafts live in localStorage per file, so a half-finished schema
@@ -103,6 +104,8 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
   const [dialog, setDialog] = useState<null | "new" | "rename" | "delete">(null);
   const filesBtn = useRef<HTMLButtonElement>(null);
   const lastKey = useRef("");
+  /** Where to land in the next editor: the Patches tab of a table, with one plugin's block open. */
+  const [goto, setGoto] = useState<{ key: string; tab: Tab; plugin?: string } | null>(null);
 
   const newFiles = useMemo(() => Object.entries(drafts).filter(([, d]) => d.isNew).map(([key, d]) => ({ key, file: d.file })), [drafts]);
   const world = useMemo(() => [...files, ...newFiles.map((x) => x.file)], [files, newFiles]);
@@ -126,6 +129,8 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
       return { key, file: d?.file ?? f, status, changes: dirty ? plan(f.applied ? f : null, d.file, world).length : 0 };
     });
     for (const n of newFiles) out.push({ key: n.key, file: n.file, status: "new", changes: 0 });
+    // a patch names the plugin that owns its table, or none: its schema file is not loaded
+    for (const e of out) if (e.file.kind === "patches") e.target = world.find((f) => f.kind === "schemas" && f.name === e.file.name)?.plugin ?? null;
     return out;
   }, [files, drafts, newFiles, world, behind]);
 
@@ -144,8 +149,18 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
     [setDrafts],
   );
 
+  /** A click in the file list. A patch opens the Patches tab of the table it patches, where it is edited; one whose
+   *  table is not loaded has no such page, so it opens on its own. */
   const select = (k: string) => {
-    openSchema(k);
+    const hit = entries.find((e) => e.key === k);
+    const owner = hit?.file.kind === "patches" ? world.find((f) => f.kind === "schemas" && f.name === hit.file.name) : undefined;
+    if (hit && owner) {
+      setGoto({ key: fileKey(owner), tab: "patches", plugin: hit.file.plugin });
+      openSchema(fileKey(owner));
+    } else {
+      setGoto(null);
+      openSchema(k);
+    }
     setFilesPop(false);
   };
 
@@ -239,6 +254,8 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
         <SchemaEditor
           key={active}
           fileKeyStr={active}
+          goto={goto && goto.key === active ? goto : null}
+          onOpenFile={(k) => { setGoto(null); openSchema(k); }}
           saved={saved}
           initial={current}
           isNew={!saved}
@@ -283,12 +300,16 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
 
 /* ================= editor ================= */
 
-type Tab = "fields" | "indexes" | "relations" | "layout" | "json";
+type Tab = "fields" | "patches" | "indexes" | "relations" | "layout" | "json";
 
 function SchemaEditor({
-  fileKeyStr, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onRequest, onOpenStem,
+  fileKeyStr, goto, onOpenFile, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onRequest, onOpenStem,
 }: {
   fileKeyStr: string;
+  /** Open on this tab, with this plugin's patch expanded (a click on a patch in the file list). */
+  goto: { tab: Tab; plugin?: string } | null;
+  /** Open another file in the editor, by its key. */
+  onOpenFile: (key: string) => void;
   saved: SchemaFile | null;
   initial: SchemaFile;
   isNew: boolean;
@@ -311,7 +332,13 @@ function SchemaEditor({
   const isPatch = file.kind === "patches";
   const readOnly = !!file.readOnly;
   const table = tableName(file);
-  const [tab, setTab] = useState<Tab>("fields");
+  const [tab, setTab] = useState<Tab>(goto?.tab ?? "fields");
+  const [openPatch, setOpenPatch] = useState<string | null>(goto?.plugin ?? null);
+  useEffect(() => {
+    if (!goto) return;
+    setTab(goto.tab);
+    setOpenPatch(goto.plugin ?? null);
+  }, [goto]);
   const [selected, setSelected] = useState<string | null>(() => c.fields[0]?.id ?? null);
   const [sheet, setSheet] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -346,9 +373,12 @@ function SchemaEditor({
 
   const all = useMemo(() => world.map((f) => (fileKey(f) === fileKeyStr ? file : f)).concat(world.some((f) => fileKey(f) === fileKeyStr) ? [] : [file]), [world, file, fileKeyStr]);
   const base = saved?.applied ? saved : null;
+  // other plugins' patches on this table (read-only here), and the names this table already has from other files
+  const patchFiles = useMemo(() => (isPatch ? [] : patchesOn(file, all)), [isPatch, file, all]);
+  const elsewhere = useMemo(() => declaredElsewhere(file, all), [file, all]);
   const issues = useMemo(
-    () => [...validate(file, all), ...layoutIssues(doc.rows.map((r) => ({ entry: r.kind === "break" ? r.brk : { field: r.field.name || r.field.id }, id: rowId(r) })), isPatch)],
-    [file, all, doc.rows, isPatch],
+    () => [...validate(file, all), ...layoutIssues(doc.rows.map((r) => ({ entry: r.kind === "break" ? r.brk : { field: r.field.name || r.field.id }, id: rowId(r) })))],
+    [file, all, doc.rows],
   );
   const ops = useMemo(() => plan(base, file, all), [base, file, all]);
   const errors = issues.filter((x) => x.level === "error");
@@ -613,10 +643,11 @@ function SchemaEditor({
           value={tab}
           onChange={setTab}
           items={[
-            { value: "fields", label: "Fields", count: c.fields.length },
+            { value: "fields", label: "Fields", count: c.fields.length + patchFiles.reduce((n, p) => n + p.content.fields.length, 0) },
+            ...(isPatch ? [] : [{ value: "patches" as Tab, label: "Patches", count: patchFiles.length }]),
             { value: "indexes", label: <span className="flex items-center gap-1.5">{phone ? "Indexes" : "Indexes & constraints"}{ixIssues && <AlertCircle size={12} className="text-danger" />}</span>, count: ixCount },
             { value: "relations", label: "Relations", count: relCount },
-            ...(isPatch ? [] : [{ value: "layout" as Tab, label: <span className="flex items-center gap-1.5">Layout{layoutErrors && <AlertCircle size={12} className="text-danger" />}</span> }]),
+            { value: "layout" as Tab, label: <span className="flex items-center gap-1.5">Layout{layoutErrors && <AlertCircle size={12} className="text-danger" />}</span> },
             { value: "json", label: "JSON" },
           ]}
         />
@@ -629,7 +660,7 @@ function SchemaEditor({
             <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-3 sm:p-5">
                 {baseTable && <BaseFields base={baseTable} onOpen={() => onOpenStem(baseTable.name)} />}
-                {!readOnly && <QuickAdd inputRef={quickRef} existing={allIds()} stems={all.filter((x) => x.kind === "schemas").map((x) => x.name)} onAdd={(fs) => { insertAfter(fs, selected); setSelected(fs[fs.length - 1].id); toast.success(`Added ${fs.length === 1 ? fs[0].name : plural(fs.length, "field")}`, undefined, { label: "Undo", run: undo }); }} onBlank={addBlank} />}
+                {!readOnly && <QuickAdd inputRef={quickRef} elsewhere={elsewhere} existing={allIds()} stems={all.filter((x) => x.kind === "schemas").map((x) => x.name)} onAdd={(fs) => { insertAfter(fs, selected); setSelected(fs[fs.length - 1].id); toast.success(`Added ${fs.length === 1 ? fs[0].name : plural(fs.length, "field")}`, undefined, { label: "Undo", run: undo }); }} onBlank={addBlank} />}
                 {!readOnly && needsIdentifier(file) && <IdentifierAdvice key={`${file.plugin}/${file.kind}/${file.name}`} />}
                 {c.fields.length === 0 && removed.length === 0 ? (
                   <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong px-6 py-10 text-center">
@@ -656,7 +687,8 @@ function SchemaEditor({
                     />
                   </div>
                 )}
-                {!readOnly && !isPatch && c.fields.length > 0 && <BreakBar onAdd={addBreak} />}
+                {!readOnly && c.fields.length > 0 && <BreakBar onAdd={addBreak} />}
+                {!isPatch && patchFiles.length > 0 && <PatchedFields owner={file} patches={patchFiles} onEdit={(plugin) => { setOpenPatch(plugin); setTab("patches"); }} />}
                 {!readOnly && c.fields.length > 0 && (
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-text-faint max-sm:hidden">
                     <span><Kbd>N</Kbd> add</span><span><Kbd>↑</Kbd><Kbd>↓</Kbd> select</span><span><Kbd>⌥</Kbd><Kbd>↑↓</Kbd> move</span><span><Kbd>⌘</Kbd><Kbd>D</Kbd> duplicate</span><span><Kbd>⌫</Kbd> remove</span><span>drag to reorder</span>
@@ -671,6 +703,7 @@ function SchemaEditor({
             )}
           </>
         )}
+        {tab === "patches" && !isPatch && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><PatchesPanel owner={file} patches={patchFiles} open={openPatch} onOpen={setOpenPatch} onEdit={(p) => onOpenFile(fileKey(p))} /></div>}
         {tab === "indexes" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">{readOnly ? <ReadOnlyNote /> : <IndexesPanel file={file} fields={[...(baseTable?.content.fields ?? []), ...c.fields]} onChange={patchContent} issues={issues} />}</div>}
         {tab === "layout" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><LayoutPanel rows={doc.rows} issues={issues} onPick={(id) => { setTab("fields"); setSelected(id); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-field="${id}"]`)?.scrollIntoView({ block: "nearest" })); }} /></div>}
         {tab === "relations" && <div className="min-w-0 flex-1"><RelationsPanel file={file} fields={c.fields} files={all} onOpen={onOpenStem} /></div>}
@@ -776,10 +809,12 @@ function SchemaEditor({
 
 /* ================= pieces ================= */
 
-function QuickAdd({ inputRef, existing, stems, onAdd, onBlank }: { inputRef: React.RefObject<HTMLInputElement | null>; existing: SchemaField[]; stems: string[]; onAdd: (fs: SchemaField[]) => void; onBlank: () => void }) {
+function QuickAdd({ inputRef, elsewhere, existing, stems, onAdd, onBlank }: { inputRef: React.RefObject<HTMLInputElement | null>; /** Field names this table already has from other files, with who declared each. */ elsewhere: Map<string, string>; existing: SchemaField[]; stems: string[]; onAdd: (fs: SchemaField[]) => void; onBlank: () => void }) {
   const [v, setV] = useState("");
   const [focus, setFocus] = useState(false);
-  const res = useMemo(() => (v.trim() ? parseQuickAdd(v, existing, stems) : null), [v, existing, stems]);
+  const parsed = useMemo(() => (v.trim() ? parseQuickAdd(v, existing, stems) : null), [v, existing, stems]);
+  const taken = parsed?.fields.find((f) => elsewhere.has(f.name));
+  const res = parsed && taken ? { ...parsed, error: `${taken.name} is already on this table, declared by ${elsewhere.get(taken.name)}. Use that field, or pick another name.` } : parsed;
   const submit = () => {
     if (!res || res.error || !res.fields.length) return;
     onAdd(res.fields);

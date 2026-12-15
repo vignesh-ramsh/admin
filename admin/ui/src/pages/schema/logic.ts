@@ -209,9 +209,8 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
 
 /** The layout rules (lib/layout) as builder issues. `items` is the editor's list in order: a break or a
  *  field, with the id the list selects it by (a field's id, a break's key). */
-export function layoutIssues(items: { entry: LayoutEntry; id: string }[], isPatch: boolean): Issue[] {
+export function layoutIssues(items: { entry: LayoutEntry; id: string }[]): Issue[] {
   if (!items.some((x) => isBreak(x.entry))) return [];
-  if (isPatch) return [{ level: "error", message: "A patch can't hold layout breaks: the table's own schema lays it out.", area: "fields" }];
   return computeLayout(items.map((x) => x.entry)).problems.map((p) => ({ level: p.level, message: p.message, fieldId: p.at >= 0 ? items[p.at].id : undefined, area: "fields" as const }));
 }
 

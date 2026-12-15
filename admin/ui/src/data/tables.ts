@@ -30,6 +30,8 @@ export interface TableInfo extends TableListItem {
   systemFields: SchemaField[];
   /** Row Details layout from the schema file's breaks; empty = none (legacy groups apply). */
   layout: LayoutEntry[];
+  /** What other plugins' patches add, laid out by their own breaks (lib/layout.addPatchTabs). */
+  patches: { plugin: string; fields: string[]; layout: LayoutEntry[] }[];
 }
 
 export function listItemOf(m: TableMeta): TableListItem {
@@ -82,6 +84,7 @@ export function tableInfoOf(meta: TableListItem, schema: TableSchema): TableInfo
         return f.name === "parent" ? { ...fieldOf(f), list: true, required: true, parents: meta.parentTables } : { ...fieldOf(f), list: true };
       }),
     layout: schema.layout ?? [],
+    patches: schema.patches ?? [],
   };
 }
 

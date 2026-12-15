@@ -143,7 +143,7 @@ export function RowPanel({
   const parentTables = table.parentTables;
   const formFields = useMemo(() => (isChild ? [...fields, ...[parentField, idxField].filter((f): f is SchemaField => !!f)] : fields), [isChild, fields, parentField, idxField]);
   // Tabs → cards → columns, from the schema file's layout breaks (or its older groups).
-  const laid = useMemo(() => rowLayout(placed, table.layout), [placed, table.layout]);
+  const laid = useMemo(() => rowLayout(placed, table.layout, table.patches), [placed, table.layout, table.patches]);
   const initial = useMemo<Record<string, unknown>>(() => {
     if (row) return { ...row };
     return { ...Object.fromEntries(formFields.map((f) => [f.name, f.default ?? (f.type === "BOOLEAN" ? false : null)])), ...(seed ?? {}) };

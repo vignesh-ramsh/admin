@@ -101,6 +101,8 @@ export interface TableSchema {
   system_fields: FieldMeta[];
   /** How Row Details lays the table out; empty when the schema file has no layout breaks. */
   layout?: LayoutEntry[];
+  /** The other plugins' patches on this table: who added which fields, and each patch's own layout breaks. */
+  patches?: { plugin: string; fields: string[]; layout: LayoutEntry[] }[];
   indexes: Array<Record<string, unknown>>;
 }
 

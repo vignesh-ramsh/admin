@@ -99,3 +99,24 @@ def test_a_system_table_is_applied_when_the_registry_knows_it(api, tmp_path, mon
     assert applied[("schemas", "Plain")] is True
     assert applied[("schemas", "Waiting")] is False  # genuinely not migrated
     assert applied[("patches", "_secret")] is True  # a patch resolves to the existing system table
+
+
+def test_a_tables_schema_names_its_patches_and_who_declared_each_field(api, monkeypatch, tmp_path):
+    """Row Details puts a patch's fields in its own tab (or the Addons tab): the schema says who added what."""
+    from pgdb.model import load_patch_file, load_schema_file
+
+    (tmp_path / "schemas").mkdir()
+    (tmp_path / "patches").mkdir()
+    (tmp_path / "schemas" / "Customer.json").write_text(json.dumps({"fields": [{"id": "AA01", "name": "code", "type": "STRING"}]}))
+    (tmp_path / "patches" / "Customer.json").write_text(json.dumps({"fields": [
+        {"break": "tab", "label": "Loyalty"},
+        {"id": "PA01", "name": "points", "type": "INT"},
+    ]}))
+    owner = load_schema_file(tmp_path / "schemas" / "Customer.json", plugin="crm")
+    patch = load_patch_file(tmp_path / "patches" / "Customer.json", plugin="loyalty")
+    merged = SimpleNamespace(**{**owner.__dict__, "fields": [*owner.fields, *patch.fields]})
+    monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda t: merged, patches=lambda: [patch]), raising=False)
+    introspect = api("introspect_api")
+    out = asyncio.run(introspect.get_table_schema(owner.table))
+    assert {f["name"]: f["declared_by"] for f in out["fields"]} == {"code": "crm", "points": "loyalty"}
+    assert out["patches"] == [{"plugin": "loyalty", "fields": ["points"], "layout": [{"break": "tab", "label": "Loyalty"}, {"field": "points"}]}]
