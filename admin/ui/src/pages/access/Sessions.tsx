@@ -14,7 +14,8 @@ import { usePageCrumb } from "../../shell/crumbs";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select, Switch } from "../../ui/Inputs";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
+import { BulkRunDialog, useBulkRun } from "./BulkRun";
+import { BulkBar, BulkConfirm, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
 import { PruneDialog, UserCell, useIsMe } from "./common";
 
 type Filter = "active" | "online" | "expired" | "revoked" | "all";
@@ -37,6 +38,8 @@ export function SessionsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<null | "prune" | { ids: string[]; who: string; email?: string; own?: boolean }>(null);
   const [busy, setBusy] = useState(false);
+  const [askEnd, setAskEnd] = useState(false);
+  const bulk = useBulkRun();
 
   const counts = useQuery({ queryKey: keys.sessionCounts, queryFn: sessionsApi.counts, staleTime: 10_000 });
   const request = { q: search.trim(), state: state === "all" ? undefined : state, sessionType: type || undefined };
@@ -87,6 +90,21 @@ export function SessionsPage() {
       setBusy(false);
     }
   };
+  /** Ends every live session the filter matches, a chunk at a time, with progress. */
+  const endAll = () => {
+    void bulk.start({
+      title: `End ${plural(total ?? 0, "session")}`,
+      total: total ?? 0,
+      step: (after) => sessionsApi.endByFilter({ q: request.q, state: request.state, sessionType: request.sessionType, after }),
+      onFinish: (s) => {
+        invalidate();
+        setSelected(new Set());
+        if (s.phase === "failed") toast.error("Ending sessions stopped", s.error);
+      },
+    });
+  };
+  // "All matching" is offered only while the list shows live sessions alone, so its count is what would be ended.
+  const matching = state === "active" || state === "online" ? total : null;
   const ask = (ids: string[], who: string, mine: boolean) => (mine ? setConfirm({ ids, who, own: true }) : void revoke(ids, who));
 
   const cols: Col<Session>[] = [
@@ -177,8 +195,25 @@ export function SessionsPage() {
       )}
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <Button size="xs" variant="danger-ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => ask([...selected], plural(selected.size, "session"), selectedRows.some((s) => isMe({ email: s.user_email ?? "" })))}>End sessions</Button>
+        <Button size="xs" variant="danger-ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => setAskEnd(true)}>End sessions</Button>
       </BulkBar>
+      {askEnd && (
+        <BulkConfirm
+          verb="End"
+          noun="session"
+          count={selected.size}
+          matching={matching}
+          icon={<LogOut size={16} />}
+          danger
+          busy={busy}
+          onConfirm={(every) => { setAskEnd(false); if (every) endAll(); else void revoke([...selected], plural(selected.size, "session")); }}
+          onClose={() => setAskEnd(false)}
+        >
+          <p>Each session stops working on its next request. Passwords and access keys are untouched.</p>
+          {selectedRows.some((s) => isMe({ email: s.user_email ?? "" })) && <p className="font-medium text-warning">One of the sessions you selected may be the one you are using. If it is, you will be signed out. Ending all matching sessions leaves your own alone.</p>}
+        </BulkConfirm>
+      )}
+      {bulk.state && <BulkRunDialog state={bulk.state} unit="sessions" skipWords={{ yourself: "yours" }} onStop={bulk.stop} onClose={bulk.close} />}
       {confirm === "prune" && (
         <PruneDialog noun="session" prune={sessionsApi.prune} onDone={invalidate} onClose={() => setConfirm(null)}>
           <p>Deletes the records of sessions that have already ended ({c?.expired ?? 0} expired, {c?.revoked ?? 0} revoked). Nobody is signed out — they have already stopped working.</p>

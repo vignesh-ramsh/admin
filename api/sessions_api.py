@@ -68,23 +68,10 @@ async def count_sessions_by_state() -> dict:
     return {"counts": {key: row[key] for key in ("active", "online", "expired", "revoked")}}
 
 
-@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
-async def list_sessions(
-    email: str | None = None,
-    q: str | None = None,
-    after: str | None = None,
-    limit: int = 50,
-    state: str | None = None,
-    session_type: str | None = None,
-) -> dict:
-    """Cursor-paginated — {rows, next_cursor, total}, same shape every
-    other list endpoint now returns. `email` is an exact scope (a specific
-    user's own sessions); `q` is the admin screen's free-text search — IP
-    address, or the owning user's email — via the extra_where hook, since
-    matching against another table's column has no Query Engine filter
-    operator (docs/arc.MD §3.4). `state` narrows to one of active, expired, revoked,
-    or online (active and seen in the last ONLINE_MINUTES), or several of them comma-separated.
-    `session_type` is Fixed or Extended. Each row also carries its owner's `user_email` and `user_name`."""
+async def _session_filter(email: str | None, q: str | None, state: str | None, session_type: str | None) -> tuple[dict | None, str, list]:
+    """(filters, extra_where, extra_params) for the list's own filter arguments. list_sessions and the bulk
+    end-by-filter chunks build their query from this, so the sessions the list shows and the sessions a bulk
+    action reaches are one definition."""
     filters = None
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
@@ -105,6 +92,27 @@ async def list_sessions(
         )
         extra_params = [pattern]
     extra_where, extra_params = all_of((extra_where, extra_params), _states_clause(state))
+    return filters, extra_where, extra_params
+
+
+@arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
+async def list_sessions(
+    email: str | None = None,
+    q: str | None = None,
+    after: str | None = None,
+    limit: int = 50,
+    state: str | None = None,
+    session_type: str | None = None,
+) -> dict:
+    """Cursor-paginated — {rows, next_cursor, total}, same shape every
+    other list endpoint now returns. `email` is an exact scope (a specific
+    user's own sessions); `q` is the admin screen's free-text search — IP
+    address, or the owning user's email — via the extra_where hook, since
+    matching against another table's column has no Query Engine filter
+    operator (docs/arc.MD §3.4). `state` narrows to one of active, expired, revoked,
+    or online (active and seen in the last ONLINE_MINUTES), or several of them comma-separated.
+    `session_type` is Fixed or Extended. Each row also carries its owner's `user_email` and `user_name`."""
+    filters, extra_where, extra_params = await _session_filter(email, q, state, session_type)
 
     rows, next_cursor, total = await cursor_page(
         "_sessions",
@@ -147,6 +155,63 @@ async def revoke_session(session_id: str, identity=None) -> dict:
         )
         await arc.authn.invalidate_session_cache(row["token_hash"])
     return {"ok": True}
+
+
+#: Rows one bulk chunk may take: each session is ended through the same path as a single one.
+_BULK_CHUNK_MAX = 200
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def end_sessions_by_filter(
+    email: str | None = None,
+    q: str | None = None,
+    state: str | None = None,
+    session_type: str | None = None,
+    after: str | None = None,
+    limit: int = 100,
+    identity=None,
+) -> dict:
+    """One chunk of "end every session the list's filter matches" (the same filter arguments as list_sessions);
+    the page calls it again with `next_cursor` until that is null. Returns {changed, skipped, next_cursor}.
+
+    The filter is evaluated on every chunk, so a session that starts or stops matching meanwhile is handled
+    correctly, and ending a session does not move the cursor (it follows expiry time). Only sessions that are
+    live are ended, whatever `state` says; the caller's own sessions are left alone, so a bulk run never signs
+    you out of the console you are running it from."""
+    limit = max(1, min(int(limit), _BULK_CHUNK_MAX))
+    filters, extra_where, extra_params = await _session_filter(email, q, state, session_type)
+    extra_where, extra_params = all_of((extra_where, extra_params), _state_clause("active"))
+    rows, next_cursor, _ = await cursor_page(
+        "_sessions",
+        arc.pgdb.schema("_sessions"),
+        fields=["id", "user", "token_hash"],
+        filters=filters,
+        order_by=("expires_at", True),
+        after=after,
+        limit=limit,
+        extra_where=extra_where,
+        extra_params=extra_params,
+        with_total=False,
+    )
+    owners = await owners_of([r["user"] for r in rows])
+    me = (getattr(identity, "email", None) or "").lower()
+    by = by_of(identity)
+    changed = 0
+    skipped = {"yourself": 0, "failed": 0}
+    first_error: str | None = None
+    for r in rows:
+        if me and (owners.get(str(r["user"]), {}).get("email") or "").lower() == me:
+            skipped["yourself"] += 1
+            continue
+        try:
+            await arc.relay.save("_sessions", {"id": r["id"], "revoked_at": arc.tz.utcnow()}, by=by)
+            await arc.authn.invalidate_session_cache(r["token_hash"])
+        except Exception as exc:  # one session's failure must not stop the rest of the chunk
+            skipped["failed"] += 1
+            first_error = first_error or str(getattr(exc, "detail", None) or exc)
+            continue
+        changed += 1
+    return {"changed": changed, "skipped": skipped, "first_error": first_error, "next_cursor": next_cursor}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

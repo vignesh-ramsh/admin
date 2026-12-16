@@ -165,6 +165,12 @@ export const trash = {
   tables: () => call<string[]>("list_trash_tables", {}, { method: "GET" }),
   get: (trashId: string) => call<TrashRowDetail>("get_trash_row", { trash_id: trashId }, { method: "GET" }),
   restore: (trashId: string) => call<{ id: string; table: string }>("restore_trash_row", { trash_id: trashId }),
+  /** One chunk of "restore every deleted row the list's filter matches"; call again with `next_cursor` until it is null. */
+  restoreByFilter: (p: { table?: string; q?: string; deletedAfter?: string; deletedBefore?: string; after?: string | null; limit?: number }) =>
+    call<{ changed: number; skipped: Record<string, number>; first_error: string | null; next_cursor: string | null }>(
+      "restore_trash_by_filter",
+      { table: p.table ?? null, q: p.q?.trim() || null, deleted_after: p.deletedAfter ?? null, deleted_before: p.deletedBefore ?? null, after: p.after ?? null, limit: p.limit ?? 50 },
+    ),
 };
 
 export const users = {
@@ -223,6 +229,12 @@ export const sessions = {
     ),
   counts: () => call<{ counts: SessionCounts }>("count_sessions_by_state", {}, { method: "GET" }),
   revoke: (id: string) => call<{ ok: true }>("revoke_session", { session_id: id }),
+  /** One chunk of "end every live session the list's filter matches"; call again with `next_cursor` until it is null. */
+  endByFilter: (p: { q?: string; state?: string; sessionType?: string; after?: string | null; limit?: number }) =>
+    call<{ changed: number; skipped: Record<string, number>; first_error: string | null; next_cursor: string | null }>(
+      "end_sessions_by_filter",
+      { q: p.q?.trim() || null, state: p.state || null, session_type: p.sessionType || null, after: p.after ?? null, limit: p.limit ?? 100 },
+    ),
   clearFor: (email: string) => call<{ ok: true; revoked: number }>("clear_sessions", { email }),
   /** Deletes the records of sessions that ended more than this many days ago (0: every ended one). */
   prune: (olderThanDays: number) => call<{ ok: true; deleted: number }>("prune_sessions", { older_than_days: olderThanDays }),

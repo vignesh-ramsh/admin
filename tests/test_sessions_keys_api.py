@@ -64,14 +64,25 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             row = await conn.fetchrow(f'SELECT * FROM "{table}" WHERE {clause}', *where.values())
             return dict(row) if row else None
 
+        async def save(table, data, by=None):
+            columns = [c for c in data if c != "id"]
+            sets = ", ".join(f'"{c}" = ${i}' for i, c in enumerate(columns, 2))
+            await conn.execute(f'UPDATE "{table}" SET {sets} WHERE id = $1::uuid', str(data["id"]), *[data[c] for c in columns])
+
+        invalidated = []
+
+        async def invalidate_session_cache(token_hash):
+            invalidated.append(token_hash)
+
         relay = SimpleNamespace(
             throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f),
-            sql=sql, sql_one=sql_one, sql_val=sql_val, get=get,
+            sql=sql, sql_one=sql_one, sql_val=sql_val, get=get, save=save,
             all_columns=lambda table: [f.name for f in schemas[table].all_fields()],
         )
         monkeypatch.setattr(arc, "relay", relay, raising=False)
         monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda table: schemas[table], ref_columns=lambda: {}), raising=False)
         monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
+        monkeypatch.setattr(arc, "authn", SimpleNamespace(invalidate_session_cache=invalidate_session_cache), raising=False)
         sessions, keys = _load("sessions_api"), _load("access_keys_api")
 
         try:
@@ -117,6 +128,38 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             assert bad.value.code == "bad_session_type"
             owned = {r["ip_address"]: (r["user_email"], r["user_name"]) for r in (await sessions.list_sessions())["rows"]}
             assert owned["10.0.0.1"] == ("ann@x.io", "Ann Lee") and owned["192.168.1.5"] == ("bob@x.io", None)
+
+            # --- end by filter: every live session the filter matches, in chunks, never the caller's own
+            await session(bob, ip="10.0.9.1")
+            await session(bob, ip="10.0.9.2")
+
+            async def end_all(**kw):
+                out = {"changed": 0, "yourself": 0, "chunks": 0}
+                after = None
+                while True:
+                    r = await sessions.end_sessions_by_filter(after=after, **kw)
+                    out["changed"] += r["changed"]
+                    out["yourself"] += r["skipped"]["yourself"]
+                    out["chunks"] += 1
+                    after = r["next_cursor"]
+                    if not after:
+                        return out
+
+            async def live_ips():
+                return sorted(r["ip_address"] for r in await conn.fetch('SELECT ip_address FROM "_sessions" WHERE revoked_at IS NULL AND expires_at > now()'))
+
+            assert await live_ips() == ["10.0.0.1", "10.0.0.2", "10.0.9.1", "10.0.9.2"]
+            # a state that matches no live session ends nothing: expired ones are never "ended"
+            assert (await end_all(state="expired", identity=SimpleNamespace(email="ann@x.io")))["changed"] == 0
+            assert len(await live_ips()) == 4
+            # four live sessions in chunks of one; ann's two are skipped because ann is the caller
+            done = await end_all(state="active", limit=1, identity=SimpleNamespace(email="ANN@x.io"))
+            assert done == {"changed": 2, "yourself": 2, "chunks": 4}
+            assert await live_ips() == ["10.0.0.1", "10.0.0.2"] and len(invalidated) == 2
+            # the filter is the list's: only Extended ones, and an owner's email narrows it
+            done = await end_all(state="active", session_type="Extended", identity=SimpleNamespace(email="bob@x.io"))
+            assert done["changed"] == 1 and await live_ips() == ["10.0.0.1"]
+            assert (await end_all(email="ann@x.io", identity=SimpleNamespace(email="root@x.io")))["changed"] == 1 and await live_ips() == []
 
             # --- keys
             async def key(owner, label, scopes, ends=None, revoked=False):

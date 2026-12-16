@@ -144,6 +144,38 @@ def test_trash_reads_and_restore(monkeypatch):
             with pytest.raises(Thrown) as gone:
                 await trash.restore_trash_row(t_taken)
             assert gone.value.status == 404
+
+            # --- restore by filter: every deleted row the filter matches, in chunks; what cannot come back is passed over
+            more = [await conn.fetchval("SELECT gen_random_uuid()::text") for _ in range(4)]
+            batch = [await trashed("t_dept", {"id": m, "code": f"B{i}", "name": f"Bulk {i}"}) for i, m in enumerate(more)]
+            clash = await trashed("t_dept", {"id": await conn.fetchval("SELECT gen_random_uuid()::text"), "code": "B1", "name": "Clash"})
+
+            async def restore_all(**kw):
+                out = {"changed": 0, "failed": 0, "chunks": 0, "error": None}
+                after = None
+                while True:
+                    r = await trash.restore_trash_by_filter(after=after, **kw)
+                    out["changed"] += r["changed"]
+                    out["failed"] += r["skipped"]["failed"]
+                    out["error"] = out["error"] or r["first_error"]
+                    out["chunks"] += 1
+                    after = r["next_cursor"]
+                    if not after:
+                        return out
+
+            # B1 is taken twice over (the batch's own and "Clash"), so one of the two cannot be restored; the
+            # column entry is never touched; chunks of two over six entries
+            done = await restore_all(table="t_dept", limit=2)
+            assert done["changed"] == 4 and done["failed"] == 1 and done["chunks"] == 3
+            assert "B1" in done["error"] and "already has the same value" in done["error"]
+            assert await conn.fetchval("SELECT count(*) FROM t_dept WHERE code LIKE 'B%'") == 4
+            left = {r["id"] for r in (await trash.list_trash_rows())["rows"]}
+            # the column drop and the t_emp rows were never reached; of the two B1 entries exactly one is still there
+            assert left - {clash, batch[1]} == {t_col, t_orphan, t_ok}
+            assert len(left & {clash, batch[1]}) == 1
+            # the search narrows it the way the list does, and a table filter that matches nothing restores nothing
+            assert (await restore_all(table="t_emp", q="no such entry"))["changed"] == 0
+            assert (await trash.restore_trash_by_filter(limit=10_000))["next_cursor"] is None
         finally:
             await conn.execute("DROP TABLE IF EXISTS t_emp, t_dept, _trash CASCADE")
             await conn.close()

@@ -21,6 +21,7 @@ import { Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock, CopyButton } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
+import { BulkRunDialog, useBulkRun } from "../access/BulkRun";
 import { BulkBar, BulkConfirm, DataTable, EmptyState, FilterButton, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 
 const DAY = 86400000;
@@ -80,6 +81,7 @@ export function TrashPage() {
   const phone = usePhone();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [askRestore, setAskRestore] = useState(false);
+  const bulk = useBulkRun();
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -138,6 +140,23 @@ export function TrashPage() {
     for (const t of new Set(result.restored.map((r) => r.table))) void qc.invalidateQueries({ queryKey: keys.rows(t) });
     return result;
   };
+  /** Restores every deleted row the filter matches, a chunk at a time, with progress. */
+  const restoreAll = () => {
+    void bulk.start({
+      title: `Restore ${plural(total ?? 0, "row")}`,
+      total: total ?? 0,
+      step: (after) => trashApi.restoreByFilter({ table: request.table, q: request.q, deletedAfter: request.deletedAfter, deletedBefore: request.deletedBefore, after }),
+      onFinish: (s) => {
+        void qc.invalidateQueries({ queryKey: ["trash"] });
+        void qc.invalidateQueries({ queryKey: keys.trashTables });
+        void qc.invalidateQueries({ queryKey: ["rows"] }); // rows came back into any table
+        setSelected(new Set());
+        if (s.phase === "failed") toast.error("Restoring stopped", s.error);
+      },
+    });
+  };
+  // "All matching" is offered only while the list shows deleted rows alone, so its count is what would be restored.
+  const matching = filter.dropType === "Row" ? total : null;
   const restoreFromList = async (ids: string[]) => {
     setBusy(true);
     try {
@@ -252,10 +271,11 @@ export function TrashPage() {
         <Button size="xs" variant="ghost" icon={<ArchiveRestore size={13} />} disabled={busy} onClick={() => setAskRestore(true)}>Restore</Button>
       </BulkBar>
       {askRestore && (
-        <BulkConfirm verb="Restore" noun="row" count={selected.size} icon={<ArchiveRestore size={16} />} busy={busy} onConfirm={() => { setAskRestore(false); void restoreFromList([...selected]); }} onClose={() => setAskRestore(false)}>
-          <p>They go back to the tables they were deleted from.</p>
+        <BulkConfirm verb="Restore" noun="row" count={selected.size} matching={matching} icon={<ArchiveRestore size={16} />} busy={busy} onConfirm={(every) => { setAskRestore(false); if (every) restoreAll(); else void restoreFromList([...selected]); }} onClose={() => setAskRestore(false)}>
+          <p>They go back to the tables they were deleted from. A row that cannot come back (its parent is gone, or another row holds its unique value) is passed over and the rest are restored.</p>
         </BulkConfirm>
       )}
+      {bulk.state && <BulkRunDialog state={bulk.state} unit="deleted rows" skipWords={{ failed: "could not be restored" }} onStop={bulk.stop} onClose={bulk.close} />}
       {open && (
         <Sheet label="Deleted row" onClose={() => setOpen(null)} width={540}>
           <TrashSheet key={open} id={open} retention={retention} listed={rows.find((r) => r.id === open)} onClose={() => setOpen(null)} restore={restore} />
