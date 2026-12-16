@@ -12,8 +12,9 @@ export interface ColumnState {
   widths: Record<string, number>;
 }
 
-export function ColumnsMenu({ all, state, onChange, onReset, compact }: { all: SchemaField[]; state: ColumnState; onChange: (s: ColumnState) => void; onReset: () => void; compact?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function ColumnsMenu({ all, state, onChange, onReset, compact, openState }: { all: SchemaField[]; state: ColumnState; onChange: (s: ColumnState) => void; onReset: () => void; compact?: boolean; /** Opened and closed from outside (the phone's "more" menu): no button of its own. */ openState?: [boolean, (v: boolean) => void] }) {
+  const own = useState(false);
+  const [open, setOpen] = openState ?? own;
   const btn = useRef<HTMLButtonElement>(null);
   const ordered = [...state.order.map((n) => all.find((f) => f.name === n)).filter(Boolean), ...all.filter((f) => !state.order.includes(f.name))] as SchemaField[];
   const hiddenCount = all.filter((f) => state.hidden.includes(f.name)).length;
@@ -28,10 +29,10 @@ export function ColumnsMenu({ all, state, onChange, onReset, compact }: { all: S
   const toggle = (name: string) => onChange({ ...state, hidden: state.hidden.includes(name) ? state.hidden.filter((h) => h !== name) : [...state.hidden, name] });
   return (
     <>
-      {compact ? (
-        <IconButton ref={btn} label="Columns" icon={<Columns3 size={15} />} onClick={() => setOpen((v) => !v)} active={open} />
+      {openState ? null : compact ? (
+        <IconButton ref={btn} label="Columns" icon={<Columns3 size={15} />} onClick={() => setOpen(!open)} active={open} />
       ) : (
-        <Button ref={btn} variant="ghost" icon={<Columns3 size={14} />} onClick={() => setOpen((v) => !v)}>
+        <Button ref={btn} variant="ghost" icon={<Columns3 size={14} />} onClick={() => setOpen(!open)}>
           Columns{hiddenCount > 0 && <span className="text-text-faint">· {hiddenCount} hidden</span>}
         </Button>
       )}

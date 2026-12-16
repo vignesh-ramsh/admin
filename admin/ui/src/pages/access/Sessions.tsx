@@ -14,7 +14,7 @@ import { usePageCrumb } from "../../shell/crumbs";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select, Switch } from "../../ui/Inputs";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton } from "../kit";
+import { BulkBar, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
 import { PruneDialog, UserCell, useIsMe } from "./common";
 
 type Filter = "active" | "online" | "expired" | "revoked" | "all";
@@ -171,7 +171,7 @@ export function SessionsPage() {
               })}
             </div>
           ) : table(rows)}
-          {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+          <InfiniteFooter query={list} count={rows.length} total={total} />
         </>
       )}
 

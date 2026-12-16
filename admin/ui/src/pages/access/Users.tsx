@@ -19,7 +19,7 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { Avatar, BulkBar, Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col } from "../kit";
+import { Avatar, BulkBar, Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 import { ChipsInput, PasswordField, RolePills, STATUS_TONE, UserCell, generatePassword, useIsMe } from "./common";
 
 type Filter = "all" | UserStatus;
@@ -158,7 +158,7 @@ export function UsersPage() {
               </span>
             )}
           />
-          {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+          <InfiniteFooter query={list} count={rows.length} total={total} />
         </>
       )}
 

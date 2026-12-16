@@ -21,7 +21,7 @@ import { Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock, CopyButton } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, DataTable, EmptyState, FilterButton, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col } from "../kit";
+import { BulkBar, DataTable, EmptyState, FilterButton, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 
 const DAY = 86400000;
 
@@ -243,7 +243,7 @@ export function TrashPage() {
               </span>
             )}
           />
-          {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+          <InfiniteFooter query={list} count={rows.length} total={total} />
         </>
       )}
 

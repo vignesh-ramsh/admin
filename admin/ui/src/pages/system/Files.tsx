@@ -17,7 +17,7 @@ import { Field, Input, SearchInput, Select, Switch } from "../../ui/Inputs";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col } from "../kit";
+import { Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 import { StorageTab } from "./FilerStorage";
 import { SettingsTab } from "./FilerSettings";
 
@@ -145,7 +145,7 @@ function FilesTab() {
             <DataTable label="Files" rows={files} cols={cols} rowKey={(f) => f.id} onOpen={(f) => setOpen(f.id)} active={open} empty={empty}
               card={(f) => <span className="flex items-center gap-3"><FileIcon name={f.original_filename} contentType={f.content_type} /><span className="min-w-0 flex-1"><span className="block truncate font-medium">{f.original_filename}</span><span className="text-[12.5px] text-text-faint">{formatBytes(f.size_bytes)} · {rel(f.created_at)}</span></span><Status tone={SCAN[f.status].tone}>{SCAN[f.status].label}</Status></span>} />
           )}
-          {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+          <InfiniteFooter query={list} count={files.length} total={total} />
         </>
       )}
       {openFile && (

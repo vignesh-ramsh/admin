@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertCircle, ChevronDown, Download, FileCode2, Lock, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, ChevronDown, Columns3, Download, FileCode2, Lock, MoreHorizontal, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
 import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from "@/api/endpoints";
 import { keys } from "@/api/query";
 import type { Row, SchemaField, TableMeta } from "@/api/types";
@@ -161,6 +161,10 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [deleteIds, setDeleteIds] = useState<string[]>([]);
   const [filterOpen, setFilterOpen] = useState(false);
+  // On a phone the columns, row density and refresh controls sit behind one "more" button beside the filter.
+  const [optsOpen, setOptsOpen] = useState(false);
+  const [optsBtn, setOptsBtn] = useState<HTMLButtonElement | null>(null);
+  const colsOpen = useState(false);
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [viewName, setViewName] = useState("");
   const [viewShared, setViewShared] = useState(false);
@@ -549,6 +553,19 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
           <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
             <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className="min-w-0 flex-1 sm:w-60 sm:flex-none" onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />
             {phone && <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact />}
+            {phone && (
+              <>
+                <button ref={setOptsBtn} type="button" aria-label="More table options" aria-expanded={optsOpen} onClick={() => setOptsOpen((v) => !v)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-surface text-text-muted shadow-card transition-colors active:bg-active">
+                  <MoreHorizontal size={17} />
+                </button>
+                <Popover anchor={optsBtn} open={optsOpen} onClose={() => setOptsOpen(false)} title="Table options" sheetClassName="px-2 pb-4">
+                  <MenuItem icon={<Columns3 size={15} />} hint={colState.hidden.length ? `${colState.hidden.length} hidden` : undefined} onSelect={() => { setOptsOpen(false); colsOpen[1](true); }}>Columns</MenuItem>
+                  <MenuItem icon={<Rows3 size={15} />} hint={density === "comfortable" ? "On" : "Off"} onSelect={() => { setDensity(density === "comfortable" ? "compact" : "comfortable"); setOptsOpen(false); }}>Comfortable rows</MenuItem>
+                  <MenuItem icon={<RefreshCw size={15} />} onSelect={() => { void rowsQuery.refetch(); setOptsOpen(false); }}>Refresh</MenuItem>
+                </Popover>
+                <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} openState={colsOpen} />
+              </>
+            )}
             <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap", phone && !query.conditions.length && !sortLabel && !query.search && "hidden")}>
               {query.conditions.map((cd) => (
                 <FilterChip

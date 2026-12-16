@@ -17,7 +17,7 @@ import { Dialog, Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, TabsBar, Toolbar, rel, type Col } from "../kit";
+import { DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, TabsBar, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 import { describeCron, fmtDuration, fmtUtc, nextRuns, parseCron } from "./cron";
 
 type Tab = "scheduled" | "log";
@@ -240,7 +240,7 @@ function LogTab({ stats, task, onTask, onOpen, active }: { stats: ReturnType<typ
               ? <EmptyState icon={<History size={20} />} title="No runs match" action={<Button onClick={() => { setQ(""); setSt("all"); setExec(""); setType(""); setQueue(""); onTask(""); }}>Clear filters</Button>}>Older runs are removed after the log retention period.</EmptyState>
               : <EmptyState icon={<History size={20} />} title="No runs yet">Runs of scheduled and queued tasks appear here.</EmptyState>}
             card={(r) => <span className="flex flex-col gap-1"><span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate font-mono text-[13px]">{r.task_name}</span><Status tone={RUN_TONE[r.status]} pulse={r.status === "Running"}>{RUN_LABEL[r.status]}</Status></span><span className="text-[12px] text-text-faint">{rel(whenOf(r))} · {r.job_type === "Scheduler" ? "schedule" : r.queued_by ?? "a task"} · {took(r.duration_ms)}</span>{r.error && <span className="truncate text-[12px] text-danger">{lastLine(r.error)}</span>}</span>} />
-          {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+          <InfiniteFooter query={list} count={rows.length} total={total} />
         </>
       )}
     </>

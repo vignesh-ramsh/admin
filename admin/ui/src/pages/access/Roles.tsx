@@ -18,7 +18,7 @@ import { Checkbox, Field, Input, SearchInput, Textarea } from "../../ui/Inputs";
 import { MenuItem, Popover } from "../../ui/Popover";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { useToast } from "../../ui/Toast";
-import { Confirm, EmptyState, PageFrame, Section, SheetFrame, Status, Toolbar } from "../kit";
+import { Confirm, EmptyState, PageFrame, Section, SheetFrame, Status, Toolbar, InfiniteFooter } from "../kit";
 import { STATUS_TONE, UserCell } from "./common";
 
 const builtIn = (r: Pick<Role, "name">) => r.name === SUPERUSER;
@@ -187,7 +187,7 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
                   </li>
                 ))}
               </ul>
-              {members.hasNextPage && <div className="mt-2 flex justify-center"><Button size="sm" disabled={members.isFetchingNextPage} onClick={() => void members.fetchNextPage()}>{members.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+              <InfiniteFooter query={members} />
             </>
           )}
         </Section>
@@ -277,7 +277,7 @@ function AddMembers({ anchor, open, role, onClose }: { anchor: HTMLElement | nul
               </li>
             ))}
             {!people.length && <li className="px-2 py-4 text-center text-[13px] text-text-faint">{search.trim() ? "Nobody matches." : "Everyone already holds it."}</li>}
-            {cands.hasNextPage && <li className="flex justify-center py-2"><Button size="xs" variant="ghost" disabled={cands.isFetchingNextPage} onClick={() => void cands.fetchNextPage()}>{cands.isFetchingNextPage ? "Loading…" : "Show more"}</Button></li>}
+            <InfiniteFooter query={cands} as="li" />
           </>
         )}
       </ul>

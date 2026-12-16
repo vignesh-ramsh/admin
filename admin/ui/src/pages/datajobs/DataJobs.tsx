@@ -21,7 +21,7 @@ import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { Confirm, DataTable, EmptyState, FilterPills, KV, Meter, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton } from "../kit";
+import { Confirm, DataTable, EmptyState, FilterPills, KV, Meter, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
 
 const TONE: Record<JobStatus, Tone> = { Queued: "neutral", PendingReview: "warning", Running: "accent", Completed: "success", CompletedWithErrors: "warning", Failed: "danger" };
 const LABEL: Record<JobStatus, string> = { Queued: "Queued", PendingReview: "Needs review", Running: "Running", Completed: "Completed", CompletedWithErrors: "Completed with errors", Failed: "Failed" };
@@ -162,7 +162,7 @@ export function DataJobsPage() {
               </span>
             )}
           />
-          {list.hasNextPage && <div className="flex justify-center"><Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+          <InfiniteFooter query={list} count={rows.length} total={total} />
         </>
       )}
       {open && (
@@ -388,7 +388,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
                     </li>
                   ))}
                 </ul>
-                {errors.hasNextPage && <div className="mt-2 flex justify-center"><Button size="sm" disabled={errors.isFetchingNextPage} onClick={() => void errors.fetchNextPage()}>{errors.isFetchingNextPage ? "Loading…" : "Show more"}</Button></div>}
+                <InfiniteFooter query={errors} />
               </>
             )}
           </Section>

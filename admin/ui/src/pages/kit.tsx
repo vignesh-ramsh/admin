@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, Eraser, Info, ListFilter, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronRight, Eraser, Info, ListFilter, Loader2, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { initials, relativeTime } from "../lib/format";
 import { usePhone } from "../lib/hooks";
@@ -141,6 +141,53 @@ export function PurgeButton({ label, count, disabled, onClick }: { label: string
       <IconButton label={count ? `${label} (${count})` : label} icon={<Eraser size={17} />} disabled={disabled} onClick={onClick} className="border border-border-strong bg-surface shadow-card" />
       {!disabled && count ? <span className="tnum pointer-events-none absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-text-muted px-1 text-[11px] font-semibold text-surface">{count}</span> : null}
     </span>
+  );
+}
+
+/** The nearest ancestor that scrolls up and down: where "near the end of the list" is measured. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let n = el?.parentElement ?? null; n; n = n.parentElement) if (/(auto|scroll|overlay)/.test(getComputedStyle(n).overflowY)) return n;
+  return null;
+}
+
+/** The end of a list that loads its next page by itself: when the end comes within a screen of view the next page is
+ *  fetched, and the list shows "Showing N of M" while more is coming. A failed load stops the loop and offers
+ *  "Try again", so a broken request is not repeated without end. */
+export function InfiniteFooter({ query, count, total, as: Tag = "div", className }: {
+  query: { hasNextPage: boolean; isFetchingNextPage: boolean; isFetchNextPageError: boolean; fetchNextPage: () => unknown };
+  /** Rows loaded so far, and how many match in all, for the "Showing N of M" line. */
+  count?: number;
+  total?: number | null;
+  as?: "div" | "li";
+  className?: string;
+}) {
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError } = query;
+  const end = useRef<HTMLDivElement>(null);
+  const more = useRef(query.fetchNextPage);
+  more.current = query.fetchNextPage;
+  // Watched again after every page, so a page that still leaves the end in view asks for the next one.
+  useEffect(() => {
+    if (!hasNextPage || isFetchingNextPage || isFetchNextPageError || !end.current) return;
+    const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) void more.current(); }, { root: scrollParent(end.current), rootMargin: "320px 0px" });
+    io.observe(end.current);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, count]);
+  if (!hasNextPage && !isFetchingNextPage) return null;
+  return (
+    <Tag className={cn("flex min-h-10 items-center justify-center gap-2 py-2 text-[12.5px] text-text-faint", className)}>
+      <div ref={end} aria-hidden="true" className="h-px w-px" />
+      {isFetchNextPageError ? (
+        <>
+          <span className="text-danger">Could not load more.</span>
+          <Button size="xs" onClick={() => void query.fetchNextPage()}>Try again</Button>
+        </>
+      ) : (
+        <span role="status" className="flex items-center gap-2 tnum">
+          <Loader2 size={13} className={cn("shrink-0", isFetchingNextPage ? "animate-spin" : "opacity-40")} />
+          {count !== undefined && total != null ? `Showing ${count.toLocaleString()} of ${total.toLocaleString()}` : isFetchingNextPage ? "Loading more…" : "Scroll for more"}
+        </span>
+      )}
+    </Tag>
   );
 }
 
