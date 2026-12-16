@@ -320,20 +320,19 @@ async def create_user(
 
     password_hash = await arc.authn.hash_password(raw_password)
     try:
-        user = await arc.relay.save(
-            "_users",
-            {
-                "email": email,
-                "password_hash": password_hash,
-                "status": "Active",
-                "has_roles": roles,
-                "max_sessions": max_sessions,
-                "username": username or None,
-                "full_name": full_name or None,
-                "allowed_ips": allowed_ips,
-            },
-            by=by_of(identity),
-        )
+        row = {
+            "email": email,
+            "password_hash": password_hash,
+            "status": "Active",
+            "has_roles": roles,
+            "username": username or None,
+            "full_name": full_name or None,
+            "allowed_ips": allowed_ips,
+        }
+        # Left out when not given, so the column's own default (3) applies; an explicit None would store "unlimited".
+        if max_sessions is not None:
+            row["max_sessions"] = max_sessions
+        user = await arc.relay.save("_users", row, by=by_of(identity))
     except ValidationError as exc:
         arc.relay.throw(str(exc), status=400, code="invalid_user")
 
@@ -386,7 +385,7 @@ async def update_profile(
     if allowed_ips is not None:
         update["allowed_ips"] = _validate_allowed_ips(allowed_ips)
     # Same convention as `username`: `clear_max_sessions` is how a caller removes the
-    # per-user limit (NULL, so the platform's own default applies); absence means unchanged.
+    # per-user limit (NULL means unlimited); absence means unchanged.
     if clear_max_sessions:
         update["max_sessions"] = None
     elif max_sessions is not None:

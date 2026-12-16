@@ -332,7 +332,7 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
               <Field label="Full name" htmlFor="u-name"><Input id="u-name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
               <Field label="Username" htmlFor="u-username" hint="Optional. Can be used to sign in." error={usernameErr}><Input id="u-username" mono value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value.toLowerCase() })} invalid={!!usernameErr} spellCheck={false} /></Field>
               <Field label="Email" htmlFor="u-email" hint="Their sign-in identity. To change it, add a new user."><Input id="u-email" value={u.email} readOnly className="text-text-muted" /></Field>
-              <Field label="Max sessions" htmlFor="u-max" error={maxErr} hint="Empty uses the platform default."><Input id="u-max" inputMode="numeric" value={form.max_sessions} onChange={(e) => setForm({ ...form, max_sessions: e.target.value.replace(/[^\d]/g, "") })} placeholder="Default" invalid={!!maxErr} /></Field>
+              <Field label="Max sessions" htmlFor="u-max" error={maxErr} hint="New users start at 3. Empty means unlimited."><Input id="u-max" inputMode="numeric" value={form.max_sessions} onChange={(e) => setForm({ ...form, max_sessions: e.target.value.replace(/[^\d]/g, "") })} placeholder="Default" invalid={!!maxErr} /></Field>
             </div>
             <Field label="Allowed IPs" hint="Sign-ins from anywhere else are refused. Empty allows any address. Press Enter after each.">
               <ChipsInput value={form.allowed_ips} onChange={(v) => setForm({ ...form, allowed_ips: v })} placeholder="10.0.0.0/8, 203.0.113.7…" />
