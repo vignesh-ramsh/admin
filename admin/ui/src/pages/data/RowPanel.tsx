@@ -66,7 +66,7 @@ function ExtraTab({ icon, label, count, active, onClick }: { icon: React.ReactNo
     >
       {icon}
       {count !== undefined && count > 0 && <span>{count}</span>}
-      {active && <span className="absolute inset-x-1.5 -bottom-[5px] h-0.5 rounded-full bg-accent-action" />}
+      {active && <span className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-accent-action" />}
     </button>
   );
 }

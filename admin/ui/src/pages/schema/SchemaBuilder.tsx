@@ -274,6 +274,7 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
             void refreshFiles();
           }}
           onBrowse={() => openTable(tableName(current))}
+          onNew={() => setDialog("new")}
           onRequest={setDialog}
           onOpenStem={(stem) => {
             const hit = world.find((f) => f.kind === "schemas" && f.name === stem);
@@ -303,7 +304,7 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
 type Tab = "fields" | "patches" | "indexes" | "relations" | "layout" | "json";
 
 function SchemaEditor({
-  fileKeyStr, goto, onOpenFile, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onRequest, onOpenStem,
+  fileKeyStr, goto, onOpenFile, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onNew, onRequest, onOpenStem,
 }: {
   fileKeyStr: string;
   /** Open on this tab, with this plugin's patch expanded (a click on a patch in the file list). */
@@ -320,6 +321,8 @@ function SchemaEditor({
   onDraft: (f: SchemaFile | null) => void;
   onApplied: (f: SchemaFile) => void;
   onBrowse: () => void;
+  /** Opens the "new schema or patch" dialog. */
+  onNew: () => void;
   onRequest: (d: "rename" | "delete") => void;
   onOpenStem: (stem: string) => void;
 }) {
@@ -626,6 +629,7 @@ function SchemaEditor({
             </Button>
           )}
           {!phone && <Button variant="ghost" icon={<Database size={14} />} disabled={!saved?.applied} onClick={onBrowse} title={saved?.applied ? undefined : "Apply it first"}>Data</Button>}
+          {phone && <Button variant="primary" icon={<Plus size={16} />} onClick={onNew} aria-label="New schema or patch" title="New schema or patch" className="w-10 px-0" />}
           <IconButton ref={moreBtn} label="More" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
         </div>
       </div>

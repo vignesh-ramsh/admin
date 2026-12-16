@@ -22,7 +22,7 @@ export function Tabs<T extends string>({ value, onChange, items, className, size
             {it.icon && <span className={cn("flex", active ? "text-accent-600 dark:text-accent-300" : "text-text-faint")}>{it.icon}</span>}
             {it.label}
             {it.count !== undefined && <span className={cn("rounded px-1 text-[11.5px] tnum", active ? "bg-active text-text-muted" : "text-text-faint")}>{it.count}</span>}
-            {active && <span className="absolute inset-x-2 -bottom-[5px] h-0.5 rounded-full bg-accent-action" />}
+            {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent-action" />}
           </button>
         );
       })}

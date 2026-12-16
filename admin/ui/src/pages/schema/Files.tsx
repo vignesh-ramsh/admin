@@ -52,7 +52,7 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 px-3 pt-3 pb-2">
         <p className="flex-1 text-[13px] font-semibold">Schema files {pending > 0 && <span className="ml-1 rounded-full bg-warning-bg px-1.5 py-px text-[11.5px] font-medium text-warning">{pending} pending</span>}</p>
-        <IconButton size="xs" label="New file" icon={<Plus size={15} />} onClick={onNew} />
+        <Button size="xs" variant="primary" icon={<Plus size={14} />} onClick={onNew} aria-label="New file" title="New schema or patch">New</Button>
         {onHide && <IconButton size="xs" label="Hide files ( [ )" icon={<PanelLeftClose size={15} />} onClick={onHide} />}
       </div>
       <div className="flex flex-col gap-2 px-3">
@@ -96,7 +96,7 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
         {groups.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-text-faint">{q ? "No file matches." : kind === "patches" ? "No patches. A patch adds fields to another plugin's table." : "No schemas."}</p>}
       </div>
       <div className="border-t border-border p-2">
-        <Button variant="ghost" className="w-full justify-start" icon={<FilePlus2 size={14} />} onClick={onNew}>New schema or patch</Button>
+        <Button variant="primary" className="w-full" icon={<FilePlus2 size={14} />} onClick={onNew}>New schema or patch</Button>
       </div>
     </div>
   );

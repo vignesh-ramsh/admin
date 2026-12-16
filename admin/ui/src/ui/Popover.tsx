@@ -47,15 +47,20 @@ export function Popover({
       const a = anchor.getBoundingClientRect();
       const p = panel.current;
       const pw = p?.offsetWidth ?? width ?? 280;
-      const ph = p?.offsetHeight ?? 300;
+      // The natural height, not the height after maxHeight has squeezed it: otherwise a panel that was cut short
+      // once is measured short, and never gets the room it needs.
+      const ph = p ? Math.max(p.offsetHeight, p.scrollHeight) : 300;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       let top = placement.startsWith("top") ? a.top - ph - 6 : placement === "right-start" ? a.top : a.bottom + 6;
       let left = placement.endsWith("end") ? a.right - pw : placement === "right-start" ? a.right + 6 : a.left;
       if (top + ph > vh - 8 && placement.startsWith("bottom")) top = Math.max(8, a.top - ph - 6);
+      // Beside a button at the foot of the screen (the account menu of the collapsed sidebar), line the panel's
+      // bottom up with the button instead of letting it run off the screen and shrink.
+      if (placement === "right-start" && top + ph > vh - 8) top = Math.max(8, Math.min(a.bottom, vh - 8) - ph);
       if (top < 8) top = 8;
       left = Math.min(Math.max(8, left), vw - pw - 8);
-      setPos({ top, left, maxH: vh - top - 12 });
+      setPos({ top, left, maxH: vh - top - 8 }); // the same 8px margin `top` was kept to, so a panel that fits is not squeezed
     };
     place();
     const ro = new ResizeObserver(place);

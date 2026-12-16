@@ -254,6 +254,7 @@ export function TrashPage() {
             selected={selected}
             onSelected={setSelected}
             selectable={(t) => t.drop_type === "Row"}
+            whyNot={(t) => `A dropped ${t.drop_type.toLowerCase()} cannot be restored from this list: only deleted rows can. Recover it on the command line with: arc pgdb trash recover ${t.id}`}
             empty={emptyState}
             card={(t) => (
               <span className="flex flex-col gap-1">

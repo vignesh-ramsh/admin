@@ -250,7 +250,7 @@ export interface Col<T> {
 const HIDE = { md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" };
 
 export function DataTable<T>({
-  rows, cols, rowKey, onOpen, active, selected, onSelected, selectable, card, empty, defaultSort, label, rowClassName,
+  rows, cols, rowKey, onOpen, active, selected, onSelected, selectable, whyNot, card, empty, defaultSort, label, rowClassName,
 }: {
   rows: T[];
   cols: Col<T>[];
@@ -261,6 +261,8 @@ export function DataTable<T>({
   onSelected?: (s: Set<string>) => void;
   /** Rows that can be ticked (default: all). The others get no checkbox and "select all" skips them. */
   selectable?: (r: T) => boolean;
+  /** For a row `selectable` refuses: why, shown on a dimmed checkbox so an empty cell does not read as a bug. */
+  whyNot?: (r: T) => string | undefined;
   card: (r: T) => ReactNode;
   empty: ReactNode;
   defaultSort?: { key: string; desc: boolean };
@@ -354,7 +356,13 @@ export function DataTable<T>({
                 onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r); }}
                 className={cn("group border-b border-border outline-none last:border-0 focus-visible:bg-hover", onOpen && "cursor-pointer hover:bg-hover", on && "bg-selected hover:bg-selected", selected?.has(k) && !on && "bg-selected/60", rowClassName?.(r))}
               >
-                {sel && <td className="w-10 pl-3.5">{canTick(r) && <Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select row" />}</td>}
+                {sel && (
+                  <td className="w-10 pl-3.5">
+                    {canTick(r) ? <Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select row" /> : whyNot?.(r) && (
+                      <span role="checkbox" aria-checked="false" aria-disabled="true" aria-label={whyNot(r)} title={whyNot(r)} className="inline-flex h-4 w-4 cursor-not-allowed rounded-[4px] border border-dashed border-border-strong opacity-50" />
+                    )}
+                  </td>
+                )}
                 {cols.map((c) => (
                   <td key={c.key} className={cn("h-[52px] px-3.5 align-middle", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>{c.cell(r)}</td>
                 ))}
