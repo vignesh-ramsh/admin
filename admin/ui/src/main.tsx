@@ -45,7 +45,7 @@ ensureStorage();
 /* First visit on a dark OS: start on a dark built-in preset. After that,
    the person's own choice (stored by the engine) always wins. */
 try {
-  if (!localStorage.getItem("arc-console-theme-preset") && window.matchMedia("(prefers-color-scheme: dark)").matches) localStorage.setItem("arc-console-theme-preset", "Obsidian");
+  if (!localStorage.getItem("arc-console-theme-preset") && window.matchMedia("(prefers-color-scheme: dark)").matches) localStorage.setItem("arc-console-theme-preset", "Ocean");
 } catch {
   /* ignore */
 }

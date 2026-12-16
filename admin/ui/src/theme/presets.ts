@@ -88,20 +88,20 @@ export const BUILTIN_PRESETS: ThemePreset[] = [
     info: "#1570EF",
   },
   {
-    name: "Obsidian",
+    name: "Ocean",
     appearance: "dark",
-    canvas: "#0B0D10",
-    surface: "#16191D",
-    border: "rgba(255,255,255,0.08)",
-    borderStrong: "rgba(255,255,255,0.16)",
-    text: "#F2F4F5",
-    textMuted: "#ADB5BD",
-    textFaint: "#6C757D",
-    accent: "#22D3EE",
-    success: "#22C55E",
-    warning: "#F59E0B",
-    danger: "#EF4444",
-    info: "#38BDF8",
+    canvas: "#101D25",
+    surface: "#172B35",
+    border: "#29414D",
+    borderStrong: "#45616D",
+    text: "#EAF5F8",
+    textMuted: "#B8CDD5",
+    textFaint: "#91AAB5",
+    accent: "#36B6D0",
+    success: "#48C98A",
+    warning: "#F2A65A",
+    danger: "#FF707C",
+    info: "#7DB5FF",
   },
   {
   "name": "Yellow Sky",
@@ -123,4 +123,4 @@ export const BUILTIN_PRESETS: ThemePreset[] = [
 
 /** New users, and anyone whose stored preset name doesn't match a known
  *  preset (a preset renamed/removed after last visit), land here. */
-export const DEFAULT_PRESET_NAME = "Daylight";
+export const DEFAULT_PRESET_NAME = "Paper";

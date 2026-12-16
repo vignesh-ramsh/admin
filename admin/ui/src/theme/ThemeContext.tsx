@@ -12,7 +12,7 @@ const CUSTOM_PRESETS_KEY = "arc-console-custom-presets";
 // Pre-preset localStorage key ("light" | "dark") — read as a one-time
 // fallback for a returning user who has this but not PRESET_KEY yet.
 const LEGACY_MODE_KEY = "arc-console-theme";
-const LEGACY_NAME_BY_MODE: Record<string, string> = { light: "Daylight", dark: "Late Night" };
+const LEGACY_NAME_BY_MODE: Record<string, string> = { light: "Daylight", dark: "Late Night", Obsidian: "Ocean" };
 
 function isThemePresetShape(v: unknown): v is ThemePreset {
   if (!v || typeof v !== "object") return false;

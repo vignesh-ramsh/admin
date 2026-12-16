@@ -32,7 +32,7 @@ The current console works and is consistent. It reads as "average" for a few con
 ### Theme (same engine)
 - The theme menu (`T`) previews a preset on hover or arrow key and commits it on click, through the engine's `previewPreset` and `setPresetName`.
 - **Theme studio:** edit the 12 preset colours and the light/dark curve, and watch the whole app update live. It shows the derived accent and neutral ramps and WCAG contrast checks. Save with `addCustomPreset`, or **copy the preset as TypeScript** to paste into `BUILTIN_PRESETS`.
-- On a first visit from a dark-mode OS, the app starts on Obsidian. After that, your own choice always wins.
+- On a first visit from a dark-mode OS, the app starts on Ocean. After that, your own choice always wins.
 
 ### Data Browser
 - **Table explorer:** search, filter by kind (all, parent, child, system), pin tables, groups per plugin, and a *draft* tag for tables that aren't migrated yet. `[` shows or hides it. Below 1024px it moves into a popover. Row counts are not fetched per table (that costs the server a count on every table); the open table's count appears only in the footer ("Showing 50 of 248 rows").
