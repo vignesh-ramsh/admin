@@ -26,16 +26,6 @@ export function patchesOn(owner: SchemaFile, all: SchemaFile[]): SchemaFile[] {
   return all.filter((f) => f.kind === "patches" && f.name === owner.name && f.plugin !== owner.plugin).sort((a, b) => a.plugin.localeCompare(b.plugin));
 }
 
-/** Names this file's table already has from OTHER files (the owner's and the other patches'), with who declared each. */
-export function declaredElsewhere(file: SchemaFile, all: SchemaFile[]): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const f of all) {
-    if (f === file || f.name !== file.name || (f.plugin === file.plugin && f.kind === file.kind)) continue;
-    for (const x of f.content.fields) if (!out.has(x.name)) out.set(x.name, f.plugin);
-  }
-  return out;
-}
-
 interface Located {
   field: SchemaField;
   plugin: string;

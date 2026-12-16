@@ -5,6 +5,8 @@ import { cn } from "../../lib/cn";
 import { CATEGORY_TONE, glyphSize, isListable, typeMeta, typeSummary } from "../../lib/fieldTypes";
 import { Badge } from "../../ui/Badge";
 import { IconButton } from "../../ui/Button";
+import { Checkbox } from "../../ui/Inputs";
+import { useLongPress, usePhone } from "../../lib/hooks";
 import type { Issue } from "./logic";
 import { rowId, type Row } from "./rows";
 
@@ -33,6 +35,7 @@ export function FieldList({
   onEnter,
   readOnly,
   audited,
+  multi,
 }: {
   rows: Row[];
   onRows: (rows: Row[]) => void;
@@ -48,7 +51,16 @@ export function FieldList({
   readOnly?: boolean;
   /** The table keeps an audit trail: a field's audit flags show as badges. */
   audited?: boolean;
+  /** Ticking several fields at once. On a phone a long press starts it; on a wide screen a checkbox shows on hover. */
+  multi?: { picked: Set<string>; on: boolean; toggle: (id: string) => void; begin: (id: string) => void; clear: () => void };
 }) {
+  const phone = usePhone();
+  const multiOn = !!multi?.on;
+  // Stays attached while ticking: the click that follows the finger lifting off must still be swallowed, or it would
+  // untick the row the long press just ticked. A long press while ticking ticks or unticks that row.
+  const hold = useLongPress((id) => (multiOn ? multi!.toggle(id) : multi?.begin(id)), phone && !readOnly && !!multi);
+  // A touch drag starts from the grip alone: a long press anywhere else on the row is "select".
+  const [gripDown, setGripDown] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<{ i: number; after: boolean } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -65,6 +77,7 @@ export function FieldList({
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && multiOn) { e.preventDefault(); multi!.clear(); return; }
     if (readOnly || !selectedId) return;
     const i = rowIdx(selectedId);
     const isField = rows[i]?.kind === "field";
@@ -90,10 +103,10 @@ export function FieldList({
   };
 
   const dnd = (i: number) =>
-    readOnly
+    readOnly || multiOn
       ? {}
       : {
-          draggable: true,
+          draggable: !phone || gripDown === i,
           onDragStart: (e: DragEvent) => {
             setDrag(i);
             e.dataTransfer.effectAllowed = "move";
@@ -140,8 +153,8 @@ export function FieldList({
             tabIndex: sel ? 0 : -1,
             "data-field": r.key,
             ...dnd(i),
-            onClick: () => onSelect(r.key),
-            onFocus: () => !sel && onSelect(r.key),
+            onClick: () => !multiOn && onSelect(r.key),
+            onFocus: () => !sel && !multiOn && onSelect(r.key),
           };
           const grip = !readOnly && <GripVertical size={13} className="shrink-0 cursor-grab opacity-40 group-hover:opacity-100" aria-hidden="true" />;
           const rm = !readOnly && <IconButton size="xs" label="Remove break" icon={<Trash2 size={12} />} onClick={(e) => { e.stopPropagation(); onRemove(r.key); }} className="opacity-0 group-hover:opacity-100 max-md:opacity-100" />;
@@ -183,7 +196,8 @@ export function FieldList({
           );
         }
         const f = r.field;
-        const sel = f.id === selectedId;
+        const ticked = !!multi?.picked.has(f.id);
+        const sel = f.id === selectedId && !multiOn;
         const st = statusOf(f);
         const issue = issueFor(f.id);
         return (
@@ -194,17 +208,23 @@ export function FieldList({
             tabIndex={sel ? 0 : -1}
             data-field={f.id}
             {...dnd(i)}
-            onClick={() => onSelect(f.id)}
-            onFocus={() => !sel && onSelect(f.id)}
+            {...hold(f.id)}
+            onClick={() => (multiOn ? multi!.toggle(f.id) : onSelect(f.id))}
+            onFocus={() => !sel && !multiOn && onSelect(f.id)}
             style={depths[i] ? { marginLeft: depths[i] * 14 } : undefined}
             className={cn(
               "group relative flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-lg border px-2 py-1.5 outline-none transition-colors max-sm:min-h-[56px]",
-              sel ? "border-accent-500 bg-selected shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-action)_14%,transparent)]" : "border-transparent hover:bg-hover",
+              sel ? "border-accent-500 bg-selected shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-action)_14%,transparent)]" : ticked ? "border-accent-500 bg-selected" : "border-transparent hover:bg-hover",
               drag === i && "opacity-40",
               indicator,
             )}
           >
-            {!readOnly && <GripVertical size={14} className="shrink-0 cursor-grab text-text-faint opacity-40 group-hover:opacity-100" aria-hidden="true" />}
+            {!readOnly && multi && (
+              <span className={cn("shrink-0 items-center", multiOn ? "flex" : "hidden sm:flex sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:focus-within:opacity-100")}>
+                <Checkbox checked={ticked} onChange={() => multi.toggle(f.id)} label={`Select ${f.name || "field"}`} />
+              </span>
+            )}
+            {!readOnly && !multiOn && <GripVertical size={14} onPointerDown={() => setGripDown(i)} onPointerUp={() => setGripDown(null)} onPointerCancel={() => setGripDown(null)} className="shrink-0 cursor-grab touch-none text-text-faint opacity-40 group-hover:opacity-100" aria-hidden="true" />}
             <TypeTile type={f.type} />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5">

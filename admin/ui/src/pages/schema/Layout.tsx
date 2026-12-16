@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowUp, Columns2, Folder, Heading, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Columns2, Folder, Heading, Plus, Trash2, X } from "lucide-react";
 import type { LayoutBreak } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { computeLayout, MAX_BREAK_LABEL, MAX_COLUMN_BREAKS } from "../../lib/layout";
@@ -16,18 +16,63 @@ const KIND: Record<LayoutBreak["break"], { label: string; hint: string; icon: ty
   column: { label: "Column", hint: "Next column of the card", icon: Columns2, tone: "text-layout-column" },
 };
 
-export function BreakBar({ onAdd }: { onAdd: (kind: LayoutBreak["break"]) => void }) {
+/** The bar at the foot of the Fields tab. Normally it adds: a field, or a tab, section or column break (below the
+ *  selected row). While fields are ticked it turns into their bulk actions. It scrolls sideways when it does not fit. */
+export function FieldDock({ onAddField, onAddBreak, bulk }: {
+  onAddField: () => void;
+  onAddBreak: (kind: LayoutBreak["break"]) => void;
+  bulk: null | {
+    count: number;
+    total: number;
+    allRequired: boolean;
+    allUnique: boolean;
+    /** Every ticked field that can be a list column is one. */
+    allList: boolean;
+    /** None of the ticked fields can be a list column. */
+    noList: boolean;
+    /** How many ticked fields can never be list columns (File, Files, Child table): left as they are. */
+    listSkipped: number;
+    onRequired: () => void;
+    onUnique: () => void;
+    onList: () => void;
+    onDelete: () => void;
+    onAll: () => void;
+    onClear: () => void;
+  };
+}) {
+  // `!` because the shared Button size (h-10 on a phone) is otherwise the later, stronger rule.
+  const small = "max-sm:h-8! max-sm:px-2.5! max-sm:text-[12.5px]!";
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-1">
-      <span className="mr-1 text-[12.5px] text-text-faint">Add a break below the selected row:</span>
-      {(["tab", "section", "column"] as const).map((k) => {
-        const K = KIND[k];
-        return (
-          <Button key={k} size="sm" onClick={() => onAdd(k)} icon={<K.icon size={13} className={K.tone} />}>
-            {K.label} break
-          </Button>
-        );
-      })}
+    <div className="shrink-0 border-t border-border bg-surface">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3 py-2 sm:px-5">
+        {bulk ? (
+          <div role="toolbar" aria-label="Actions for the selected fields" className="scrollbar-none flex items-center gap-1.5 overflow-x-auto sm:gap-2">
+            <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={15} />} onClick={bulk.onClear} className="max-sm:h-8 max-sm:w-8 sm:h-8 sm:w-8" />
+            <span className="shrink-0 whitespace-nowrap text-[12.5px] font-semibold tnum sm:text-[13px]" role="status">{bulk.count} selected</span>
+            {bulk.count < bulk.total && <Button variant="ghost" className={small} onClick={bulk.onAll}>All {bulk.total}</Button>}
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
+            <Button variant="secondary" className={small} onClick={bulk.onRequired} title={bulk.allRequired ? "They are all required: make them optional" : "Mark them required. Any that already are stay required."}>{bulk.allRequired ? "Optional" : "Required"}</Button>
+            <Button variant="secondary" className={small} onClick={bulk.onUnique} title={bulk.allUnique ? "They are all unique: stop requiring unique values" : "Make them unique. Any that already are stay unique."}>{bulk.allUnique ? "Not unique" : "Unique"}</Button>
+            <Button variant="secondary" className={small} disabled={bulk.noList} onClick={bulk.onList} title={bulk.noList ? "A File, Files or Child table field is never a column of the list" : `${bulk.allList ? "Hide them from" : "Show them in"} the Data Browser list${bulk.listSkipped ? `. ${bulk.listSkipped} selected can never be list columns (File, Files, Child table) and are left as they are.` : "."}`}>{bulk.allList ? "Hide from list" : "List view"}{bulk.listSkipped > 0 && !bulk.noList && <span className="text-text-faint">·{bulk.listSkipped} skipped</span>}</Button>
+            <Button variant="danger-ghost" className={small} icon={<Trash2 size={14} />} onClick={bulk.onDelete}>Delete</Button>
+          </div>
+        ) : (
+          <>
+            <div role="toolbar" aria-label="Add to the table" className="scrollbar-none flex items-center gap-2 overflow-x-auto">
+              <Button variant="primary" icon={<Plus size={14} />} onClick={onAddField} title="Add a field below the selected one (N)">Add field</Button>
+              <span className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
+              {(["section", "column", "tab"] as const).map((k) => {
+                const K = KIND[k];
+                return (
+                  <Button key={k} onClick={() => onAddBreak(k)} icon={<K.icon size={13} className={K.tone} />} title={`${K.hint}. Added below the selected row.`}>
+                    {K.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

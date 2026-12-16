@@ -286,7 +286,8 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
   const [phase, setPhase] = useState<Phase>("review");
   const [step, setStep] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
-  const [backup, setBackup] = useState(false);
+  // Ticked to begin with: the typed table name below is the confirmation that counts.
+  const [backup, setBackup] = useState(true);
   const [typed, setTyped] = useState("");
   const [result, setResult] = useState<{ ops: number; applied: boolean } | null>(null);
 
@@ -317,6 +318,9 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
   const errors = issues.filter((x) => x.level === "error");
   const refused = planQuery.isError ? errorText(planQuery.error) : impactQuery.isError ? errorText(impactQuery.error) : null;
   const waiting = planQuery.isPending || impactLoading;
+  // Something on the Operations tab still wants the reader: a problem, or the confirmation not finished. Shown as a dot
+  // on that tab while another tab is open, so a trip to File diff or CLI does not hide it.
+  const needsAttention = errors.length > 0 || !!refused || failing.length > 0 || (destructive.length > 0 && (!backup || typed !== table));
   const blocked = errors.length > 0 || !!refused || waiting || failing.length > 0 || (destructive.length > 0 && (!backup || typed !== table));
   const diff = useMemo(() => lineDiff(saved ? JSON.stringify(toDisk(saved), null, 2) : "", JSON.stringify(content, null, 2)), [content, saved]);
   const cmd = `arc pgdb migrate -p ${file.plugin} -t ${table}`;
@@ -393,7 +397,7 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
           </div>
         ))}
       </div>
-      <Tabs className="-mx-1 mb-3" value={tab} onChange={setTab} items={[{ value: "ops", label: "Operations" }, { value: "diff", label: "File diff" }, { value: "cli", label: "CLI" }]} />
+      <Tabs className="-mx-1 mb-3" value={tab} onChange={setTab} items={[{ value: "ops", label: <span className="flex items-center gap-1.5">Operations{tab !== "ops" && needsAttention && <span role="img" aria-label="Needs your attention" title="Needs your attention here" className="h-2 w-2 rounded-full bg-danger" />}</span> }, { value: "diff", label: "File diff" }, { value: "cli", label: "CLI" }]} />
       {tab === "ops" && (
         <div className="flex flex-col gap-3">
           {(errors.length > 0 || refused) && (
@@ -445,7 +449,7 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
             <div className="flex flex-col gap-2.5 rounded-lg border border-danger/40 p-3">
               <p className="text-[13px] font-medium text-danger">{plural(destructive.length, "change")} can lose data.</p>
               <label className="flex items-center gap-2.5 text-[13px]"><Checkbox checked={backup} onChange={setBackup} label="I have a recent backup" /> I have a recent backup of <span className="font-mono">{table}</span></label>
-              <label className="flex flex-col gap-1 text-[13px]">Type <span className="font-mono font-medium">{table}</span> to confirm<Input mono value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
+              <label className="flex flex-col gap-1 text-[13px]"><span>Type <span className="font-mono font-medium">{table}</span> to confirm</span><Input mono value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
             </div>
           )}
         </div>

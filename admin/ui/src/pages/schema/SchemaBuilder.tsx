@@ -28,10 +28,11 @@ import { FieldList, TypeTile } from "./FieldList";
 import { Inspector } from "./Inspector";
 import { FileExplorer, NewFileDialog, type FileEntry } from "./Files";
 import { IndexesPanel, JsonPanel, RelationsPanel, ReviewDialog } from "./Panels";
-import { layoutIssues, needsIdentifier, parseQuickAdd, plan, toDisk, validate, type Issue } from "./logic";
+import { layoutIssues, needsIdentifier, plan, toDisk, validate, type Issue } from "./logic";
 import { breakKey, deriveRows, extractFields, isBreakId, rowId, type Row } from "./rows";
-import { BreakBar, BreakInspector, LayoutPanel } from "./Layout";
-import { declaredElsewhere, PatchedFields, PatchesPanel, patchesOn } from "./Patches";
+import { BreakInspector, FieldDock, LayoutPanel } from "./Layout";
+import { Confirm } from "../kit";
+import { PatchedFields, PatchesPanel, patchesOn } from "./Patches";
 import { actionError, loadError } from "@/api/errors";
 
 /* Drafts live in localStorage per file, so a half-finished schema
@@ -344,6 +345,9 @@ function SchemaEditor({
   }, [goto]);
   const [selected, setSelected] = useState<string | null>(() => c.fields[0]?.id ?? null);
   const [sheet, setSheet] = useState(false);
+  // Fields ticked for a bulk action (a long press on a phone, a checkbox on a wide screen).
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [askDelete, setAskDelete] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [optsOpen, setOptsOpen] = useState(false);
   const [problemsOpen, setProblemsOpen] = useState(false);
@@ -351,7 +355,6 @@ function SchemaEditor({
   const moreBtn = useRef<HTMLButtonElement>(null);
   const optsBtn = useRef<HTMLButtonElement>(null);
   const problemsBtn = useRef<HTMLButtonElement>(null);
-  const quickRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   usePageCrumb(
@@ -378,7 +381,6 @@ function SchemaEditor({
   const base = saved?.applied ? saved : null;
   // other plugins' patches on this table (read-only here), and the names this table already has from other files
   const patchFiles = useMemo(() => (isPatch ? [] : patchesOn(file, all)), [isPatch, file, all]);
-  const elsewhere = useMemo(() => declaredElsewhere(file, all), [file, all]);
   const issues = useMemo(
     () => [...validate(file, all), ...layoutIssues(doc.rows.map((r) => ({ entry: r.kind === "break" ? r.brk : { field: r.field.name || r.field.id }, id: rowId(r) })))],
     [file, all, doc.rows],
@@ -502,6 +504,33 @@ function SchemaEditor({
     if (f) toast.info(`Removed ${f.name || "field"}`, savedById.has(id) && rowCount ? `Its data in ${formatNumber(rowCount)} rows is dropped on apply.` : undefined, { label: "Undo", run: undo });
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-field][aria-selected="true"]`)?.focus());
   };
+  /* ---- bulk actions on the ticked fields ---- */
+  const pickedFields = c.fields.filter((f) => picked.has(f.id));
+  const multiOn = pickedFields.length > 0;
+  const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const beginPick = (id: string) => setPicked(new Set([id]));
+  const clearPicked = () => setPicked(new Set());
+  const bulkEdit = (apply: (f: SchemaField) => SchemaField, done: string) => {
+    setRows(doc.rows.map((r) => (r.kind === "field" && picked.has(r.field.id) ? { ...r, field: apply(r.field) } : r)));
+    toast.success(done, undefined, { label: "Undo", run: undo });
+  };
+  const listable = pickedFields.filter((f) => isListable(f.type));
+  const allRequired = multiOn && pickedFields.every((f) => f.required);
+  const allUnique = multiOn && pickedFields.every((f) => f.unique);
+  const allList = listable.length > 0 && listable.every((f) => f.list !== false);
+  const bulkRequired = () => bulkEdit((f) => ({ ...f, required: !allRequired }), `${plural(pickedFields.length, "field")} ${allRequired ? "made optional" : "marked required"}`);
+  const bulkUnique = () => bulkEdit((f) => ({ ...f, unique: !allUnique }), `${plural(pickedFields.length, "field")} ${allUnique ? "no longer unique" : "made unique"}`);
+  const bulkList = () => bulkEdit((f) => (isListable(f.type) ? { ...f, list: !allList } : f), `${plural(listable.length, "field")} ${allList ? "hidden from" : "shown in"} the list${listable.length < pickedFields.length ? ` (${pickedFields.length - listable.length} cannot be columns)` : ""}`);
+  const bulkDelete = () => {
+    const ids = new Set(pickedFields.map((f) => f.id));
+    const n = ids.size;
+    setRows(doc.rows.filter((r) => !(r.kind === "field" && ids.has(r.field.id))));
+    setAskDelete(false);
+    clearPicked();
+    setSelected(null);
+    setSheet(false);
+    toast.info(`Removed ${plural(n, "field")}`, "Nothing is dropped until you review and apply.", { label: "Undo", run: undo });
+  };
   const restore = (f: SchemaField) => {
     setRows([...doc.rows, { kind: "field", field: f }]);
     setSelected(f.id);
@@ -539,8 +568,7 @@ function SchemaEditor({
         redo();
       } else if (!mod && !e.altKey && e.key.toLowerCase() === "n" && !readOnly) {
         e.preventDefault();
-        setTab("fields");
-        requestAnimationFrame(() => quickRef.current?.focus());
+        addBlank();
       }
     };
     document.addEventListener("keydown", on);
@@ -661,19 +689,19 @@ function SchemaEditor({
       <div className="flex min-h-0 flex-1">
         {tab === "fields" && (
           <>
-            <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-3 sm:p-5">
                 {baseTable && <BaseFields base={baseTable} onOpen={() => onOpenStem(baseTable.name)} />}
-                {!readOnly && <QuickAdd inputRef={quickRef} elsewhere={elsewhere} existing={allIds()} stems={all.filter((x) => x.kind === "schemas").map((x) => x.name)} onAdd={(fs) => { insertAfter(fs, selected); setSelected(fs[fs.length - 1].id); toast.success(`Added ${fs.length === 1 ? fs[0].name : plural(fs.length, "field")}`, undefined, { label: "Undo", run: undo }); }} onBlank={addBlank} />}
                 {!readOnly && needsIdentifier(file) && <IdentifierAdvice key={`${file.plugin}/${file.kind}/${file.name}`} />}
                 {c.fields.length === 0 && removed.length === 0 ? (
                   <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong px-6 py-10 text-center">
                     <Sparkles size={20} className="text-text-faint" />
                     <p className="text-[14px] font-medium">No fields yet</p>
-                    <p className="max-w-sm text-[13px] text-text-muted">Type them above in one go — <span className="font-mono">code:string(20)! unique; label; is_active</span> — or add one at a time.</p>
+                    <p className="max-w-sm text-[13px] text-text-muted">Use <span className="font-medium text-text">Add field</span> below to add the first one.</p>
                   </div>
                 ) : (
-                  <div onClick={(e) => { const t = e.target as HTMLElement; if (belowXl && !readOnly && t.closest("[data-field]") && !t.closest("button")) setSheet(true); }}>
+                  <div onClick={(e) => { const t = e.target as HTMLElement; if (belowXl && !readOnly && !multiOn && t.closest("[data-field]") && !t.closest("button")) setSheet(true); }}>
                     <FieldList
                       rows={doc.rows}
                       onRows={(r) => setRows(r)}
@@ -688,10 +716,10 @@ function SchemaEditor({
                       onEnter={() => { if (belowXl) setSheet(true); requestAnimationFrame(() => nameRef.current?.focus()); }}
                       readOnly={readOnly}
                       audited={audited}
+                      multi={{ picked, on: multiOn, toggle: togglePick, begin: beginPick, clear: clearPicked }}
                     />
                   </div>
                 )}
-                {!readOnly && c.fields.length > 0 && <BreakBar onAdd={addBreak} />}
                 {!isPatch && patchFiles.length > 0 && <PatchedFields owner={file} patches={patchFiles} onEdit={(plugin) => { setOpenPatch(plugin); setTab("patches"); }} />}
                 {!readOnly && c.fields.length > 0 && (
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-text-faint max-sm:hidden">
@@ -699,6 +727,14 @@ function SchemaEditor({
                   </p>
                 )}
               </div>
+            </div>
+            {!readOnly && (
+              <FieldDock
+                onAddField={addBlank}
+                onAddBreak={addBreak}
+                bulk={multiOn ? { count: pickedFields.length, total: c.fields.length, allRequired, allUnique, allList, noList: listable.length === 0, listSkipped: pickedFields.length - listable.length, onRequired: bulkRequired, onUnique: bulkUnique, onList: bulkList, onDelete: () => setAskDelete(true), onAll: () => setPicked(new Set(c.fields.map((f) => f.id))), onClear: clearPicked } : null}
+              />
+            )}
             </div>
             {!belowXl && (
               <aside className="w-[420px] shrink-0 border-l border-border bg-surface">
@@ -744,6 +780,15 @@ function SchemaEditor({
       )}
 
       {/* ---- overlays ---- */}
+      {askDelete && (
+        <Confirm title={`Delete ${plural(pickedFields.length, "field")}?`} icon={<Trash2 size={16} />} confirm={`Delete ${plural(pickedFields.length, "field")}`} danger onConfirm={bulkDelete} onClose={() => setAskDelete(false)}>
+          <p>Are you sure you want to delete the {plural(pickedFields.length, "field")} you selected?</p>
+          <ul className="max-h-32 overflow-y-auto rounded-lg bg-sunken px-3 py-2 font-mono text-[12.5px] text-text">
+            {pickedFields.map((f) => <li key={f.id}>{f.name || "unnamed"}</li>)}
+          </ul>
+          <p>This is staged as a change, with Undo. Nothing is dropped until you review and apply{pickedFields.some((f) => savedById.has(f.id)) && rowCount ? `; then their data in ${formatNumber(rowCount)} rows goes with them` : ""}.</p>
+        </Confirm>
+      )}
       {belowXl && sheet && field && !readOnly && <Sheet label={`Field ${field.name}`} onClose={() => setSheet(false)} width={440}>{inspector}</Sheet>}
       <Popover anchor={problemsBtn.current} open={problemsOpen} onClose={() => setProblemsOpen(false)} width={360} title="Problems" placement="top-start" className="p-1">
         {issues.map((x, i) => (
@@ -813,60 +858,7 @@ function SchemaEditor({
 
 /* ================= pieces ================= */
 
-function QuickAdd({ inputRef, elsewhere, existing, stems, onAdd, onBlank }: { inputRef: React.RefObject<HTMLInputElement | null>; /** Field names this table already has from other files, with who declared each. */ elsewhere: Map<string, string>; existing: SchemaField[]; stems: string[]; onAdd: (fs: SchemaField[]) => void; onBlank: () => void }) {
-  const [v, setV] = useState("");
-  const [focus, setFocus] = useState(false);
-  const parsed = useMemo(() => (v.trim() ? parseQuickAdd(v, existing, stems) : null), [v, existing, stems]);
-  const taken = parsed?.fields.find((f) => elsewhere.has(f.name));
-  const res = parsed && taken ? { ...parsed, error: `${taken.name} is already on this table, declared by ${elsewhere.get(taken.name)}. Use that field, or pick another name.` } : parsed;
-  const submit = () => {
-    if (!res || res.error || !res.fields.length) return;
-    onAdd(res.fields);
-    setV("");
-  };
-  return (
-    <div className={cn("rounded-xl border bg-surface transition-shadow", focus ? "border-accent-500 shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-action)_14%,transparent)]" : "border-border shadow-card")}>
-      <div className="flex items-center gap-2 pl-3 pr-1.5">
-        <Plus size={15} className="shrink-0 text-text-faint" />
-        <input
-          ref={inputRef}
-          value={v}
-          onChange={(e) => setV(e.target.value)}
-          onFocus={() => setFocus(true)}
-          onBlur={() => setFocus(false)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") { e.preventDefault(); submit(); }
-            if (e.key === "Escape") { if (v) setV(""); else (e.target as HTMLInputElement).blur(); }
-          }}
-          placeholder="Add fields: joined_on:date!  salary:decimal(12,2)  status:select(Active|On leave)"
-          aria-label="Quick add fields"
-          spellCheck={false}
-          autoComplete="off"
-          className="h-11 min-w-0 flex-1 bg-transparent font-mono text-[13px] outline-none placeholder:font-sans placeholder:text-text-faint max-sm:h-12 max-sm:text-[16px]"
-        />
-        {v ? (
-          <Button size="sm" variant="primary" disabled={!res || !!res.error} onClick={submit} icon={<CornerDownLeft size={13} />}>Add{res && !res.error && res.fields.length > 1 ? ` ${res.fields.length}` : ""}</Button>
-        ) : (
-          <Button size="sm" variant="ghost" onClick={onBlank}>Blank field</Button>
-        )}
-      </div>
-      {res && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-3 py-2">
-          {res.fields.map((f) => (
-            <span key={f.id} className="flex items-center gap-1.5 rounded-md bg-sunken py-0.5 pl-0.5 pr-2 text-[12.5px]">
-              <TypeTile type={f.type} size="sm" />
-              <span className="font-mono">{f.name}</span>
-              <span className="text-text-faint">{typeSummary(f)}{f.required ? " · required" : ""}{f.unique ? " · unique" : ""}</span>
-            </span>
-          ))}
-          {res.error && <span className="flex items-center gap-1 text-[12.5px] text-danger"><AlertCircle size={12} /> {res.error}</span>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Shown under the quick-add box until the table has a field that is both Required and Unique. Closing it hides it
+/** Shown above the field list until the table has a field that is both Required and Unique. Closing it hides it
  *  only for this visit: it is not remembered, so it is back the next time the table is opened in the editor. */
 function IdentifierAdvice() {
   const [open, setOpen] = useState(true);
@@ -932,20 +924,6 @@ function TableSummary({ file, rowCount, isNew, applied, readOnly }: { file: Sche
           </div>
         ))}
       </div>
-      {!readOnly && (
-        <div className="flex flex-col gap-2 text-[12.5px] text-text-muted">
-          <p className="text-[13px] font-medium text-text">Quick add, by example</p>
-          {[
-            ["joined_on:date!", "required Date"],
-            ["code:string(20) unique", "unique, 20 chars"],
-            ["level:select(Junior|Senior)", "Select with options"],
-            ["manager:ref(Employee)", "Reference"],
-            ["is_active", "type guessed: Checkbox"],
-          ].map(([a, b]) => (
-            <p key={a} className="flex items-center justify-between gap-3"><code className="rounded bg-sunken px-1.5 py-0.5 font-mono text-text">{a}</code><span className="text-text-faint">{b}</span></p>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

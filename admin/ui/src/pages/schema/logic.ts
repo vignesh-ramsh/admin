@@ -2,7 +2,7 @@ import type { LayoutEntry, SchemaField, SchemaFileContent } from "@/api/types";
 import { toFile } from "@/api/schemaFile";
 import { computeLayout, isBreak } from "../../lib/layout";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
-import { DEFAULT_LENGTH, isNumeric, nextFieldId, sanitizeFieldName, sqlType, SYSTEM_FIELD_NAMES, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
+import { sqlType, SYSTEM_FIELD_NAMES, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
 
 /* ================= validation ================= */
 
@@ -30,6 +30,12 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
   const names = new Map<string, number>();
   const base = isPatch ? all.find((f) => f.kind === "schemas" && f.name === file.name)?.content.fields ?? [] : [];
   for (const f of [...base, ...c.fields]) names.set(f.name, (names.get(f.name) ?? 0) + 1);
+  // Names this table already has from OTHER files (its owner's and the other patches'), with who declared each.
+  const elsewhere = new Map<string, string>();
+  for (const f of all) {
+    if (f === file || f.name !== file.name || (f.plugin === file.plugin && f.kind === file.kind) || (isPatch && f.kind === "schemas")) continue;
+    for (const x of f.content.fields) if (!elsewhere.has(x.name)) elsewhere.set(x.name, f.plugin);
+  }
 
   // A table can own a child table only once (the server refuses it too); another table may point at the same child.
   const childLinks = new Map<string, string>();
@@ -41,6 +47,7 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
     if (!f.name) out.push({ level: "error", message: `${f.id} needs a name.`, fieldId: f.id });
     else if (!/^[a-z][a-z0-9_]*$/.test(f.name)) out.push({ level: "error", message: `“${f.name}” must start with a letter (a–z, 0–9, _ only).`, fieldId: f.id });
     if (f.name && (names.get(f.name) ?? 0) > 1) out.push({ level: "error", message: `“${f.name}” is used twice${isPatch ? " (the base table has it)" : ""}.`, fieldId: f.id });
+    else if (f.name && elsewhere.has(f.name)) out.push({ level: "error", message: `“${f.name}” is already on this table, declared by ${elsewhere.get(f.name)}. Use that field, or pick another name.`, fieldId: f.id });
     if (!system && SYSTEM_FIELD_NAMES.includes(f.name)) out.push({ level: "error", message: `“${f.name}” is added automatically to every table.`, fieldId: f.id });
     if (usesOptions(f.type) && !(f.options ?? []).length) out.push({ level: "error", message: `${label}: a Select needs at least one option.`, fieldId: f.id });
     if (usesOptions(f.type) && f.default != null && f.default !== "" && !(f.options ?? []).includes(String(f.default))) out.push({ level: "error", message: `${label}: default “${f.default}” isn't one of the options.`, fieldId: f.id });
@@ -259,74 +266,4 @@ export function lineDiff(a: string, b: string, context = 3): DiffLine[] {
     else if (out[out.length - 1]?.t !== "…") out.push({ t: "…", s: "" });
   });
   return out;
-}
-
-/* ================= quick add ================= */
-
-const ALIASES: Record<string, string> = {
-  s: "STRING", str: "STRING", string: "STRING", varchar: "STRING", text: "TEXT", long: "TEXT", longtext: "TEXT",
-  email: "EMAIL", mail: "EMAIL", phone: "PHONE", tel: "PHONE", int: "INT", integer: "INT", bigint: "BIGINT",
-  float: "FLOAT", double: "FLOAT", decimal: "DECIMAL", dec: "DECIMAL", money: "DECIMAL", numeric: "DECIMAL",
-  bool: "BOOLEAN", boolean: "BOOLEAN", check: "BOOLEAN", checkbox: "BOOLEAN", date: "DATE", time: "TIME",
-  datetime: "DATETIME", timestamp: "DATETIME", ts: "DATETIME", json: "JSON", select: "SELECT", enum: "SELECT", choice: "SELECT",
-  ref: "REFERENCE", reference: "REFERENCE", link: "REFERENCE", fk: "REFERENCE", table: "TABLE", child: "TABLE",
-  file: "FILE", files: "MULTIFILE", multifile: "MULTIFILE", uuid: "UUID",
-};
-
-/** Name-based guess when no type is given: joined_on → Date, is_active → Checkbox… */
-export function inferType(name: string): string {
-  if (/(^|_)email$/.test(name)) return "EMAIL";
-  if (/(^|_)(phone|mobile)$/.test(name)) return "PHONE";
-  if (/_(on|date)$|^date$|^dob$/.test(name)) return "DATE";
-  if (/_at$/.test(name)) return "DATETIME";
-  if (/^(is|has|can|allow)_/.test(name)) return "BOOLEAN";
-  if (/(amount|price|salary|cost|total|balance|rate)$/.test(name)) return "DECIMAL";
-  if (/(count|qty|quantity|age|year|rank|position)$/.test(name)) return "INT";
-  if (/(notes|description|comment|body|address)$/.test(name)) return "TEXT";
-  if (/(status|type|kind|level|stage|category)$/.test(name)) return "SELECT";
-  return "STRING";
-}
-
-export interface QuickResult {
-  fields: SchemaField[];
-  error?: string;
-}
-
-export function parseQuickAdd(input: string, existing: SchemaField[], stems: string[]): QuickResult {
-  const lines = input.split(/[\n;]+/).map((l) => l.trim()).filter(Boolean);
-  const fields: SchemaField[] = [];
-  const pool = [...existing];
-  for (const line of lines) {
-    const m = /^([A-Za-z][\w ]*?)\s*(?::\s*([a-zA-Z]+)\s*(?:\(([^)]*)\))?)?\s*(!)?\s*((?:\s*(?:required|unique|hidden|!))*)\s*$/.exec(line);
-    if (!m) return { fields, error: `Can't read “${line}”. Try name:type, e.g. joined_on:date!` };
-    const name = sanitizeFieldName(m[1]);
-    const rawType = m[2]?.toLowerCase();
-    const type = rawType ? ALIASES[rawType] : inferType(name);
-    if (!type) return { fields, error: `Unknown type “${m[2]}”. Try string, int, decimal, date, select, ref…` };
-    const mods = (m[5] ?? "").toLowerCase();
-    const f: SchemaField = { id: nextFieldId(pool), name, type, required: !!m[4] || /required|!/.test(mods), unique: /unique/.test(mods), list: !/hidden/.test(mods) };
-    const args = m[3]?.trim();
-    if (usesLength(type)) f.length = type === "EMAIL" ? 254 : type === "PHONE" ? 32 : DEFAULT_LENGTH;
-    if (type === "STRING" && args && /^\d+$/.test(args)) f.length = Number(args);
-    if (type === "DECIMAL") {
-      const [p, s] = (args ?? "12,2").split(",").map((x) => Number(x.trim()));
-      f.precision = p || 12;
-      f.scale = Number.isFinite(s) ? s : 2;
-    }
-    if (type === "SELECT") {
-      f.options = args ? args.split(/[|,]/).map((x) => x.trim()).filter(Boolean) : [];
-      f.length = Math.max(20, ...f.options.map((o) => o.length));
-    }
-    if (usesReference(type)) {
-      const [tgt, tf] = (args ?? "").split(".").map((x) => x.trim());
-      const hit = stems.find((s) => s.toLowerCase() === (tgt || name.replace(/_id$/, "")).toLowerCase().replace(/_/g, ""));
-      f.target = hit ?? tgt ?? "";
-      if (type === "REFERENCE") f.target_field = tf || undefined;
-    }
-    if (type === "UUID") f.auto_generate = true;
-    if (isNumeric(type) && args && type !== "DECIMAL") void 0;
-    fields.push(f);
-    pool.push(f);
-  }
-  return { fields };
 }
