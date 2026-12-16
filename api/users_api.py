@@ -139,6 +139,37 @@ def _shape_user(row: dict, sessions: dict[str, int]) -> dict:
     return {**row, "id": str(row["id"]), "active_sessions": sessions.get(str(row["id"]), 0)}
 
 
+def _user_filter(
+    role: str | None, q: str | None, status: str | None, no_role: bool, not_role: str | None
+) -> tuple[dict | None, str, list]:
+    """(filters, extra_where, extra_params) for the list's own filter arguments. list_users and the bulk-by-filter
+    chunks both build their query from this, so "the users this list shows" and "the users a bulk action touches"
+    are one definition."""
+    extra_clauses: list[str] = []
+    extra_params: list = []
+    if role:
+        extra_params.append(role)
+        extra_clauses.append(f"COALESCE(has_roles ? ${len(extra_params)}, false)")
+    if not_role:
+        extra_params.append(not_role)
+        extra_clauses.append(f"NOT COALESCE(has_roles ? ${len(extra_params)}, false)")
+    if no_role:
+        extra_clauses.append(_NO_ROLE_SQL)
+    if q and q.strip():
+        extra_params.append(f"%{_escape_like(q.strip())}%")
+        n = len(extra_params)
+        extra_clauses.append(
+            f"(email ILIKE ${n} ESCAPE '\\' OR full_name ILIKE ${n} ESCAPE '\\' OR username ILIKE ${n} ESCAPE '\\')"
+        )
+    filters = None
+    if status:
+        wanted = [part.strip() for part in status.split(",") if part.strip()]
+        if not wanted or any(part not in _STATUSES for part in wanted):
+            arc.relay.throw(f"status must be one of {', '.join(_STATUSES)}", code="bad_status")
+        filters = {"status": wanted[0] if len(wanted) == 1 else {"in": wanted}}
+    return filters, " AND ".join(extra_clauses), extra_params
+
+
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_users(
     role: str | None = None,
@@ -161,29 +192,7 @@ async def list_users(
       `no_role`   holds no role at all
       `q`         text in the email, name or username, any case
       `status`    Active, Inactive or Locked (comma-separated for several)"""
-    extra_clauses: list[str] = []
-    extra_params: list = []
-    if role:
-        extra_params.append(role)
-        extra_clauses.append(f"COALESCE(has_roles ? ${len(extra_params)}, false)")
-    if not_role:
-        extra_params.append(not_role)
-        extra_clauses.append(f"NOT COALESCE(has_roles ? ${len(extra_params)}, false)")
-    if no_role:
-        extra_clauses.append(_NO_ROLE_SQL)
-    if q and q.strip():
-        extra_params.append(f"%{_escape_like(q.strip())}%")
-        n = len(extra_params)
-        extra_clauses.append(
-            f"(email ILIKE ${n} ESCAPE '\\' OR full_name ILIKE ${n} ESCAPE '\\' OR username ILIKE ${n} ESCAPE '\\')"
-        )
-
-    filters = None
-    if status:
-        wanted = [part.strip() for part in status.split(",") if part.strip()]
-        if not wanted or any(part not in _STATUSES for part in wanted):
-            arc.relay.throw(f"status must be one of {', '.join(_STATUSES)}", code="bad_status")
-        filters = {"status": wanted[0] if len(wanted) == 1 else {"in": wanted}}
+    filters, extra_where, extra_params = _user_filter(role, q, status, no_role, not_role)
 
     rows, next_cursor, total = await cursor_page(
         "_users",
@@ -193,7 +202,7 @@ async def list_users(
         order_by=("email", False),
         after=after,
         limit=limit,
-        extra_where=" AND ".join(extra_clauses),
+        extra_where=extra_where,
         extra_params=extra_params,
     )
     sessions = await _active_session_counts([r["id"] for r in rows])
@@ -392,15 +401,10 @@ async def update_profile(
     return {"ok": True}
 
 
-@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def set_status(
-    email: str, status: str, locked_until: str | None = None, identity=None
-) -> dict:
-    if status not in ("Active", "Inactive", "Locked"):
-        arc.relay.throw("status must be Active, Inactive, or Locked", code="bad_status")
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
-    if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+async def _apply_status(user: dict, status: str, locked_until: str | None, identity) -> int:
+    """Set one user's status the way every caller must: the guards (not yourself, not the last Superuser), a lifted
+    brute-force lock when activating, and the sessions of an account that may no longer sign in ended. Returns how
+    many sessions it ended. `user` carries id, email, has_roles and status."""
     if status != "Active":
         if _is_self(identity, user):
             arc.relay.throw("You can't deactivate or lock your own account.", status=400, code="cannot_lock_self")
@@ -431,8 +435,103 @@ async def set_status(
     by = by_of(identity)
     await arc.relay.save("_users", update, by=by)
     # An account that may not sign in has no business keeping the sessions it already has.
-    revoked = await arc.authn.revoke_user_sessions(user["id"], by=by) if status != "Active" else 0
-    return {"ok": True, "sessions_revoked": revoked}
+    return await arc.authn.revoke_user_sessions(user["id"], by=by) if status != "Active" else 0
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def set_status(
+    email: str, status: str, locked_until: str | None = None, identity=None
+) -> dict:
+    if status not in ("Active", "Inactive", "Locked"):
+        arc.relay.throw("status must be Active, Inactive, or Locked", code="bad_status")
+    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
+    if user is None:
+        arc.relay.throw("no such user", status=404, code="not_found")
+    return {"ok": True, "sessions_revoked": await _apply_status(user, status, locked_until, identity)}
+
+
+#: Rows one bulk chunk may take: each user goes through the same guarded path as a single change, so a chunk is
+#: bounded to keep one request short. The page asks for chunks until the cursor runs out.
+_BULK_CHUNK_MAX = 200
+_BULK_ACTIONS = ("Active", "Inactive", "sign_out")
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def bulk_users_by_filter(
+    action: str,
+    role: str | None = None,
+    q: str | None = None,
+    status: str | None = None,
+    no_role: bool = False,
+    not_role: str | None = None,
+    after: str | None = None,
+    limit: int = 100,
+    identity=None,
+) -> dict:
+    """One chunk of a bulk action over EVERY user the list's own filter matches (the same filter arguments as
+    list_users), not only the rows a page has loaded. Returns {changed, skipped, next_cursor}; the page calls it
+    again with `next_cursor` until that is null, and shows the progress.
+
+    The filter is evaluated here, on every chunk, so a user added after the page showed its count is included
+    and one who stopped matching is not. The cursor (email order) only moves forward, so users the action itself
+    changes are never visited twice.
+
+    Actions: "Active" and "Inactive" set the status, "sign_out" ends every live session. Each user goes through the
+    same rules as a single change: you are never deactivated or signed out by your own bulk action, and a Superuser
+    is left alone by "Inactive" and "sign_out" (use the single-user screen for those). `skipped` says how many users
+    were passed over and why."""
+    if action not in _BULK_ACTIONS:
+        arc.relay.throw(f"action must be one of {', '.join(_BULK_ACTIONS)}", code="bad_action")
+    limit = max(1, min(int(limit), _BULK_CHUNK_MAX))
+    filters, extra_where, extra_params = _user_filter(role, q, status, no_role, not_role)
+    rows, next_cursor, _ = await cursor_page(
+        "_users",
+        arc.pgdb.schema("_users"),
+        fields=["id", "email", "has_roles", "status"],
+        filters=filters,
+        order_by=("email", False),
+        after=after,
+        limit=limit,
+        extra_where=extra_where,
+        extra_params=extra_params,
+        with_total=False,
+    )
+    changed = 0
+    sessions_ended = 0
+    skipped = {"yourself": 0, "superuser": 0, "already": 0, "no_sessions": 0, "failed": 0}
+    first_error: str | None = None
+    for user in rows:
+        gentle = action != "Active"
+        if gentle and _is_self(identity, user):
+            skipped["yourself"] += 1
+            continue
+        if gentle and SUPERUSER_ROLE_NAME in (user.get("has_roles") or []):
+            skipped["superuser"] += 1
+            continue
+        if action != "sign_out" and user.get("status") == action:
+            skipped["already"] += 1
+            continue
+        try:
+            if action == "sign_out":
+                ended = await arc.authn.revoke_user_sessions(user["id"], by=by_of(identity))
+            else:
+                ended = await _apply_status(user, action, None, identity)
+        except Exception as exc:  # one user's refusal must not stop the rest of the chunk
+            skipped["failed"] += 1
+            first_error = first_error or str(getattr(exc, "detail", None) or exc)
+            continue
+        if action == "sign_out" and not ended:
+            skipped["no_sessions"] += 1
+            continue
+        sessions_ended += ended
+        changed += 1
+    return {
+        "changed": changed,
+        "sessions_ended": sessions_ended,
+        "skipped": skipped,
+        "first_error": first_error,
+        "next_cursor": next_cursor,
+    }
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

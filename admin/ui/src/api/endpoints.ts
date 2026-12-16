@@ -190,6 +190,12 @@ export const users = {
       max_sessions: p.max_sessions,
       clear_max_sessions: p.max_sessions === null,
     }),
+  /** One chunk of a bulk action over every user the list's filter matches; call again with `next_cursor` until it is null. */
+  bulkByFilter: (p: { action: "Active" | "Inactive" | "sign_out"; q?: string; status?: string; role?: string; noRole?: boolean; after?: string | null; limit?: number }) =>
+    call<{ changed: number; sessions_ended: number; skipped: Record<string, number>; first_error: string | null; next_cursor: string | null }>(
+      "bulk_users_by_filter",
+      { action: p.action, q: p.q?.trim() || null, status: p.status || null, role: p.role || null, no_role: !!p.noRole, after: p.after ?? null, limit: p.limit ?? 100 },
+    ),
   setStatus: (email: string, status: UserStatus) => call<{ ok: true; sessions_revoked: number }>("set_status", { email, status }),
   addRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("add_role", { email, role }),
   removeRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("remove_role", { email, role }),

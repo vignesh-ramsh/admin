@@ -209,6 +209,64 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
                 await users.create_user("BOB@x.io")
             assert taken.value.status == 409 and taken.value.code == "email_taken"
 
+            # --- bulk by filter: every user the list's filter matches, in chunks, with the single-change guards
+            z1 = await user("zed1@x.io", roles=[])
+            z2 = await user("zed2@x.io", roles=[])
+            z3 = await user("zed3@x.io", roles=[])
+            z4 = await user("zed4@x.io", status="Inactive", roles=[])
+            z5 = await user("zed5@x.io", roles=["Superuser"])
+
+            async def bulk(**kw):
+                total = {"changed": 0, "skipped": {}, "chunks": 0}
+                after = None
+                while True:
+                    r = await users.bulk_users_by_filter(after=after, **kw)
+                    total["changed"] += r["changed"]
+                    total["chunks"] += 1
+                    for k, v in r["skipped"].items():
+                        total["skipped"][k] = total["skipped"].get(k, 0) + v
+                    after = r["next_cursor"]
+                    if not after:
+                        return total
+
+            async def status_of(*ids):
+                return [await conn.fetchval('SELECT status FROM "_users" WHERE id = $1::uuid', i) for i in ids]
+
+            revoked.clear()
+            # three chunks of two over five matches: Inactive reaches zed1-3, passes zed4 (already) and zed5 (Superuser)
+            done = await bulk(action="Inactive", q="zed", limit=2, identity=_identity("eve@x.io"))
+            assert done["changed"] == 3 and done["chunks"] == 3
+            assert done["skipped"]["already"] == 1 and done["skipped"]["superuser"] == 1
+            assert await status_of(z1, z2, z3, z4, z5) == ["Inactive", "Inactive", "Inactive", "Inactive", "Active"]
+            assert sorted(revoked) == sorted([z1, z2, z3])  # deactivating ends the sessions
+
+            # Active again over the same filter: the four inactive ones, the Superuser is already active
+            done = await bulk(action="Active", q="zed", limit=2, identity=_identity("eve@x.io"))
+            assert done["changed"] == 4 and done["skipped"]["already"] == 1
+            assert await status_of(z1, z2, z3, z4, z5) == ["Active"] * 5
+
+            # the filter is the list's: only Locked users, and the caller is never touched by their own action
+            assert (await bulk(action="Inactive", status="Locked", identity=_identity("eve@x.io")))["changed"] == 1  # cy
+            assert await status_of(cy) == ["Inactive"]
+            own = await bulk(action="Inactive", q="zed1", identity=_identity("zed1@x.io"))
+            assert own["changed"] == 0 and own["skipped"]["yourself"] == 1
+            assert await status_of(z1) == ["Active"]
+
+            # sign out: everyone matched except yourself and Superusers
+            revoked.clear()
+            out = await bulk(action="sign_out", q="zed", identity=_identity("zed2@x.io"))
+            assert sorted(revoked) == sorted([z1, z3, z4])
+            assert out["skipped"]["yourself"] == 1 and out["skipped"]["superuser"] == 1
+
+            # a chunk never exceeds its cap, and an unknown action or status is refused before anything is read
+            assert (await users.bulk_users_by_filter(action="Active", q="zed", limit=10_000, identity=_identity("eve@x.io")))["next_cursor"] is None
+            with pytest.raises(Thrown) as bad_action:
+                await users.bulk_users_by_filter(action="Delete", q="zed")
+            assert bad_action.value.code == "bad_action"
+            with pytest.raises(Thrown) as bad_status:
+                await users.bulk_users_by_filter(action="Active", status="Banished")
+            assert bad_status.value.code == "bad_status"
+
             # --- access keys by scope, through the real pagination and schema
             async def key(owner, scopes, label, revoked_at=None):
                 await conn.execute(
