@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Eraser, Info, ListFilter, Loader2, X } from "lucide-react";
 import { cn } from "../lib/cn";
-import { initials, relativeTime } from "../lib/format";
+import { formatNumber, initials, plural, relativeTime } from "../lib/format";
 import { usePhone } from "../lib/hooks";
 import { Button, IconButton } from "../ui/Button";
 import { Checkbox, Input } from "../ui/Inputs";
@@ -292,6 +292,15 @@ export function DataTable<T>({
 
   if (phone) {
     return (
+      <>
+      {/* Only once a card is ticked: a bar of its own above every list would be clutter for people who never select. */}
+      {sel && tickable.length > 0 && some && (
+        <div className="mb-2 flex items-center gap-3 rounded-xl border border-border bg-surface px-3 py-2.5 text-[13px] shadow-card">
+          <Checkbox checked={!!all} indeterminate={!all && !!some} onChange={() => onSelected!(all ? new Set() : new Set(tickable.map(rowKey)))} label="Select all" />
+          <button type="button" className="flex-1 text-left font-medium" onClick={() => onSelected!(all ? new Set() : new Set(tickable.map(rowKey)))}>Select all</button>
+          <span className="tnum text-text-faint">{selected!.size > 0 ? `${formatNumber(selected!.size)} of ${formatNumber(tickable.length)}` : `${formatNumber(tickable.length)} loaded`}</span>
+        </div>
+      )}
       <ul aria-label={label} className="flex flex-col gap-2">
         {sorted.map((r) => {
           const k = rowKey(r);
@@ -303,6 +312,7 @@ export function DataTable<T>({
           );
         })}
       </ul>
+      </>
     );
   }
 
@@ -367,6 +377,68 @@ export function BulkBar({ count, onClear, children }: { count: number; onClear: 
       {children}
       <IconButton size="xs" label="Clear selection" icon={<X size={14} />} onClick={onClear} />
     </div>
+  );
+}
+
+/** The choice a bulk confirmation offers when more rows match than were selected: run the action on every one of
+ *  them, loaded or not. Off by default, so a confirmation always starts at exactly what was ticked. */
+export function MatchingOption({ checked, onChange, children, note }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; note?: ReactNode }) {
+  return (
+    <div role="presentation" onClick={() => onChange(!checked)} className={cn("flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-[13px] text-text", checked ? "border-accent-500 bg-selected" : "border-border hover:border-border-strong")}>
+      <Checkbox checked={checked} onChange={onChange} label="Apply to every matching row" className="mt-0.5" />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="font-medium">{children}</span>
+        {note && <span className="text-[12.5px] text-text-muted">{note}</span>}
+      </span>
+    </div>
+  );
+}
+
+/** "Are you sure?" for a bulk action. It starts at the rows that were selected; when more rows match the list,
+ *  an extra checkbox switches it to all of them (with their count), and the wording, the button and the typed
+ *  confirmation follow. `onConfirm(true)` means "every matching row, not only the selected ones". */
+export function BulkConfirm({ verb, noun, count, matching, danger, icon, typeAbove = 100, busy, children, onConfirm, onClose }: {
+  verb: string;
+  noun: string;
+  /** Rows selected. */
+  count: number;
+  /** Rows that match the list's filter in all, when the server can act on them; the option shows only if it is more than `count`. */
+  matching?: number | null;
+  danger?: boolean;
+  icon?: ReactNode;
+  /** A destructive run over more rows than this asks for the count to be typed. */
+  typeAbove?: number;
+  busy?: boolean;
+  children?: ReactNode;
+  onConfirm: (everyMatching: boolean) => void;
+  onClose: () => void;
+}) {
+  const [every, setEvery] = useState(false);
+  const offer = matching != null && matching > count;
+  const all = every && offer;
+  const n = all ? matching! : count;
+  const lower = verb.charAt(0).toLowerCase() + verb.slice(1);
+  return (
+    <Confirm
+      title={`${verb} ${plural(n, noun)}?`}
+      icon={icon}
+      confirm={busy ? "Working…" : `${verb} ${plural(n, noun)}`}
+      danger={danger}
+      typeToConfirm={danger && n > typeAbove ? String(n) : undefined}
+      onConfirm={() => onConfirm(all)}
+      onClose={onClose}
+    >
+      <p>
+        Are you sure you want to {lower}{" "}
+        {all ? <>all <strong className="text-text">{plural(n, noun)}</strong> in this list, including those not loaded</> : <>the <strong className="text-text">{plural(n, noun)}</strong> you selected</>}?
+      </p>
+      {children}
+      {offer && (
+        <MatchingOption checked={every} onChange={setEvery} note="Includes rows that are not loaded on this page. The filter is checked again as it runs.">
+          {verb} all {plural(matching!, "matching " + noun, "matching " + noun + "s")}
+        </MatchingOption>
+      )}
+    </Confirm>
   );
 }
 

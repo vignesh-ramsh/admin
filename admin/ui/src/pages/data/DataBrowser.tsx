@@ -157,9 +157,10 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [edits, setEdits] = useState<Query | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [allMatching, setAllMatching] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [deleteIds, setDeleteIds] = useState<string[]>([]);
+  // Whether the delete came from the selection bar (which can offer "all matching") or from one row's own menu.
+  const [deleteFromBar, setDeleteFromBar] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   // On a phone the columns, row density and refresh controls sit behind one "more" button beside the filter.
   const [optsOpen, setOptsOpen] = useState(false);
@@ -259,7 +260,6 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   }, [rows, table.fields, table.child, table.parentTables]);
   useEffect(() => {
     setSelected(new Set());
-    setAllMatching(false);
   }, [request]);
 
   const loadMore = useCallback(() => {
@@ -328,7 +328,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === "f") { e.preventDefault(); setFilterOpen(true); }
       else if (e.key === "n" && !table.readOnly && table.applied) { e.preventDefault(); startNew(); }
-      else if (e.key === "Escape" && selected.size && !panelOpen) { setSelected(new Set()); setAllMatching(false); }
+      else if (e.key === "Escape" && selected.size && !panelOpen) { setSelected(new Set()); }
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
@@ -374,12 +374,12 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
     }
   };
 
-  const doDelete = async (ids: string[]) => {
+  const doDelete = async (ids: string[], every: boolean) => {
     setBusy(true);
     try {
       let count = ids.length;
       let trashIds: Record<string, string> = {};
-      if (allMatching) {
+      if (every) {
         const done = await rowsApi.removeByFilter(table.table, request.filters, request.search.length ? request.search : null);
         count = done.count;
         trashIds = done.trash_ids;
@@ -387,7 +387,6 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
       else trashIds = (await rowsApi.removeMany(table.table, ids)).trash_ids;
       const undoIds = Object.values(trashIds);
       setSelected(new Set());
-      setAllMatching(false);
       setDialog(null);
       if (dataRow && ids.includes(dataRow)) { panelDirty.current = 0; openRow(null); }
       void refreshRows();
@@ -399,20 +398,19 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
     }
   };
 
-  const bulkEdit = async (f: SchemaField, value: unknown) => {
+  const bulkEdit = async (f: SchemaField, value: unknown, every: boolean) => {
     setBusy(true);
     try {
       const patch = { [f.name]: value };
       const ids = [...selected];
       const before = new Map(rows.filter((r) => selected.has(r.id)).map((r) => [r.id, r[f.name] ?? null]));
-      const count = allMatching ? (await rowsApi.saveByFilter(table.table, request.filters, request.search.length ? request.search : null, patch)).count : (await rowsApi.saveMany(table.table, ids, patch)).count;
+      const count = every ? (await rowsApi.saveByFilter(table.table, request.filters, request.search.length ? request.search : null, patch)).count : (await rowsApi.saveMany(table.table, ids, patch)).count;
       setDialog(null);
       setSelected(new Set());
-      setAllMatching(false);
       void refreshRows();
       const groups = new Map<string, { value: unknown; ids: string[] }>();
-      if (!allMatching) for (const [id, v] of before) { const k = JSON.stringify(v); groups.set(k, { value: v, ids: [...(groups.get(k)?.ids ?? []), id] }); }
-      const undoable = !allMatching && groups.size > 0 && groups.size <= 10;
+      if (!every) for (const [id, v] of before) { const k = JSON.stringify(v); groups.set(k, { value: v, ids: [...(groups.get(k)?.ids ?? []), id] }); }
+      const undoable = !every && groups.size > 0 && groups.size <= 10;
       toast.success(`${plural(count, "row")} updated`, `${f.name} → ${plainValue(f, value) || "empty"}`, undoable ? { label: "Undo", run: () => void Promise.all([...groups.values()].map((g) => rowsApi.saveMany(table.table, g.ids, { [f.name]: g.value }))).then(refreshRows).catch((e) => toast.error("Could not undo", errorText(e))) } : undefined);
     } catch (e) {
       toast.error("Could not update", errorText(e));
@@ -424,7 +422,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const startExport = async (o: { format: "csv" | "xlsx"; scope: ExportScope; allColumns: boolean }) => {
     setBusy(true);
     try {
-      const scope = o.scope === "selected" && allMatching ? "view" : o.scope;
+      const scope = o.scope;
       const filters = scope === "selected" ? { id: { in: [...selected] } } : scope === "view" ? request.filters : null;
       const search = scope === "view" ? request.search : null;
       await dataJobs.startExport({ table: table.table, fields: ["id", ...(o.allColumns ? allCols : columns).map((f) => f.name).filter((n) => n !== "id")], format: o.format, filters, search });
@@ -482,8 +480,9 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const readOnly = table.readOnly;
   const sortLabel = query.sort ? `${query.sort.field} ${query.sort.desc ? "↓" : "↑"}` : null;
   const matchingLabel = total === null ? "" : `${formatNumber(total)}${totalCapped ? "+" : ""}`;
-  const toggleId = (id: string) => { setAllMatching(false); setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
-  const selectedCount = allMatching ? (total ?? selected.size) : selected.size;
+  const toggleId = (id: string) => { setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
+  // Rows the server can act on in all: only when the count is exact (a capped count is "more than", not a number).
+  const matchingAll = total !== null && !totalCapped ? total : null;
   const allViewTab = { id: ALL_ROWS.id, name: ALL_ROWS.name };
   const tabs = [allViewTab, ...savedViews.map((v) => ({ id: v.id, name: v.name }))];
   const activeTab = tabs.some((t) => t.id === wantedId) ? wantedId : ALL_ROWS.id;
@@ -634,7 +633,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                   density={density}
                   selected={selected}
                   onToggle={toggleId}
-                  onToggleAll={() => { setAllMatching(false); setSelected((s) => (rows.every((r) => s.has(r.id)) ? new Set() : new Set(rows.map((r) => r.id)))); }}
+                  onToggleAll={() => { setSelected((s) => (rows.every((r) => s.has(r.id)) ? new Set() : new Set(rows.map((r) => r.id)))); }}
                   openRowId={dataRow}
                   onOpen={openRow}
                   readOnly={readOnly}
@@ -662,15 +661,12 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
             {/* Bulk bar */}
             {selected.size > 0 && !readOnly && (
               <div className="absolute bottom-12 left-1/2 z-30 flex max-w-[calc(100%-24px)] animate-slide-up items-center gap-1 rounded-xl bg-surface p-1.5 shadow-float" style={{ transform: "translateX(-50%)" }}>
-                <span className="px-2 text-[13px] font-medium tnum">{allMatching ? `All ${matchingLabel}` : selected.size} selected</span>
-                {!allMatching && rowsQuery.hasNextPage && total !== null && !totalCapped && (
-                  <Button size="xs" variant="ghost" onClick={() => setAllMatching(true)}>Select all {formatNumber(total)}</Button>
-                )}
+                <span className="px-2 text-[13px] font-medium tnum">{selected.size} selected</span>
                 <span className="mx-1 h-5 w-px bg-border" />
                 <Button size="xs" variant="ghost" icon={<Pencil size={13} />} onClick={() => setDialog("bulk")}>Edit</Button>
                 <Button size="xs" variant="ghost" icon={<Download size={13} />} onClick={() => setDialog("export")}>Export</Button>
-                <Button size="xs" variant="danger-ghost" icon={<Trash2 size={13} />} onClick={() => { setDeleteIds([...selected]); setDialog("delete"); }}>Delete</Button>
-                <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={14} />} onClick={() => { setSelected(new Set()); setAllMatching(false); }} />
+                <Button size="xs" variant="danger-ghost" icon={<Trash2 size={13} />} onClick={() => { setDeleteIds([...selected]); setDeleteFromBar(true); setDialog("delete"); }}>Delete</Button>
+                <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={14} />} onClick={() => setSelected(new Set())} />
               </div>
             )}
           </div>
@@ -702,7 +698,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
                 setNewKey((n) => n + 1);
                 openRow("new");
               }}
-              onDelete={(id) => { setDeleteIds([id]); setDialog("delete"); }}
+              onDelete={(id) => { setDeleteIds([id]); setDeleteFromBar(false); setDialog("delete"); }}
               onOpenFiltered={(t, field, id) => openTable(t, null, null, { field, value: id })}
               onOpenRef={openRef}
               onEditSchema={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}
@@ -749,11 +745,11 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
         </form>
       </Popover>
 
-      {dialog === "export" && <ExportDialog table={table.table} matching={total} matchingCapped={totalCapped} selected={allMatching ? 0 : selected.size} visibleCols={columns.length} allCols={allCols.length} busy={busy} onClose={() => setDialog(null)} onStart={(o) => void startExport(o)} />}
+      {dialog === "export" && <ExportDialog table={table.table} matching={total} matchingCapped={totalCapped} selected={selected.size} visibleCols={columns.length} allCols={allCols.length} busy={busy} onClose={() => setDialog(null)} onStart={(o) => void startExport(o)} />}
       {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onStarted={() => { setDialog(null); toast.info("Import queued", "Review and commit it under Import / Export.", { label: "View job", run: () => go("data-jobs") }); }} />}
-      {dialog === "bulk" && <BulkEditDialog fields={table.fields} count={selectedCount} onClose={() => setDialog(null)} onApply={(f, v) => void bulkEdit(f, v)} />}
+      {dialog === "bulk" && <BulkEditDialog fields={table.fields} count={selected.size} matching={matchingAll} onClose={() => setDialog(null)} onApply={(f, v, every) => void bulkEdit(f, v, every)} />}
       {leaving !== null && <UnsavedDialog isNew={isNewRow} stem={table.stem} count={leaving} saving={leaveSaving} onKeep={() => setLeaving(null)} onDiscard={closePanelNow} onSave={() => void saveAndLeave()} />}
-      {dialog === "delete" && <DeleteDialog count={allMatching ? selectedCount : deleteIds.length} table={table.table} onClose={() => setDialog(null)} onConfirm={() => void doDelete(deleteIds)} />}
+      {dialog === "delete" && <DeleteDialog count={deleteIds.length} matching={deleteFromBar ? matchingAll : null} table={table.table} onClose={() => setDialog(null)} onConfirm={(every) => void doDelete(deleteIds, every)} />}
     </>
   );
 }

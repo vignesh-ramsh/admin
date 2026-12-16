@@ -10,6 +10,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Field, Input, Select } from "../../ui/Inputs";
 import { Segmented } from "../../ui/Tabs";
+import { MatchingOption } from "../kit";
 import { coerce, FieldControl, validateValue } from "./cells";
 import { useToast } from "../../ui/Toast";
 import type { TableInfo } from "../../data/tables";
@@ -209,7 +210,11 @@ export function ImportDialog({ table, fields, onClose, onStarted }: { table: Tab
 
 /* ---------- bulk edit / delete ---------- */
 
-export function BulkEditDialog({ fields, count, onClose, onApply }: { fields: SchemaField[]; count: number; onClose: () => void; onApply: (f: SchemaField, v: unknown) => void }) {
+export function BulkEditDialog({ fields, count, matching, onClose, onApply }: { fields: SchemaField[]; count: number; /** Rows matching the view in all, offered as "edit all matching" when more than `count`. */ matching?: number | null; onClose: () => void; onApply: (f: SchemaField, v: unknown, everyMatching: boolean) => void }) {
+  const [every, setEvery] = useState(false);
+  const offer = matching != null && matching > count;
+  const all = every && offer;
+  const n = all ? matching! : count;
   const editable = fields.filter((f) => !f.unique && f.type !== "TABLE" && f.type !== "JSON" && f.type !== "FILE" && f.type !== "MULTIFILE");
   const [name, setName] = useState(editable.find((f) => f.type === "SELECT")?.name ?? editable[0]?.name ?? "");
   const f = editable.find((x) => x.name === name);
@@ -217,15 +222,15 @@ export function BulkEditDialog({ fields, count, onClose, onApply }: { fields: Sc
   const err = f ? validateValue(f, coerce(f, value)) : null;
   return (
     <Dialog
-      title={`Edit ${plural(count, "row")}`}
-      description="Set one field to the same value on every selected row. Unique fields can't be bulk-edited."
+      title={`Edit ${plural(n, "row")}`}
+      description="Set one field to the same value on every row chosen. Unique fields can't be bulk-edited."
       icon={<Pencil size={16} />}
       onClose={onClose}
       size="sm"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!f || !!err} onClick={() => f && onApply(f, coerce(f, value))}>Apply to {plural(count, "row")}</Button>
+          <Button variant="primary" disabled={!f || !!err} onClick={() => f && onApply(f, coerce(f, value), all)}>Apply to {plural(n, "row")}</Button>
         </>
       }
     >
@@ -239,6 +244,14 @@ export function BulkEditDialog({ fields, count, onClose, onApply }: { fields: Sc
           <Field label="New value" error={value !== null ? err : null}>
             <FieldControl id="bulk-value" field={f} value={value} onChange={setValue} invalid={value !== null && !!err} />
           </Field>
+        )}
+        <p className="text-[13px] text-text-muted">
+          Are you sure you want to change {all ? <>all <strong className="text-text">{plural(n, "row")}</strong> matching this view, including those not loaded</> : <>the <strong className="text-text">{plural(n, "row")}</strong> you selected</>}? Undo is offered only for the rows you selected.
+        </p>
+        {offer && (
+          <MatchingOption checked={every} onChange={setEvery} note="Includes rows that are not loaded on this page. The filter is checked again as it runs.">
+            Edit all {plural(matching!, "matching row")}
+          </MatchingOption>
         )}
       </div>
     </Dialog>
@@ -270,12 +283,16 @@ export function UnsavedDialog({ isNew, stem, count, saving, onKeep, onDiscard, o
   );
 }
 
-export function DeleteDialog({ count, table, onClose, onConfirm }: { count: number; table: string; onClose: () => void; onConfirm: () => void }) {
-  const big = count >= 25;
+export function DeleteDialog({ count, matching, table, onClose, onConfirm }: { count: number; /** Rows matching the view in all, offered as "delete all matching" when more than `count`. */ matching?: number | null; table: string; onClose: () => void; onConfirm: (everyMatching: boolean) => void }) {
+  const [every, setEvery] = useState(false);
+  const offer = matching != null && matching > count;
+  const all = every && offer;
+  const n = all ? matching! : count;
+  const big = n >= 25;
   const [typed, setTyped] = useState("");
   return (
     <Dialog
-      title={`Delete ${plural(count, "row")} from ${table}?`}
+      title={`Delete ${plural(n, "row")} from ${table}?`}
       description="Rows are soft-deleted to Trash and can be restored from there."
       icon={<Trash2 size={16} />}
       onClose={onClose}
@@ -283,17 +300,27 @@ export function DeleteDialog({ count, table, onClose, onConfirm }: { count: numb
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" disabled={big && typed !== table} onClick={onConfirm}>Delete {plural(count, "row")}</Button>
+          <Button variant="danger" disabled={big && typed !== table} onClick={() => onConfirm(all)}>Delete {plural(n, "row")}</Button>
         </>
       }
     >
-      {big ? (
-        <Field label={<>Type <code className="rounded bg-active px-1 font-mono">{table}</code> to confirm</>}>
-          <Input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} mono />
-        </Field>
-      ) : (
-        <p className="text-[13px] text-text-muted">Anything that references these rows keeps its value but will point at a deleted row until it's restored.</p>
-      )}
+      <div className="flex flex-col gap-3 text-[13px] text-text-muted">
+        <p>
+          Are you sure you want to delete {all ? <>all <strong className="text-text">{plural(n, "row")}</strong> matching this view, including those not loaded</> : <>the <strong className="text-text">{plural(n, "row")}</strong> you selected</>}?
+        </p>
+        {offer && (
+          <MatchingOption checked={every} onChange={setEvery} note="Includes rows that are not loaded on this page. The filter is checked again as it runs.">
+            Delete all {plural(matching!, "matching row")}
+          </MatchingOption>
+        )}
+        {big ? (
+          <Field label={<>Type <code className="rounded bg-active px-1 font-mono">{table}</code> to confirm</>}>
+            <Input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} mono />
+          </Field>
+        ) : (
+          <p>Anything that references these rows keeps its value but will point at a deleted row until it's restored.</p>
+        )}
+      </div>
     </Dialog>
   );
 }

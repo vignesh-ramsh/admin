@@ -111,7 +111,8 @@ export function SessionsPage() {
       cols={group ? cols.filter((x) => x.key !== "user") : cols}
       rowKey={(s) => s.id}
       selected={selected}
-      onSelected={(next) => setSelected(new Set([...next].filter((id) => rows.some((r) => r.id === id && sessionState(r) === "active"))))}
+      onSelected={setSelected}
+      selectable={(s) => sessionState(s) === "active"}
       empty={emptyState}
       card={(s) => (
         <span className="flex flex-col gap-1.5">
@@ -176,7 +177,7 @@ export function SessionsPage() {
       )}
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <Button size="xs" variant="danger-ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => ask([...selected], plural(selected.size, "session"), selectedRows.some((s) => isMe({ email: s.user_email ?? "" })))}>End {selected.size}</Button>
+        <Button size="xs" variant="danger-ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => ask([...selected], plural(selected.size, "session"), selectedRows.some((s) => isMe({ email: s.user_email ?? "" })))}>End sessions</Button>
       </BulkBar>
       {confirm === "prune" && (
         <PruneDialog noun="session" prune={sessionsApi.prune} onDone={invalidate} onClose={() => setConfirm(null)}>

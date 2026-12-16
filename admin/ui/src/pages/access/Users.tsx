@@ -19,7 +19,7 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { Avatar, BulkBar, Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
+import { Avatar, BulkBar, BulkConfirm, Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 import { BulkRunDialog, useBulkRun } from "./BulkRun";
 import { ChipsInput, PasswordField, RolePills, STATUS_TONE, UserCell, generatePassword, useIsMe } from "./common";
 
@@ -39,8 +39,7 @@ export function UsersPage() {
   const [open, setOpen] = useState<{ id: string; initial?: User } | null>(null);
   const [invite, setInvite] = useState(false);
   const [busy, setBusy] = useState(false);
-  // "Select all N": the action then runs over every user the filter matches, not only the rows loaded.
-  const [allMatching, setAllMatching] = useState(false);
+  // The bulk action awaiting its "Are you sure": it runs on the ticked users, or on every match if the box is ticked.
   const [confirmAll, setConfirmAll] = useState<"Active" | "Inactive" | "sign_out" | null>(null);
   const bulk = useBulkRun();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -85,11 +84,6 @@ export function UsersPage() {
     { key: "login", header: "Last sign-in", cell: (u) => <span className={u.last_login_at ? "text-text-muted" : "text-text-faint"} title={u.last_login_at ? formatDateTime(u.last_login_at) : undefined}>{rel(u.last_login_at)}</span>, hide: "md" },
   ];
 
-  // A different filter or search means a different set of users: "all matching" no longer describes what was ticked.
-  useEffect(() => { setAllMatching(false); }, [search, filter, role]);
-  const everyLoadedTicked = rows.length > 0 && rows.every((u) => selected.has(u.id));
-  const canSelectAll = !allMatching && !!list.hasNextPage && total !== null && total > rows.length && everyLoadedTicked;
-  const clearSelection = () => { setSelected(new Set()); setAllMatching(false); };
   const ACTION_WORDS = { Active: "Activate", Inactive: "Deactivate", sign_out: "Sign out" } as const;
   /** The bulk action over every user the filter matches, a chunk at a time, with progress. */
   const runAll = (action: "Active" | "Inactive" | "sign_out") => {
@@ -100,11 +94,13 @@ export function UsersPage() {
       step: (after) => usersApi.bulkByFilter({ action, q: request.q, status: request.status, role: request.role, noRole: request.noRole, after }),
       onFinish: (s) => {
         invalidate();
-        clearSelection();
+        setSelected(new Set());
         if (s.phase === "failed") toast.error(`${ACTION_WORDS[action]} stopped`, s.error);
       },
     });
   };
+  // A different filter or search is a different set of users: nothing ticked before still describes the list.
+  useEffect(() => { setSelected(new Set()); }, [search, filter, role]);
   const picked = rows.filter((u) => selected.has(u.id));
   const bulkStatus = async (status: UserStatus) => {
     const targets = picked.filter((u) => u.status !== status && !(status !== "Active" && isMe(u)));
@@ -172,7 +168,7 @@ export function UsersPage() {
             onOpen={(u) => setOpen({ id: u.id, initial: u })}
             active={open?.id ?? null}
             selected={selected}
-            onSelected={(s) => { setAllMatching(false); setSelected(s); }}
+            onSelected={setSelected}
             empty={filtered
               ? <EmptyState icon={<UsersIcon size={20} />} title="No users match" action={<Button onClick={() => { setQ(""); setFilter("all"); setRole(""); }}>Clear filters</Button>}>Try another name, or clear the status and role filters.</EmptyState>
               : <EmptyState icon={<UsersIcon size={20} />} title="No users yet" action={<Button variant="primary" icon={<UserPlus size={14} />} onClick={() => setInvite(true)}>Add user</Button>}>Add the first person who can sign in.</EmptyState>}
@@ -187,29 +183,25 @@ export function UsersPage() {
         </>
       )}
 
-      <BulkBar count={allMatching ? total ?? 0 : selected.size} onClear={clearSelection}>
-        {canSelectAll && <Button size="xs" variant="ghost" onClick={() => setAllMatching(true)}>Select all {formatNumber(total ?? 0)}</Button>}
-        <Button size="xs" variant="ghost" disabled={busy} icon={<CheckCircle2 size={13} />} onClick={() => (allMatching ? setConfirmAll("Active") : void bulkStatus("Active"))}>Activate</Button>
-        <Button size="xs" variant="ghost" disabled={busy} icon={<Ban size={13} />} onClick={() => (allMatching ? setConfirmAll("Inactive") : void bulkStatus("Inactive"))}>Deactivate</Button>
-        <Button size="xs" variant="danger-ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => (allMatching ? setConfirmAll("sign_out") : void bulkSignOut())}>Sign out</Button>
+      <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
+        <Button size="xs" variant="ghost" disabled={busy} icon={<CheckCircle2 size={13} />} onClick={() => setConfirmAll("Active")}>Activate</Button>
+        <Button size="xs" variant="ghost" disabled={busy} icon={<Ban size={13} />} onClick={() => setConfirmAll("Inactive")}>Deactivate</Button>
+        <Button size="xs" variant="danger-ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => setConfirmAll("sign_out")}>Sign out</Button>
       </BulkBar>
       {confirmAll && (
-        <Confirm
-          title={`${ACTION_WORDS[confirmAll]} ${plural(total ?? 0, "user")}?`}
+        <BulkConfirm
+          verb={ACTION_WORDS[confirmAll]}
+          noun="user"
+          count={selected.size}
+          matching={total}
           icon={confirmAll === "Active" ? <CheckCircle2 size={16} /> : confirmAll === "Inactive" ? <Ban size={16} /> : <LogOut size={16} />}
-          confirm={ACTION_WORDS[confirmAll]}
           danger={confirmAll !== "Active"}
-          typeToConfirm={confirmAll !== "Active" && (total ?? 0) > 100 ? String(total) : undefined}
-          onConfirm={() => runAll(confirmAll)}
+          busy={busy}
+          onConfirm={(every) => { const action = confirmAll; setConfirmAll(null); if (every) runAll(action); else if (action === "sign_out") void bulkSignOut(); else void bulkStatus(action); }}
           onClose={() => setConfirmAll(null)}
         >
-          <p>
-            This runs over <strong className="text-text">every user the current {filtered ? "filter and search match" : "list shows"}</strong>, including the {formatNumber(Math.max(0, (total ?? 0) - rows.length))} not loaded on this page, and re-checks the filter as it goes.
-            {confirmAll !== "Active" && " You and anyone holding the Superuser role are left alone."}
-            {confirmAll === "Inactive" && " Their live sessions end."}
-          </p>
-          <p>It works through them in batches while this page stays open, and you can stop it at any time.</p>
-        </Confirm>
+          {confirmAll !== "Active" && <p>You and anyone holding the Superuser role are left alone.{confirmAll === "Inactive" && " Their live sessions end."}</p>}
+        </BulkConfirm>
       )}
       {bulk.state && <BulkRunDialog state={bulk.state} unit="users" onStop={bulk.stop} onClose={bulk.close} />}
 

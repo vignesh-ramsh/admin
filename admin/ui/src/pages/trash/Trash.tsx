@@ -21,7 +21,7 @@ import { Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock, CopyButton } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { BulkBar, DataTable, EmptyState, FilterButton, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
+import { BulkBar, BulkConfirm, DataTable, EmptyState, FilterButton, Mono, PageFrame, SheetFrame, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 
 const DAY = 86400000;
 
@@ -79,6 +79,7 @@ export function TrashPage() {
   const [filterBtn, setFilterBtn] = useState<HTMLButtonElement | null>(null);
   const phone = usePhone();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [askRestore, setAskRestore] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -248,8 +249,13 @@ export function TrashPage() {
       )}
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <Button size="xs" variant="ghost" icon={<ArchiveRestore size={13} />} disabled={busy} onClick={() => void restoreFromList([...selected])}>Restore</Button>
+        <Button size="xs" variant="ghost" icon={<ArchiveRestore size={13} />} disabled={busy} onClick={() => setAskRestore(true)}>Restore</Button>
       </BulkBar>
+      {askRestore && (
+        <BulkConfirm verb="Restore" noun="row" count={selected.size} icon={<ArchiveRestore size={16} />} busy={busy} onConfirm={() => { setAskRestore(false); void restoreFromList([...selected]); }} onClose={() => setAskRestore(false)}>
+          <p>They go back to the tables they were deleted from.</p>
+        </BulkConfirm>
+      )}
       {open && (
         <Sheet label="Deleted row" onClose={() => setOpen(null)} width={540}>
           <TrashSheet key={open} id={open} retention={retention} listed={rows.find((r) => r.id === open)} onClose={() => setOpen(null)} restore={restore} />
