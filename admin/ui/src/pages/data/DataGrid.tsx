@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { ArrowDown, ArrowUp, ChevronDown, EyeOff, ListFilter, Maximize2, Pin, PinOff } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { copyText, useLongPress, usePhone } from "../../lib/hooks";
+import { copyText, useLongPress } from "../../lib/hooks";
 import { shortId } from "../../lib/format";
 import type { DataRow as Row } from "../../data/rows";
 import { Checkbox } from "../../ui/Inputs";
@@ -78,9 +78,8 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
     if (name === "id") { setIdPinned((v) => !v); return; }
     setPinnedNames((cur) => (cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]));
   };
-  // On a phone there is no hover menu to reach: holding a header pins or unpins its column.
-  const phone = usePhone();
-  const holdBind = useLongPress(togglePin, phone);
+  // Holding a header pins or unpins its column, by touch or with the mouse (the column menu does the same).
+  const holdBind = useLongPress(togglePin, true);
   const totalW = SEL_W + ID_W + p.columns.reduce((s, c) => s + width(c), 0);
 
   useImperativeHandle(ref, () => ({
@@ -191,7 +190,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
                 </div>
               )}
             </th>
-            <th className={cn(th, "group px-0", idPinned && "z-30", lastPinned === "id" && "shadow-[1px_0_0_var(--border)]", phone && "select-none")} style={idPinned ? { position: "sticky", left: SEL_W } : undefined} {...holdBind("id")}>
+            <th className={cn(th, "group px-0", idPinned && "z-30", lastPinned === "id" && "shadow-[1px_0_0_var(--border)]", "select-none")} style={idPinned ? { position: "sticky", left: SEL_W } : undefined} {...holdBind("id")}>
               <div className="flex h-full items-center gap-1 pl-3 pr-1">
                 <SortButton label="id" field="id" sort={p.sort} onSort={p.onSort} />
                 {idPinned && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}
@@ -201,7 +200,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
               </div>
             </th>
             {ordered.map((c) => (
-              <th key={c.name} {...holdBind(c.name)} className={cn(th, "group relative px-0", pinned.has(c.name) && "z-30", lastPinned === c.name && "shadow-[1px_0_0_var(--border)]", phone && "select-none")} style={pinned.has(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined} aria-sort={p.sort?.field === c.name ? (p.sort.desc ? "descending" : "ascending") : "none"}>
+              <th key={c.name} {...holdBind(c.name)} className={cn(th, "group relative px-0", pinned.has(c.name) && "z-30", lastPinned === c.name && "shadow-[1px_0_0_var(--border)]", "select-none")} style={pinned.has(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined} aria-sort={p.sort?.field === c.name ? (p.sort.desc ? "descending" : "ascending") : "none"}>
                 <div className={cn("flex h-full items-center gap-1 pl-3 pr-1", alignRight(c) && "flex-row-reverse pl-1 pr-3")}>
                   <SortButton label={c.name} field={c.name} type={c.type} sort={p.sort} onSort={p.onSort} right={alignRight(c)} required={c.required} />
                   {pinned.has(c.name) && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}

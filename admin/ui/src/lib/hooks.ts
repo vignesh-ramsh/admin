@@ -14,12 +14,14 @@ export function useMediaQuery(query: string): boolean {
 
 /** Breakpoints shared by every responsive decision in the shell. */
 export const usePhone = () => useMediaQuery("(max-width: 639px)");
-/** Touch-and-hold: after `ms` without moving, calls `onLong(key)` and swallows the click that follows the release.
- *  `bind(key)` gives the props for one element; with `enabled` off it gives none. */
+/** Press-and-hold, by touch or with the mouse: after `ms` without moving, calls `onLong(key)` and swallows the click
+ *  that follows the release. `bind(key)` gives the props for one element; with `enabled` off it gives none. A touch's
+ *  context menu (the phone's own long-press menu) is suppressed; a right-click with the mouse is left alone. */
 export function useLongPress(onLong: (key: string) => void, enabled: boolean, ms = 450) {
   const timer = useRef(0);
   const start = useRef<{ x: number; y: number } | null>(null);
   const fired = useRef(false);
+  const touch = useRef(false);
   const cancel = () => { window.clearTimeout(timer.current); start.current = null; };
   useEffect(() => cancel, []);
   return (key: string): HTMLAttributes<HTMLElement> => {
@@ -28,6 +30,7 @@ export function useLongPress(onLong: (key: string) => void, enabled: boolean, ms
       onPointerDown: (e) => {
         if (e.button !== 0 || (e.target as HTMLElement).closest("[role=separator]")) return;
         fired.current = false;
+        touch.current = e.pointerType !== "mouse";
         start.current = { x: e.clientX, y: e.clientY };
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => { fired.current = true; start.current = null; navigator.vibrate?.(12); onLong(key); }, ms);
@@ -37,7 +40,7 @@ export function useLongPress(onLong: (key: string) => void, enabled: boolean, ms
       onPointerCancel: cancel,
       onPointerLeave: cancel,
       onClickCapture: (e) => { if (fired.current) { fired.current = false; e.preventDefault(); e.stopPropagation(); } },
-      onContextMenu: (e) => e.preventDefault(),
+      onContextMenu: (e) => { if (touch.current) e.preventDefault(); },
     };
   };
 }
