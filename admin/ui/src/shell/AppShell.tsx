@@ -5,7 +5,7 @@ import { cn } from "../lib/cn";
 import { isEditableTarget, useBelowXl, useLocalState, usePhone, useMediaQuery } from "../lib/hooks";
 import { initials } from "../lib/format";
 import { useAuth } from "../auth/AuthContext";
-import { useBranding } from "../branding/BrandingContext";
+import { ARC_LOGO, useBranding } from "../branding/BrandingContext";
 import { useWorkspace, type Page } from "../data/workspace";
 import { IconButton, Kbd } from "../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../ui/Popover";
@@ -198,6 +198,16 @@ function Breadcrumbs({ page }: { page: Page }) {
   );
 }
 
+/** The logo an administrator set (authn_logo), else ARC's own, the same one the sign-in page shows. A custom logo
+    that fails to load falls back to ARC's, as it does on the sign-in page. */
+function SidebarLogo({ logoUrl, rail }: { logoUrl: string | null; rail: boolean }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  if (logoUrl && broken !== logoUrl) {
+    return <img src={logoUrl} alt="" onError={() => setBroken(logoUrl)} className={cn("h-8 shrink-0 object-contain", rail ? "w-8" : "max-w-[7rem]")} />;
+  }
+  return <img src={ARC_LOGO} alt="" className="h-8 w-8 shrink-0 rounded-lg shadow-[0_1px_2px_rgb(0_0_0/.12)]" />;
+}
+
 function Sidebar({ mode, onToggle, onTheme, onHelp, closeLabel }: { mode: "rail" | "full"; onToggle: () => void; onTheme: () => void; onHelp: () => void; closeLabel?: string }) {
   const { page, go } = useWorkspace();
   const badges = useNavBadges();
@@ -210,16 +220,7 @@ function Sidebar({ mode, onToggle, onTheme, onHelp, closeLabel }: { mode: "rail"
   return (
     <>
       <div className={cn("flex h-[52px] shrink-0 items-center gap-2.5 border-b border-border", rail ? "justify-center px-2" : "px-3")}>
-        {logoUrl ? (
-          <img src={logoUrl} alt="" className={cn("h-8 shrink-0 object-contain", rail ? "w-8" : "max-w-[7rem]")} />
-        ) : (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-action text-accent-fg shadow-[inset_0_1px_0_rgb(255_255_255/.2)]">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 18 L12 5 L20 18" />
-              <path d="M8 13 H16" />
-            </svg>
-          </div>
-        )}
+        <SidebarLogo logoUrl={logoUrl} rail={rail} />
         {!rail && (
           <div className="min-w-0 flex-1 leading-tight">
             <p className="truncate text-[14px] font-semibold text-text" title={companyName}>{companyName}</p>

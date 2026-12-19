@@ -29,8 +29,8 @@ export function useBranding(): Branding {
   return useContext(BrandingContext);
 }
 
-/** ARC's own logo, which the console always ships with. */
-export const ARC_LOGO = `${import.meta.env.BASE_URL}arc.svg`;
+/** ARC's own logo: the picture the sign-in page shows, served by authn. */
+export const ARC_LOGO = "/authn/logo.svg";
 
 export function BrandingProvider({ children }: { children: ReactNode }) {
   const [branding, setBranding] = useState<Branding>(remembered);
