@@ -1,9 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { call } from "../api/client";
 
-/* The name and logo an administrator set in Settings (admin_console_name, admin_logo). They are public, since the
-   sign-in page shows them before anyone has signed in. The last answer is kept in localStorage so a reload shows
-   the right name at once instead of flashing ARC's own for a moment. */
+/* The name and logo an administrator set in Settings (authn_console_name, authn_logo), read from authn's public
+   GET /branding — the same answer the sign-in page shows. The last answer is kept in localStorage so a reload
+   shows the right name at once instead of flashing ARC's own for a moment. */
 
 export interface Branding {
   companyName: string;
@@ -38,7 +37,8 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    call<{ company_name: string; logo_url: string }>("get_branding", {}, { method: "GET" })
+    fetch("/branding", { credentials: "same-origin" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ company_name?: string; logo_url?: string }>) : null))
       .then((result) => {
         if (cancelled || !result?.company_name) return;
         const next = { companyName: result.company_name, logoUrl: result.logo_url || null };
