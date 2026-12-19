@@ -124,11 +124,15 @@ export interface Role {
   id: string;
   name: string;
   description: string | null;
+  /** Every member must sign in with a signing key (or whatever second factor is enabled) — same OR as User.enable_mfa, no per-user exemption. */
+  enable_mfa: boolean;
   created_by: string | null;
   updated_by: string | null;
 }
 
-export type UserStatus = "Active" | "Inactive" | "Locked";
+/** "Flagged" is never set from here — only authn's own verify_mfa sets it, when a signing key is resubmitted for
+ * an account that already has one on file. It's listed, filterable and countable, never a set_status target. */
+export type UserStatus = "Active" | "Inactive" | "Locked" | "Flagged";
 
 export interface User {
   id: string;
@@ -143,6 +147,10 @@ export interface User {
   locked_until: string | null;
   last_login_at: string | null;
   theme: string | null;
+  /** Requires a signing-key sign-in on top of the password, on its own (a role's own enable_mfa can also require it). */
+  enable_mfa: boolean;
+  /** A short, stable display value for their enrolled signing key (never the raw key) — null until they enroll one. */
+  signing_key_fingerprint: string | null;
   created_by: string | null;
   updated_by: string | null;
   /** Sessions that are neither revoked nor expired. */

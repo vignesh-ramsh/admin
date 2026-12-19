@@ -321,50 +321,17 @@ async function authFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json();
 }
 
-/** authn's own active-session summary (auth_api.py's
- *  _active_sessions_summary) — rides along on a max_sessions_reached
- *  ApiError.details.sessions, never fetched as its own separate call. No
- *  token_hash — nothing here is a credential, just enough to tell one
- *  session from another. */
-export interface ActiveSessionSummary {
-  id: string;
-  session_type: "Fixed" | "Extended";
-  ip_address: string | null;
-  user_agent: string | null;
-  expires_at: string | null;
-}
-
-export async function login(params: {
-  email?: string;
-  username?: string;
-  password: string;
-  session_type: "Fixed" | "Extended";
-}): Promise<Profile> {
-  const profile = await authFetch<Profile>("/login", { method: "POST", body: JSON.stringify(params) });
-  clearEtagCache(); // whatever an earlier user left in this tab is not for this one
-  return profile;
-}
-
-/** The "you're already signed in elsewhere" flow's second step — re-sends
- *  the SAME credentials (there's no session yet to authenticate this call
- *  any other way) alongside which of the caller's own sessions (from a
- *  max_sessions_reached error's details.sessions) to end. Callers should
- *  retry login() right after this resolves. */
-export function terminateLoginSession(params: {
-  email?: string;
-  username?: string;
-  password: string;
-  session_id: string;
-}): Promise<{ ok: true }> {
-  return authFetch("/login/terminate-session", { method: "POST", body: JSON.stringify(params) });
-}
-
+/** null for ANY failure, not just "no session cookie" — the caller (AuthContext.tsx)
+ *  treats every case here the same way (a hard redirect to /authn, never a local
+ *  "signed out" UI state this bundle doesn't carry), so there is no reason to make
+ *  this distinguish a 401/403 "not authenticated" from some other failure. Signing
+ *  in itself (the /login, /login/verify-mfa flow) lives entirely in authn/ui now,
+ *  not here — see docs/arc.MD's login-page split. */
 export async function whoami(): Promise<Profile | null> {
   try {
     return await authFetch<Profile>("/whoami");
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) return null;
-    throw err;
+  } catch {
+    return null;
   }
 }
 
@@ -380,12 +347,4 @@ export async function logout(): Promise<void> {
 
 export function setMyTheme(theme: string): Promise<{ ok: true; theme: string }> {
   return authFetch("/me/theme", { method: "POST", body: JSON.stringify({ theme }) });
-}
-
-export function requestPasswordReset(email: string): Promise<{ ok: true; message: string }> {
-  return authFetch("/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
-}
-
-export function resetPassword(token: string, new_password: string): Promise<{ ok: true }> {
-  return authFetch("/reset-password", { method: "POST", body: JSON.stringify({ token, new_password }) });
 }

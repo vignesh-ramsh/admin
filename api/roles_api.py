@@ -81,6 +81,22 @@ async def update_role(name: str, description: str | None = None, identity=None) 
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def set_role_mfa_required(name: str, enable_mfa: bool, identity=None) -> dict:
+    """A separate, narrow endpoint from update_role on purpose, same
+    reasoning that one's own docstring gives for keeping `name` out of
+    it: this is its own concern with its own meaning (authn's
+    mfa_required_for reads it as `role.enable_mfa OR user.enable_mfa` —
+    turning it on here requires MFA for every member of this role,
+    with no per-user exemption), not a profile field to fold into a
+    general-purpose update."""
+    role = await arc.relay.get("_roles", {"name": name}, ["id"])
+    if role is None:
+        arc.relay.throw("no such role", status=404, code="not_found")
+    await arc.relay.save("_roles", {"id": role["id"], "enable_mfa": enable_mfa}, by=by_of(identity))
+    return {"ok": True, "enable_mfa": enable_mfa}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def delete_role(name: str, identity=None) -> dict:
     if name == "Superuser":  # the role every admin check rests on
         arc.relay.throw("The Superuser role is built in and can't be deleted.", status=400, code="built_in_role")

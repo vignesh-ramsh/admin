@@ -206,6 +206,9 @@ export const users = {
   addRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("add_role", { email, role }),
   removeRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("remove_role", { email, role }),
   setPassword: (email: string, password: string) => call<{ ok: true; sessions_revoked: number }>("set_password", { email, password }),
+  setMfaRequired: (email: string, enableMfa: boolean) => call<{ ok: true; enable_mfa: boolean }>("set_user_mfa_required", { email, enable_mfa: enableMfa }),
+  /** Clears their signing key — their next login must enroll a fresh one. `terminateSessions` is a separate choice: rotation alone leaves existing sessions running. */
+  rotateSigningKey: (email: string, terminateSessions: boolean) => call<{ ok: true; sessions_revoked: number }>("rotate_signing_key", { email, terminate_sessions: terminateSessions }),
 };
 
 export const roles = {
@@ -217,6 +220,7 @@ export const roles = {
   keyCounts: () => call<Record<string, number>>("count_keys_by_scope", {}, { method: "GET" }),
   create: (name: string, description: string | null) => call<Role>("create_role", { name, description }),
   update: (name: string, description: string | null) => call<Role>("update_role", { name, description }),
+  setMfaRequired: (name: string, enableMfa: boolean) => call<{ ok: true; enable_mfa: boolean }>("set_role_mfa_required", { name, enable_mfa: enableMfa }),
   remove: (name: string) => call<{ ok: true; users_updated: number }>("delete_role", { name }),
 };
 

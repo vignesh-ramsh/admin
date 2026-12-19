@@ -141,6 +141,13 @@ def register(kernel: Any) -> None:
     ui_dist = Path(__file__).parent / "ui" / "dist"
     if ui_dist.is_dir():
         gateway.mount_spa(ui_dist, prefix=UI_PREFIX)
+        # The admin SPA assumes an authenticated caller throughout (it carries no sign-in UI of
+        # its own — that's authn's /authn, a separate standalone bundle by design, see docs/
+        # arc.MD's login-page split). An unauthenticated GET here is gateway's job to catch and
+        # send elsewhere, not this bundle's: gateway.protect_spa redirects it to the site's login
+        # page (authn's, once installed — admin requires authn, so it always is) instead of
+        # serving the shell.
+        gateway.protect_spa(UI_PREFIX)
     else:
         kernel.advise(
             f"admin: UI not built — /{UI_PREFIX} will 404 until you run `arc build -p admin` "

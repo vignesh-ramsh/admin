@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Ban, Check, CheckCircle2, CircleAlert, Copy, KeyRound, Loader2, LockOpen, LogOut, Mail, MoreVertical, Plus, Shield, ShieldAlert, UserPlus, Users as UsersIcon } from "lucide-react";
+import { AlertTriangle, Ban, Check, CheckCircle2, CircleAlert, Copy, KeyRound, Loader2, LockOpen, LogOut, Mail, MoreVertical, Plus, RotateCw, Shield, ShieldAlert, UserPlus, Users as UsersIcon } from "lucide-react";
 import { accessKeys as keysApi, sessions as sessionsApi, users as usersApi } from "@/api/endpoints";
 import { actionError, loadError } from "@/api/errors";
 import { keys } from "@/api/query";
@@ -73,7 +73,7 @@ export function UsersPage() {
   const rows = useMemo(() => (list.data?.pages ?? []).flatMap((p) => p.rows), [list.data]);
   const total = list.data?.pages[0]?.total ?? null;
   const byStatus = counts.data?.counts;
-  const everyone = byStatus ? byStatus.Active + byStatus.Inactive + byStatus.Locked : undefined;
+  const everyone = byStatus ? byStatus.Active + byStatus.Inactive + byStatus.Locked + byStatus.Flagged : undefined;
   const filtered = request.q !== "" || filter !== "all" || role !== "";
 
   const cols: Col<User>[] = [
@@ -147,6 +147,7 @@ export function UsersPage() {
             { value: "Active", label: "Active", count: byStatus?.Active, tone: "success" },
             { value: "Inactive", label: "Inactive", count: byStatus?.Inactive, tone: "neutral" },
             { value: "Locked", label: "Locked", count: byStatus?.Locked, tone: "danger" },
+            { value: "Flagged", label: "Flagged", count: byStatus?.Flagged, tone: "danger" },
           ]}
         />} filters={<Select value={role} onChange={(e) => { setRole(e.target.value); setSelected(new Set()); }} aria-label="Role" className="!w-auto">
           <option value="">Any role</option>
@@ -243,8 +244,9 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
   const roles = useRoleList();
   const [tab, setTab] = useState<UTab>("profile");
   const [menu, setMenu] = useState(false);
-  const [dialog, setDialog] = useState<null | "password" | "deactivate">(null);
+  const [dialog, setDialog] = useState<null | "password" | "deactivate" | "rotate">(null);
   const [saving, setSaving] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const baseline = { full_name: u.full_name ?? "", username: u.username ?? "", max_sessions: u.max_sessions?.toString() ?? "", allowed_ips: u.allowed_ips ?? [] };
   const [form, setForm] = useState(baseline);
@@ -305,6 +307,18 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
   };
   const revokeOne = (sessionId: string) => act("Could not end the session", () => sessionsApi.revoke(sessionId), () => toast.success("Session ended"));
   const signOutEverywhere = () => act("Could not sign them out", () => sessionsApi.clearFor(u.email), () => toast.success("Signed out everywhere"));
+  const toggleMfa = async (enable: boolean) => {
+    setMfaBusy(true);
+    await act(
+      enable ? "Could not require two-factor sign-in" : "Could not turn off two-factor sign-in",
+      () => usersApi.setMfaRequired(u.email, enable),
+      () => toast.success(enable ? "Two-factor sign-in required" : "Two-factor sign-in no longer required", undefined, {
+        label: "Undo",
+        run: () => void usersApi.setMfaRequired(u.email, !enable).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))),
+      }),
+    );
+    setMfaBusy(false);
+  };
 
   const reset = () => setForm(baseline);
 
@@ -323,6 +337,13 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
           <ShieldAlert size={15} className="shrink-0" />
           <span className="flex-1">{u.locked_until ? `Locked. Marked to unlock ${rel(u.locked_until)}.` : "Locked."}</span>
           <Button size="xs" variant="secondary" icon={<LockOpen size={13} />} onClick={() => void setStatus("Active")}>Unlock now</Button>
+        </div>
+      )}
+      {u.status === "Flagged" && (
+        <div className="flex items-center gap-3 border-b border-border bg-danger-bg px-5 py-2.5 text-[13px] text-danger">
+          <AlertTriangle size={15} className="shrink-0" />
+          <span className="flex-1">Flagged: a signing key was submitted for sign-in when one was already on file — treated as a possible compromise. Every session was ended automatically.</span>
+          <Button size="xs" variant="secondary" icon={<Check size={13} />} onClick={() => void setStatus("Active")}>Mark reviewed</Button>
         </div>
       )}
       <div className="flex flex-col gap-6 p-4 sm:p-5">
@@ -346,6 +367,19 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
                 <div className="flex items-center gap-3 px-3.5 py-3">
                   <div className="flex-1"><p className="text-[13px] font-medium">Password</p><p className="text-[12.5px] text-text-faint">Set a new one for them, then share it securely. It signs them out everywhere.</p></div>
                   <Button size="sm" icon={<KeyRound size={13} />} onClick={() => setDialog("password")}>Reset password</Button>
+                </div>
+                <div className="flex items-center gap-3 px-3.5 py-3">
+                  <div className="flex-1"><p className="text-[13px] font-medium">Two-factor sign-in</p><p className="text-[12.5px] text-text-faint">{mine.some((r) => roles.data?.rows.find((x) => x.name === r)?.enable_mfa) ? "Already required by a role they hold — this only adds a requirement, never removes one." : "Requires a signing key on top of the password, for this account specifically."}</p></div>
+                  <Switch checked={u.enable_mfa} disabled={mfaBusy} onChange={(v) => void toggleMfa(v)} label="Two-factor sign-in" />
+                </div>
+                <div className="flex items-center gap-3 px-3.5 py-3">
+                  <div className="flex-1">
+                    <p className="text-[13px] font-medium">Signing key</p>
+                    {u.signing_key_fingerprint
+                      ? <p className="flex items-center gap-1.5 text-[12.5px] text-text-faint">Enrolled <Mono className="text-text-muted">{u.signing_key_fingerprint}</Mono></p>
+                      : <p className="text-[12.5px] text-text-faint">Not enrolled yet — the next sign-in that requires one will ask them to.</p>}
+                  </div>
+                  {u.signing_key_fingerprint && <Button size="sm" icon={<RotateCw size={13} />} onClick={() => setDialog("rotate")}>Rotate</Button>}
                 </div>
               </div>
             </Section>
@@ -448,7 +482,38 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
         </Confirm>
       )}
       {dialog === "password" && <ResetPasswordDialog user={u} isMe={me} onClose={() => setDialog(null)} />}
+      {dialog === "rotate" && <RotateKeyDialog user={u} onClose={() => setDialog(null)} />}
     </SheetFrame>
+  );
+}
+
+function RotateKeyDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const toast = useToast();
+  const invalidate = useInvalidateAccess();
+  const [terminate, setTerminate] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rotate = async () => {
+    setBusy(true);
+    try {
+      const r = await usersApi.rotateSigningKey(user.email, terminate);
+      invalidate();
+      toast.success("Signing key rotated", r.sessions_revoked ? `${plural(r.sessions_revoked, "session")} ended. They must enroll a new key next time they sign in.` : "They must enroll a new key next time they sign in.");
+      onClose();
+    } catch (e) {
+      toast.error("Could not rotate the key", actionError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title={`Rotate signing key for ${nameOf(user)}`} icon={<RotateCw size={16} />} onClose={onClose} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy} onClick={() => void rotate()}>{busy ? "Rotating…" : "Rotate"}</Button></>}>
+      <div className="flex flex-col gap-4">
+        <p className="text-[13px] text-text-muted">Clears their current key (<Mono>{user.signing_key_fingerprint}</Mono>). The next sign-in that needs one asks them to enroll a fresh key — there's no way back in with the old one.</p>
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border p-3 hover:bg-hover">
+          <Checkbox checked={terminate} onChange={(v) => setTerminate(v)} label="Also sign out everywhere" />
+          <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium">Also sign out everywhere{user.active_sessions > 0 ? ` (${plural(user.active_sessions, "active session")})` : ""}</span><span className="block text-[12.5px] text-text-faint">Rotating alone doesn't end their current sessions — tick this if you think the account itself is compromised right now.</span></span>
+        </label>
+      </div>
+    </Dialog>
   );
 }
 

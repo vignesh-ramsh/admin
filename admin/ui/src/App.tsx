@@ -1,6 +1,5 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
-import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from "./auth/AuthPages";
 import { useWorkspace } from "./data/workspace";
 import { AppShell } from "./shell/AppShell";
 import { DataBrowser } from "./pages/data/DataBrowser";
@@ -45,20 +44,16 @@ function Signed() {
 }
 
 export function App() {
-  const { loading, authenticated } = useAuth();
+  // Never "not authenticated" by the time loading is false — see
+  // AuthContext.tsx's own comment: gateway's guard keeps an unauthenticated
+  // request from ever reaching this bundle, and AuthProvider itself hard-
+  // redirects to /authn on anything else (whoami() failing, a session
+  // expiring mid-visit). Nothing to render instead here while that redirect
+  // is in flight either way.
+  const { loading } = useAuth();
   if (loading) return null;
-  if (!authenticated) {
-    return (
-      <Routes>
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="*" element={<LoginPage />} />
-      </Routes>
-    );
-  }
   return (
     <Routes>
-      <Route path="/login" element={<Navigate to="/health" replace />} />
       <Route path="/" element={<Navigate to="/data" replace />} />
       <Route path="*" element={<Signed />} />
     </Routes>

@@ -14,7 +14,7 @@ import { actionError } from "../../api/errors";
 import { plural } from "../../lib/format";
 import { Avatar, Confirm, Meter } from "../kit";
 
-export const STATUS_TONE: Record<UserStatus, Tone> = { Active: "success", Inactive: "neutral", Locked: "danger" };
+export const STATUS_TONE: Record<UserStatus, Tone> = { Active: "success", Inactive: "neutral", Locked: "danger", Flagged: "danger" };
 
 /** Whether this address is the signed-in administrator's own. */
 export function useIsMe() {

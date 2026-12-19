@@ -14,7 +14,7 @@ import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
 import { Badge } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
-import { Checkbox, Field, Input, SearchInput, Textarea } from "../../ui/Inputs";
+import { Checkbox, Field, Input, SearchInput, Switch, Textarea } from "../../ui/Inputs";
 import { MenuItem, Popover } from "../../ui/Popover";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { useToast } from "../../ui/Toast";
@@ -113,6 +113,7 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
   const invalidate = useInvalidateAccess();
   const [desc, setDesc] = useState(role.description ?? "");
   const [saving, setSaving] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const addBtn = useRef<HTMLButtonElement>(null);
   const isBuiltIn = builtIn(role);
@@ -143,6 +144,21 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
       setSaving(false);
     }
   };
+  const toggleMfa = async (enable: boolean) => {
+    setMfaBusy(true);
+    try {
+      await rolesApi.setMfaRequired(role.name, enable);
+      invalidate();
+      toast.success(enable ? `${role.name} now requires two-factor sign-in` : `${role.name} no longer requires it`, undefined, {
+        label: "Undo",
+        run: () => void rolesApi.setMfaRequired(role.name, !enable).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))),
+      });
+    } catch (e) {
+      toast.error("Could not change this", actionError(e));
+    } finally {
+      setMfaBusy(false);
+    }
+  };
   const remove = async (email: string, label: string) => {
     try {
       await usersApi.removeRole(email, role.name);
@@ -169,6 +185,10 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
             {desc !== (role.description ?? "") && <span className="flex justify-end gap-2"><Button size="xs" variant="ghost" onClick={() => setDesc(role.description ?? "")}>Discard</Button><Button size="xs" variant="primary" disabled={saving} icon={<Pencil size={12} />} onClick={() => void saveDesc()}>{saving ? "Saving…" : "Save"}</Button></span>}
           </div>
         </Field>
+        <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-3">
+          <div className="flex-1"><p className="text-[13px] font-medium">Require two-factor sign-in</p><p className="text-[12.5px] text-text-faint">Every member must sign in with a signing key on top of their password. A member can also be required individually, from their own profile.</p></div>
+          <Switch checked={role.enable_mfa} disabled={mfaBusy} onChange={(v) => void toggleMfa(v)} label="Require two-factor sign-in" />
+        </div>
         <Section title={`Members${memberTotal === undefined ? "" : ` · ${memberTotal}`}`} aside={<Button ref={addBtn} size="sm" icon={<UserPlus size={13} />} onClick={() => setAdding(true)}>Add people</Button>}>
           {members.isError ? (
             <p className="text-[13px] text-text-muted">{loadError(members.error)} <Button size="xs" variant="ghost" onClick={() => void members.refetch()}>Try again</Button></p>

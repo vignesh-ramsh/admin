@@ -46,10 +46,24 @@ _USER_LIST_FIELDS = [
     "locked_until",
     "last_login_at",
     "theme",
+    "enable_mfa",
+    "signing_public_key",
     "created_by",
     "updated_by",
 ]
 # password_hash is never in this list: a hash is not shown or sent to the browser, even to a Superuser.
+# signing_public_key IS fetched (it's not secret — a public key, by definition), but only to compute
+# _signing_key_fingerprint below; _shape_user replaces it with the fingerprint before a row ever leaves
+# this module, same "show a fingerprint, not the raw value" call the design settled on — nothing to gain
+# the browser seeing the real key, and a fingerprint is cheap to compute fresh on every read.
+
+
+def _signing_key_fingerprint(public_key: str | None) -> str | None:
+    """A short, stable, SSH-fingerprint-style display value for a
+    signing key, or None if the user has never enrolled one. arc.hash
+    is a deterministic SHA-256 (arc/crypto.py), so this needs no column
+    of its own — cheap to recompute on every read."""
+    return arc.hash(public_key)[:16] if public_key else None
 
 
 def _validate_allowed_ips(allowed_ips: list[str] | None) -> list[str] | None:
@@ -116,7 +130,11 @@ async def list_user_emails() -> list[dict]:
     return await arc.relay.list("_users", fields=["id", "email"], order_by=["email"], limit=None)
 
 
-_STATUSES = ("Active", "Inactive", "Locked")
+#: Every status the LIST/filter/count surfaces may show, including "Flagged" — a user never gets there
+#: through set_status (that endpoint's own check below is a separate, narrower literal on purpose: only
+#: the signing-key incident path in authn's verify_mfa ever sets it) but an admin still needs to see,
+#: filter to, and count accounts the system has flagged on its own.
+_STATUSES = ("Active", "Inactive", "Locked", "Flagged")
 #: "has no role": no value, a value that is not an array, or an empty array.
 _NO_ROLE_SQL = "(has_roles IS NULL OR jsonb_typeof(has_roles) <> 'array' OR jsonb_array_length(has_roles) = 0)"
 
@@ -136,7 +154,9 @@ async def _active_session_counts(user_ids: list) -> dict[str, int]:
 
 
 def _shape_user(row: dict, sessions: dict[str, int]) -> dict:
-    return {**row, "id": str(row["id"]), "active_sessions": sessions.get(str(row["id"]), 0)}
+    shaped = {**row, "id": str(row["id"]), "active_sessions": sessions.get(str(row["id"]), 0)}
+    shaped["signing_key_fingerprint"] = _signing_key_fingerprint(shaped.pop("signing_public_key", None))
+    return shaped
 
 
 def _user_filter(
@@ -433,6 +453,10 @@ async def _apply_status(user: dict, status: str, locked_until: str | None, ident
             )
     by = by_of(identity)
     await arc.relay.save("_users", update, by=by)
+    if status == "Active":
+        # And the sign-in page's per-name attempt counters, or the person could still be turned
+        # away by name for the rest of that lock after being unlocked here.
+        await arc.authn.clear_login_failures(await arc.relay.get("_users", user["id"], ["email", "username"]) or {})
     # An account that may not sign in has no business keeping the sessions it already has.
     return await arc.authn.revoke_user_sessions(user["id"], by=by) if status != "Active" else 0
 
@@ -564,7 +588,7 @@ async def remove_role(email: str, role: str, identity=None) -> dict:
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def set_password(email: str, password: str, identity=None) -> dict:
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
+    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "username"])
     if user is None:
         arc.relay.throw("no such user", status=404, code="not_found")
     try:
@@ -591,9 +615,58 @@ async def set_password(email: str, password: str, identity=None) -> dict:
         },
         by=by,
     )
+    await arc.authn.clear_login_failures(user)
 
     # An admin-assisted reset is exactly the moment an old, possibly-
     # compromised session shouldn't keep working — same reasoning authn's
     # own CLI set-password already documents.
     revoked = await arc.authn.revoke_user_sessions(user["id"], by=by)
+    return {"ok": True, "sessions_revoked": revoked}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def set_user_mfa_required(email: str, enable_mfa: bool, identity=None) -> dict:
+    """Separate from update_profile on purpose, same reasoning set_status/
+    add_role/set_password already are each their own endpoint: this is
+    its own concern (authn's mfa_required_for reads it as
+    `role.enable_mfa OR this flag` — there is deliberately no per-user
+    exemption from a role's own mandate, only an ADDITIONAL requirement
+    a role doesn't already impose), not a profile field. No self-lockout
+    guard needed, unlike deactivating: turning this off never signs
+    anyone out or weakens an existing session, it only changes what the
+    NEXT login requires."""
+    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
+    if user is None:
+        arc.relay.throw("no such user", status=404, code="not_found")
+    await arc.relay.save("_users", {"id": user["id"], "enable_mfa": enable_mfa}, by=by_of(identity))
+    return {"ok": True, "enable_mfa": enable_mfa}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def rotate_signing_key(email: str, terminate_sessions: bool = False, identity=None) -> dict:
+    """Clears signing_public_key. authn's own write-once rule
+    (auth_api.verify_mfa: a key is only ever accepted while the column
+    is still null, and resubmitting one once it isn't is treated as a
+    security incident, not a validation error) means this is the ONLY
+    way back in for them: a fresh key, proven by signing a real
+    challenge, on their next login - there's no "replace it with this
+    other key" shortcut, by design.
+
+    `terminate_sessions` is a separate, explicit choice from the
+    rotation itself: a Superuser clicking Rotate is saying "I want a new
+    key," not necessarily "this account is compromised right now" - two
+    different judgment calls, same reasoning the design discussion
+    settled on for keeping them apart rather than ending every session
+    automatically."""
+    user = await arc.relay.get(
+        "_users", {"email": email.strip().lower()}, ["id", "signing_public_key"]
+    )
+    if user is None:
+        arc.relay.throw("no such user", status=404, code="not_found")
+    if user["signing_public_key"] is None:
+        arc.relay.throw("this user has no signing key to rotate", status=400, code="no_signing_key")
+
+    by = by_of(identity)
+    await arc.relay.save("_users", {"id": user["id"], "signing_public_key": None}, by=by)
+    revoked = await arc.authn.revoke_user_sessions(user["id"], by=by) if terminate_sessions else 0
     return {"ok": True, "sessions_revoked": revoked}
