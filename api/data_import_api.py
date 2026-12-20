@@ -30,7 +30,6 @@ from admin._dataops import load_filerfile_row_by_id
 from admin._dataops import require_not_protected as _require_not_protected
 from admin._dataops import schema_or_throw as _schema_or_throw
 from admin._pagination import cursor_page
-from admin._security import by_of
 from admin.jobs._file_reading import iter_rows_preview
 
 # Final: lets arc.relay's generated per-table overloads (arc stubs) narrow
@@ -122,7 +121,6 @@ async def start_import(
                 "null_on_empty": null_on_empty,
             },
             "status": "Queued",
-            "created_by": by_of(identity),
         },
     )
 

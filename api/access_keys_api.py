@@ -9,7 +9,7 @@ able to carry the full-role bypass a session can."""
 import arc
 from pgdb.validation import ValidationError
 
-from admin._security import by_of, has_roles_subset, new_access_key
+from admin._security import has_roles_subset, new_access_key
 from admin._owners import owners_of
 from admin._pagination import all_of, cursor_page, one_of
 
@@ -184,7 +184,6 @@ async def create_access_key(
                 "scopes": scopes,
                 "expires_at": expires_at,
             },
-            by=by_of(identity),
         )
     except ValidationError as exc:
         # key_prefix/key_hash are both unique, generated from 32 random
@@ -204,7 +203,7 @@ async def revoke_access_key(key_prefix: str, identity=None) -> dict:
         arc.relay.throw("no such access key", status=404, code="not_found")
     if row["revoked_at"] is None:
         await arc.relay.save(
-            "_access_keys", {"id": row["id"], "revoked_at": arc.tz.utcnow()}, by=by_of(identity)
+            "_access_keys", {"id": row["id"], "revoked_at": arc.tz.utcnow()}
         )
         await arc.authn.invalidate_access_key_cache(row["key_prefix"])
     return {"ok": True}
@@ -222,14 +221,13 @@ async def clear_access_keys(
         if user is None:
             arc.relay.throw("no such user", status=404, code="not_found")
         filters["user"] = user["id"]
-    by = by_of(identity)
     # Correctness-critical: "all_users=True" means revoke EVERY active key —
     # under-fetching here would silently leave some keys still valid.
     rows = await arc.relay.list(
         "_access_keys", filters=filters, fields=["id", "key_prefix"], limit=None
     )
     for r in rows:
-        await arc.relay.save("_access_keys", {"id": r["id"], "revoked_at": arc.tz.utcnow()}, by=by)
+        await arc.relay.save("_access_keys", {"id": r["id"], "revoked_at": arc.tz.utcnow()})
         await arc.authn.invalidate_access_key_cache(r["key_prefix"])
     return {"ok": True, "revoked": len(rows)}
 

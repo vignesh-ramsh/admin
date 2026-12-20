@@ -57,7 +57,7 @@ def test_trash_reads_and_restore(monkeypatch):
             if table not in ("t_dept", "t_emp"):
                 raise SchemaError(f"unknown table {table}")
 
-        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_one=sql_one, sql_val=sql_val)
+        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_one=sql_one, sql_val=sql_val, actor=lambda: "admin@x.io")
         monkeypatch.setattr(arc, "relay", relay, raising=False)
         monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema, acquire=acquire), raising=False)
         monkeypatch.setattr(arc, "settings", SimpleNamespace(get=lambda key: 45), raising=False)

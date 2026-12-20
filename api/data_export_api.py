@@ -27,7 +27,6 @@ import arc
 
 from admin._coerce import CoercionError, coerce_filters, throw_coercion
 from admin._dataops import schema_or_throw as _schema_or_throw
-from admin._security import by_of
 
 # Final: lets arc.relay's generated per-table overloads (arc stubs) narrow
 # every arc.relay.*(JOB_TABLE, ...) call below to this literal table and
@@ -79,7 +78,6 @@ async def start_export(
             "direction": "Export",
             "settings": {"filters": filters, "search": search, "fields": fields, "format": format},
             "status": "Queued",
-            "created_by": by_of(identity),
         },
     )
 

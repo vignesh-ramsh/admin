@@ -171,7 +171,6 @@ async def save_view(
             )
         position = max((r["position"] for r in mine), default=-1) + 1
 
-    by = email
     data = {
         "table": table,
         "name": name,
@@ -186,20 +185,20 @@ async def save_view(
             # One write for the view and for switching off the old default: either both happen or neither.
             data["id"] = existing["id"]
             patches = await _other_default_patches(table, scope, email, str(existing["id"])) if is_default else []
-            await arc.relay.save_many(_TABLE, [data, *patches], by=by)
+            await arc.relay.save_many(_TABLE, [data, *patches])
             return _present(data, email)
-        saved = await arc.relay.save(_TABLE, data, by=by)
+        saved = await arc.relay.save(_TABLE, data)
     except ValidationError as exc:
         _throw_save_error(exc, name=name, scope=scope)
 
     # Two saves racing past the check above can both insert; whichever finds the table over its limit undoes its own.
     if len(await arc.relay.list(_TABLE, filters={"table": table, "owner": email}, fields=["id"], limit=_READ_LIMIT)) > MAX_VIEWS_PER_OWNER_AND_TABLE:
-        await arc.relay.delete(_TABLE, saved["id"], by=by)
+        await arc.relay.delete(_TABLE, saved["id"])
         arc.relay.throw(f"at most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table", status=409, code="too_many_views")
     if is_default:
         patches = await _other_default_patches(table, scope, email, str(saved["id"]))
         if patches:
-            await arc.relay.save_many(_TABLE, patches, by=by)
+            await arc.relay.save_many(_TABLE, patches)
     return _present({**data, "id": saved["id"]}, email)
 
 
@@ -225,7 +224,7 @@ async def set_default_view(table: str, view_id: str | None = None, identity=None
             arc.relay.throw("only one of your own personal views can be your default", status=400, code="bad_view")
         patches.append({"id": row["id"], "is_default": True})
     if patches:
-        await arc.relay.save_many(_TABLE, patches, by=email)
+        await arc.relay.save_many(_TABLE, patches)
     return {"ok": True, "default_id": view_id}
 
 
@@ -245,7 +244,7 @@ async def reorder_views(table: str, view_ids: list[str], identity=None) -> dict:
         arc.relay.throw("some views are not yours or do not exist", status=404, code="not_found")
     patches = [{"id": owned[v]["id"], "position": index} for index, v in enumerate(view_ids)]
     if patches:
-        await arc.relay.save_many(_TABLE, patches, by=email)
+        await arc.relay.save_many(_TABLE, patches)
     return {"ok": True}
 
 
@@ -254,5 +253,5 @@ async def delete_view(view_id: str, identity=None) -> dict:
     """Deletes a view the caller owns. Built-in views cannot be deleted."""
     email = _email(identity)
     row = await _owned_row(view_id, email)
-    await arc.relay.delete(_TABLE, row["id"], by=email)
+    await arc.relay.delete(_TABLE, row["id"])
     return {"ok": True}

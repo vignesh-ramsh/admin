@@ -7,7 +7,6 @@ delete of already-inactive rows, mirroring the CLI exactly."""
 
 import arc
 
-from admin._security import by_of
 from admin._owners import owners_of
 from admin._pagination import all_of, cursor_page, one_of
 
@@ -151,7 +150,7 @@ async def revoke_session(session_id: str, identity=None) -> dict:
         arc.relay.throw("no such session", status=404, code="not_found")
     if row["revoked_at"] is None:
         await arc.relay.save(
-            "_sessions", {"id": row["id"], "revoked_at": arc.tz.utcnow()}, by=by_of(identity)
+            "_sessions", {"id": row["id"], "revoked_at": arc.tz.utcnow()}
         )
         await arc.authn.invalidate_session_cache(row["token_hash"])
     return {"ok": True}
@@ -195,7 +194,6 @@ async def end_sessions_by_filter(
     )
     owners = await owners_of([r["user"] for r in rows])
     me = (getattr(identity, "email", None) or "").lower()
-    by = by_of(identity)
     changed = 0
     skipped = {"yourself": 0, "failed": 0}
     first_error: str | None = None
@@ -204,7 +202,7 @@ async def end_sessions_by_filter(
             skipped["yourself"] += 1
             continue
         try:
-            await arc.relay.save("_sessions", {"id": r["id"], "revoked_at": arc.tz.utcnow()}, by=by)
+            await arc.relay.save("_sessions", {"id": r["id"], "revoked_at": arc.tz.utcnow()})
             await arc.authn.invalidate_session_cache(r["token_hash"])
         except Exception as exc:  # one session's failure must not stop the rest of the chunk
             skipped["failed"] += 1
@@ -220,16 +218,15 @@ async def clear_sessions(email: str | None = None, all_users: bool = False, iden
     clear-sessions already enforce."""
     if not email and not all_users:
         arc.relay.throw("must specify either email or all_users=true", code="scope_required")
-    by = by_of(identity)
     # One UPDATE either way (not one save per session): "all_users=True" means EVERY active session,
     # and `revoked` is how many of them were still live.
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
         if user is None:
             arc.relay.throw("no such user", status=404, code="not_found")
-        revoked = await arc.authn.revoke_user_sessions(user["id"], by=by)
+        revoked = await arc.authn.revoke_user_sessions(user["id"])
     else:
-        revoked = await arc.authn.revoke_all_sessions(by=by)
+        revoked = await arc.authn.revoke_all_sessions()
     return {"ok": True, "revoked": revoked}
 
 

@@ -192,7 +192,6 @@ async def _run_export_job(job_id: str) -> None:
             filename=f"{job['table']}_export.{format_}",
             content_type=_CONTENT_TYPE[format_],
             private=True,
-            by=job.get("created_by"),
         )
         await arc.relay.save(
             JOB_TABLE,

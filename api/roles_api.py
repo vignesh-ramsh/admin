@@ -11,7 +11,6 @@ regardless of which plugin calls arc.relay.save("_users", ...)."""
 import arc
 from pgdb.validation import ValidationError
 
-from admin._security import by_of
 from admin._pagination import cursor_page
 
 
@@ -57,7 +56,7 @@ async def create_role(name: str, description: str | None = None, identity=None) 
         arc.relay.throw(f"A role named {name} already exists.", status=409, code="role_exists")
     try:
         return await arc.relay.save(
-            "_roles", {"name": name, "description": description}, by=by_of(identity)
+            "_roles", {"name": name, "description": description}
         )
     except ValidationError as exc:
         arc.relay.throw(str(exc), status=400, code="invalid_role")
@@ -76,7 +75,7 @@ async def update_role(name: str, description: str | None = None, identity=None) 
     if role is None:
         arc.relay.throw("no such role", status=404, code="not_found")
     return await arc.relay.save(
-        "_roles", {"id": role["id"], "description": description}, by=by_of(identity)
+        "_roles", {"id": role["id"], "description": description}
     )
 
 
@@ -92,7 +91,7 @@ async def set_role_mfa_required(name: str, enable_mfa: bool, identity=None) -> d
     role = await arc.relay.get("_roles", {"name": name}, ["id"])
     if role is None:
         arc.relay.throw("no such role", status=404, code="not_found")
-    await arc.relay.save("_roles", {"id": role["id"], "enable_mfa": enable_mfa}, by=by_of(identity))
+    await arc.relay.save("_roles", {"id": role["id"], "enable_mfa": enable_mfa})
     return {"ok": True, "enable_mfa": enable_mfa}
 
 
@@ -104,7 +103,6 @@ async def delete_role(name: str, identity=None) -> dict:
     if role is None:
         arc.relay.throw("no such role", status=404, code="not_found")
 
-    by = by_of(identity)
     # Correctness-critical, not just a listing: EVERY user with this role
     # must be found and updated, or deleting a role would silently leave
     # it dangling on any user past DEFAULT_LIST_LIMIT.
@@ -112,7 +110,7 @@ async def delete_role(name: str, identity=None) -> dict:
     affected = [u for u in users if name in (u.get("has_roles") or [])]
     for u in affected:
         remaining = [r for r in (u["has_roles"] or []) if r != name]
-        await arc.relay.save("_users", {"id": u["id"], "has_roles": remaining}, by=by)
+        await arc.relay.save("_users", {"id": u["id"], "has_roles": remaining})
 
-    await arc.relay.delete("_roles", role["id"], by=by)
+    await arc.relay.delete("_roles", role["id"])
     return {"ok": True, "users_updated": len(affected)}

@@ -119,7 +119,7 @@ async def set_setting(
             key,
             value,
             secret=False,
-            updated_by=arc.relay.context().user,
+            updated_by=arc.relay.actor(),
             type=value_type,
             description=description,
         )
@@ -142,7 +142,7 @@ async def set_setting_description(key: str, description: str) -> dict:
     if key not in arc.settings.list_all():
         arc.relay.throw(f"there is no setting '{key}'", status=404, code="no_such_key")
     try:
-        arc.settings.set_description(key, description, by=arc.relay.context().user)
+        arc.settings.set_description(key, description, by=arc.relay.actor())
     except arc.settings.SettingsError as exc:
         arc.relay.throw(str(exc), status=400, code="bad_description")
     return {"key": key, **arc.settings.list_all()[key]}

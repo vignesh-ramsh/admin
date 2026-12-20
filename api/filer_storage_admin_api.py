@@ -15,7 +15,6 @@ one by one. The rules, kept by the `FilerStorage` hooks (so they hold for every 
 from __future__ import annotations
 
 import arc
-from admin._security import by_of
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -44,7 +43,7 @@ async def save_filer_storage(values: dict, identity=None) -> dict:
     if existing is not None:
         payload["id"] = existing["id"]
     # once committed, hooks/FilerStorage.py reads the storages again here and tells the other processes
-    row = await arc.relay.save("filerstorage", payload, by=by_of(identity))
+    row = await arc.relay.save("filerstorage", payload)
     return {"title": row["title"], "created": existing is None}
 
 
@@ -59,7 +58,7 @@ async def delete_filer_storage(title: str, identity=None) -> dict:
     row = await arc.relay.get("filerstorage", {"title": title}, ["id"])
     if row is None:
         arc.relay.throw(f"There is no saved storage '{title}'.", status=404, code="storage_not_found")
-    await arc.relay.delete("filerstorage", row["id"], by=by_of(identity))  # the hook reads the storages again
+    await arc.relay.delete("filerstorage", row["id"])  # the hook reads the storages again
     return {"deleted": title}
 
 
@@ -82,5 +81,5 @@ async def set_default_filer_storage(title: str) -> dict:
     from filer import storages
 
     await storages.upload_target(title)  # refuses an unknown one, or one with uploads stopped
-    arc.settings.set("filer_default_storage", title, updated_by=arc.relay.context().user)
+    arc.settings.set("filer_default_storage", title, updated_by=arc.relay.actor())
     return {"default": title}

@@ -22,7 +22,7 @@ from admin._dataops import friendly as _friendly
 from admin._dataops import require_not_protected as _require_not_protected
 from admin._dataops import schema_or_throw as _schema_or_throw
 from admin._dataops import trash_ids_for as _trash_ids_for
-from admin._security import by_of, redact_row
+from admin._security import redact_row
 from admin._pagination import COUNT_CAP, _renumber, all_of, clamp_total, cursor_page, split_id_sets
 
 #: Data Browser's own list-view column cap (format.ts's listColumns(schema, max=6))
@@ -254,7 +254,7 @@ async def save_row(table: str, data: dict, identity=None) -> dict:
     except CoercionError as exc:
         throw_coercion(exc)
     try:
-        return await arc.relay.save(table, data, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
+        return await arc.relay.save(table, data)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
 
@@ -291,7 +291,7 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
         arc.relay.throw(f"'{table}': ids must be valid UUIDs", status=400, code="bad_id")
     try:
         rows = await arc.relay.save_many(
-            table, [{**patch, "id": i} for i in uuids], by=by_of(identity)  # type: ignore  # dynamic table by design — module docstring
+            table, [{**patch, "id": i} for i in uuids]  # type: ignore  # dynamic table by design — module docstring
         )
     except _READ_ERRORS as exc:
         _friendly(exc)
@@ -302,7 +302,7 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
 async def delete_row(table: str, id: str, identity=None) -> dict:
     _require_not_protected(table)
     try:
-        await arc.relay.delete(table, id, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
+        await arc.relay.delete(table, id)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
     return {"ok": True, "trash_ids": await _trash_ids_for(table, [id])}
@@ -312,7 +312,7 @@ async def delete_row(table: str, id: str, identity=None) -> dict:
 async def delete_rows(table: str, ids: list[str], identity=None) -> dict:
     _require_not_protected(table)
     try:
-        await arc.relay.delete_many(table, ids, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
+        await arc.relay.delete_many(table, ids)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
     return {"ok": True, "count": len(ids), "trash_ids": await _trash_ids_for(table, ids)}
@@ -346,7 +346,7 @@ async def save_rows_bulk_by_filter(
     if not ids:
         return {"ok": True, "count": 0, "rows": []}
     try:
-        rows = await arc.relay.save_many(table, [{**patch, "id": i} for i in ids], by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
+        rows = await arc.relay.save_many(table, [{**patch, "id": i} for i in ids])  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
     return {"ok": True, "count": len(rows), "rows": [redact_row(r) for r in rows]}
@@ -371,7 +371,7 @@ async def delete_rows_by_filter(table: str, filters: dict | None, search: list[s
     if not ids:
         return {"ok": True, "count": 0}
     try:
-        await arc.relay.delete_many(table, ids, by=by_of(identity))  # type: ignore  # dynamic table by design — module docstring
+        await arc.relay.delete_many(table, ids)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
     return {"ok": True, "count": len(ids), "trash_ids": await _trash_ids_for(table, ids)}

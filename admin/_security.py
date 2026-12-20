@@ -89,10 +89,7 @@ def has_roles_subset(candidate: list[str] | None, allowed: list[str] | None) -> 
 
 
 def by_of(identity: Any) -> str | None:
-    """identity.email (authn/authn/__init__.py's Identity) as
-    arc.relay.save/delete's `by` — created_by/updated_by columns store the
-    acting user's EMAIL (system-level decision, 2026-07-17), so a row's
-    provenance is readable without joining any users table. Every admin
-    whitelisted function passes `by=by_of(identity)` through to its
-    arc.relay call."""
+    """identity.email (authn/authn/__init__.py's Identity), or None. Who did a write is no longer
+    passed to relay (it records arc.relay.actor() itself); this is only for code that needs the
+    caller's e-mail for its own purposes, such as owning a saved view."""
     return identity.email if identity is not None else None

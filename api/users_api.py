@@ -9,9 +9,9 @@ hook, has_roles-exists validate hook, and username validate hook
 (authn/hooks/_users.py) — those are registered against the TABLE at
 authn's own boot time, so they run regardless of which plugin calls
 arc.relay.save("_users", ...). Password hashing/strength live in
-admin/_security.py, alongside by_of() — the identity -> `by=` attribution
-helper every write below uses so created_by/updated_by (and, via authn's
-own audit trigger, _audit_authn.changed_by) are populated instead of NULL.
+admin/_security.py. created_by/updated_by (and, via authn's own audit
+trigger, _audit_authn.changed_by) are filled in by relay itself from the
+signed-in caller — no write here names who did it.
 
 REQUIRES authn's _users/_roles/_sessions/_access_keys to have been
 migrated with the created_by/updated_by columns added in this same
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 import arc
 from pgdb.validation import ValidationError
 
-from admin._security import PasswordTooLongError, by_of, check_password_strength
+from admin._security import PasswordTooLongError, check_password_strength
 from admin._pagination import cursor_page
 
 # Matches authn's own SUPERUSER_ROLE_NAME constant exactly (authn/authn/__init__.py)
@@ -294,7 +294,6 @@ async def create_user(
             await arc.relay.save(
                 "_roles",
                 {"name": SUPERUSER_ROLE_NAME, "description": "Bypasses all role checks."},
-                by=by_of(identity),
             )
         if SUPERUSER_ROLE_NAME not in roles:
             roles.append(SUPERUSER_ROLE_NAME)
@@ -352,7 +351,7 @@ async def create_user(
         # Left out when not given, so the column's own default (3) applies; an explicit None would store "unlimited".
         if max_sessions is not None:
             row["max_sessions"] = max_sessions
-        user = await arc.relay.save("_users", row, by=by_of(identity))
+        user = await arc.relay.save("_users", row)
     except ValidationError as exc:
         arc.relay.throw(str(exc), status=400, code="invalid_user")
 
@@ -414,7 +413,7 @@ async def update_profile(
         update["max_sessions"] = max_sessions
 
     try:
-        await arc.relay.save("_users", update, by=by_of(identity))
+        await arc.relay.save("_users", update)
     except ValidationError as exc:
         arc.relay.throw(str(exc), status=400, code="invalid_profile")
     return {"ok": True}
@@ -451,14 +450,13 @@ async def _apply_status(user: dict, status: str, locked_until: str | None, ident
             update["locked_until"] = (
                 parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
             )
-    by = by_of(identity)
-    await arc.relay.save("_users", update, by=by)
+    await arc.relay.save("_users", update)
     if status == "Active":
         # And the sign-in page's per-name attempt counters, or the person could still be turned
         # away by name for the rest of that lock after being unlocked here.
         await arc.authn.clear_login_failures(await arc.relay.get("_users", user["id"], ["email", "username"]) or {})
     # An account that may not sign in has no business keeping the sessions it already has.
-    return await arc.authn.revoke_user_sessions(user["id"], by=by) if status != "Active" else 0
+    return await arc.authn.revoke_user_sessions(user["id"]) if status != "Active" else 0
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -536,7 +534,7 @@ async def bulk_users_by_filter(
             continue
         try:
             if action == "sign_out":
-                ended = await arc.authn.revoke_user_sessions(user["id"], by=by_of(identity))
+                ended = await arc.authn.revoke_user_sessions(user["id"])
             else:
                 ended = await _apply_status(user, action, None, identity)
         except Exception as exc:  # one user's refusal must not stop the rest of the chunk
@@ -565,7 +563,7 @@ async def add_role(email: str, role: str, identity=None) -> dict:
     current = list(user.get("has_roles") or [])
     if role not in current:  # idempotent, same as the CLI
         current.append(role)
-        await arc.relay.save("_users", {"id": user["id"], "has_roles": current}, by=by_of(identity))
+        await arc.relay.save("_users", {"id": user["id"], "has_roles": current})
     return {"ok": True, "has_roles": current}
 
 
@@ -582,7 +580,7 @@ async def remove_role(email: str, role: str, identity=None) -> dict:
             await _guard_last_superuser(user["id"], why="Can't remove Superuser")
     current = [r for r in before if r != role]
     if current != before:  # idempotent, same as the CLI
-        await arc.relay.save("_users", {"id": user["id"], "has_roles": current}, by=by_of(identity))
+        await arc.relay.save("_users", {"id": user["id"], "has_roles": current})
     return {"ok": True, "has_roles": current}
 
 
@@ -603,7 +601,6 @@ async def set_password(email: str, password: str, identity=None) -> dict:
     except ValueError as exc:
         arc.relay.throw(str(exc), status=400, code="weak_password")
 
-    by = by_of(identity)
     password_hash = await arc.authn.hash_password(password)
     await arc.relay.save(
         "_users",
@@ -613,14 +610,13 @@ async def set_password(email: str, password: str, identity=None) -> dict:
             "failed_login_count": 0,
             "locked_until": None,
         },
-        by=by,
     )
     await arc.authn.clear_login_failures(user)
 
     # An admin-assisted reset is exactly the moment an old, possibly-
     # compromised session shouldn't keep working — same reasoning authn's
     # own CLI set-password already documents.
-    revoked = await arc.authn.revoke_user_sessions(user["id"], by=by)
+    revoked = await arc.authn.revoke_user_sessions(user["id"])
     return {"ok": True, "sessions_revoked": revoked}
 
 
@@ -638,7 +634,7 @@ async def set_user_mfa_required(email: str, enable_mfa: bool, identity=None) -> 
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
     if user is None:
         arc.relay.throw("no such user", status=404, code="not_found")
-    await arc.relay.save("_users", {"id": user["id"], "enable_mfa": enable_mfa}, by=by_of(identity))
+    await arc.relay.save("_users", {"id": user["id"], "enable_mfa": enable_mfa})
     return {"ok": True, "enable_mfa": enable_mfa}
 
 
@@ -666,7 +662,6 @@ async def rotate_signing_key(email: str, terminate_sessions: bool = False, ident
     if user["signing_public_key"] is None:
         arc.relay.throw("this user has no signing key to rotate", status=400, code="no_signing_key")
 
-    by = by_of(identity)
-    await arc.relay.save("_users", {"id": user["id"], "signing_public_key": None}, by=by)
-    revoked = await arc.authn.revoke_user_sessions(user["id"], by=by) if terminate_sessions else 0
+    await arc.relay.save("_users", {"id": user["id"], "signing_public_key": None})
+    revoked = await arc.authn.revoke_user_sessions(user["id"]) if terminate_sessions else 0
     return {"ok": True, "sessions_revoked": revoked}
