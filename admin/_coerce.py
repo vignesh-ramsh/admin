@@ -16,7 +16,7 @@ every other caller's contract untouched.
 
 Deliberately narrow: only the types where a JSON value can't already be
 the right Python object (a UUID column is checked here too, so a malformed
-one is a 400 naming the field). STRING/TEXT/EMAIL/PHONE/SELECT are already
+one is a 422 naming the field). STRING/TEXT/EMAIL/PHONE/SELECT are already
 strings; REFERENCE is left alone (a str is accepted for both the default
 UUID case and a text natural-key target_field — an INT-typed target_field
 would need the cross-schema resolution pgdb.migrate.resolve_ref_columns
@@ -38,21 +38,37 @@ _LIST_OPS = frozenset({"in", "not_in", "range"})
 
 _TRUEISH = frozenset({"1", "true", "yes", "on", "t", "y"})
 
+#: What a column type asks for, in the words pgdb.validation uses for the same refusal.
+_WANTED = {
+    "INT": "a valid whole number",
+    "BIGINT": "a valid whole number",
+    "FLOAT": "a valid number",
+    "DECIMAL": "a valid number",
+    "DATE": "a valid date",
+    "TIME": "a valid time",
+    "DATETIME": "a valid date and time",
+    "UUID": "a valid ID",
+    "JSON": "valid JSON",
+}
+
 
 class CoercionError(ValueError):
-    """`str(exc)` shows the value (for an import's row report); `public_message` does not."""
+    """`str(exc)` shows the value (for an import's row report); `public_message` does not. An HTTP caller
+    gets the same answer pgdb gives for a value a column cannot hold."""
 
-    def __init__(self, message: str, *, field: str | None = None, expected: str | None = None) -> None:
+    def __init__(self, message: str, *, public: str, field: str) -> None:
         super().__init__(message)
-        name = f" for {field[:64]!r}" if field else ""
-        wanted = f": expected a valid {expected}" if expected else ""
-        self.public_message = f"Invalid value{name}{wanted}."
-        self.http_status, self.http_code = 400, "bad_value"
+        self.public_message = public
+        self.http_status, self.http_code = 422, "invalid_value"
+        self.http_extra = {"field": field}
 
 
-def _fail(field_name: str, value: Any, expected: str) -> None:
+def _fail(field_name: str, value: Any, field_type: str) -> None:
+    wanted = _WANTED.get(field_type, "a valid value")
     raise CoercionError(
-        f"'{field_name}': {value!r} is not a valid {expected}", field=field_name, expected=expected
+        f"'{field_name}': {value!r} is not {wanted}",
+        public=f"'{field_name[:64]}' is not {wanted}.",
+        field=field_name,
     )
 
 
@@ -88,7 +104,7 @@ def coerce_value(field: Any, value: Any) -> Any:
         if t == "DATETIME":
             return _to_datetime(value)
         if t == "UUID":
-            # A UUID column that is not a reference: a malformed one is a bad value here (400, with the field's
+            # A UUID column that is not a reference: a malformed one is a bad value here (422, with the field's
             # name), not an error from the database.
             return value if isinstance(value, UUID) else UUID(str(value).strip())
         if t == "JSON":
@@ -97,7 +113,7 @@ def coerce_value(field: Any, value: Any) -> Any:
             # object. Parse it here so it lands as real structured data.
             return json.loads(value) if isinstance(value, str) else value
     except (ValueError, TypeError, InvalidOperation):
-        _fail(field.name, value, t.lower())
+        _fail(field.name, value, t)
     return value
 
 
@@ -159,4 +175,4 @@ def coerce_filters(schema: Any, filters: dict | None) -> dict | None:
 
 
 def throw_coercion(exc: CoercionError) -> None:
-    arc.relay.throw(exc.public_message, status=400, code="bad_value")
+    arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code, extra=exc.http_extra)
