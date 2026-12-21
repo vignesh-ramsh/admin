@@ -50,12 +50,12 @@ async def preview_schema_impact(table: str, content: dict, patch_removed: list[s
     schema = schema_or_throw(table)
     draft_fields = content.get("fields") if isinstance(content, dict) else None
     if not isinstance(draft_fields, list) or len(draft_fields) > _MAX_DRAFT_FIELDS:
-        arc.relay.throw("content.fields must be a list of fields", status=400, code="bad_schema")
+        arc.relay.throw("content.fields must be a list of fields.", status=400, code="bad_schema")
     # Layout breaks (pgdb.model.is_break) are not fields: they change nothing in the table.
     draft_fields = [f for f in draft_fields if not (isinstance(f, dict) and "break" in f)]
     groups = content.get("unique_together") or []
     if not isinstance(groups, list) or len(groups) > _MAX_DRAFT_GROUPS:
-        arc.relay.throw("content.unique_together must be a list", status=400, code="bad_schema")
+        arc.relay.throw("content.unique_together must be a list.", status=400, code="bad_schema")
 
     registry = await arc.relay.sql(
         'SELECT id, name, type, length, precision, scale, reqd, "unique", ref_table, options '

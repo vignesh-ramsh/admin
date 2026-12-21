@@ -58,6 +58,12 @@ MAX_LIMIT = 500
 
 
 class PaginationError(ValueError):
+    """`str(exc)` is for the log; the caller is told `public_message` (see gateway.errors)."""
+
+    def __init__(self, message: str, *, public: str = "Invalid cursor.", code: str = "bad_cursor") -> None:
+        super().__init__(message)
+        self.public_message, self.http_status, self.http_code = public, 400, code
+
     pass
 
 
@@ -244,7 +250,11 @@ async def cursor_page(
     sort_col, desc = order_by
     columns = schema.columns_by_name
     if sort_col not in columns:
-        raise PaginationError(f"unknown sort column '{sort_col}' on table '{table}'")
+        raise PaginationError(
+            f"unknown sort column '{sort_col}' on table '{table}'",
+            public=f"Unknown column {sort_col[:64]!r}.",
+            code="invalid_query",
+        )
     # `fields` is interpolated straight into the SELECT column list below
     # (quoted identifiers, never a parameter) — validated here for the
     # same reason relay.query.build_select validates its own `fields`:
@@ -253,7 +263,11 @@ async def cursor_page(
     # can actually check it against the schema.
     unknown = [f for f in fields if f not in columns]
     if unknown:
-        raise PaginationError(f"unknown field(s) {unknown} on table '{table}'")
+        raise PaginationError(
+            f"unknown field(s) {unknown} on table '{table}'",
+            public=f"Unknown column {', '.join(repr(str(f)[:64]) for f in unknown)}.",
+            code="invalid_query",
+        )
     pk = _pk_name(schema)
     ref_columns = arc.pgdb.ref_columns()
     limit = max(1, min(int(limit), MAX_LIMIT))

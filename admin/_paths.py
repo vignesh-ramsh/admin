@@ -53,7 +53,7 @@ def require_known_plugin(plugin: str) -> None:
     exist under plugins/". Every write-capable admin endpoint checks this
     before touching disk."""
     if plugin not in arc.admin.list_installed_plugins():
-        arc.relay.throw(f"no such installed plugin: '{plugin}'", status=404, code="unknown_plugin")
+        arc.relay.throw(f"No such installed plugin: '{plugin}'.", status=404, code="not_found")
 
 
 def require_plugin_dir(plugin: str) -> Path:
@@ -64,9 +64,9 @@ def require_plugin_dir(plugin: str) -> Path:
     directory = plugin_dir(plugin)
     if not directory.is_dir():
         arc.relay.throw(
-            f"plugin '{plugin}' has no directory at the expected location "
+            f"Plugin '{plugin}' has no directory at the expected location "
             f"({directory}) — cannot determine where to write its schema/patch "
-            f"files",
+            f"files.",
             status=409,
             code="unconventional_plugin_layout",
         )
@@ -98,13 +98,13 @@ def schema_file_path(plugin: str, name: str, *, kind: str) -> Path:
     name = (name or "").strip()
     if not name or any(ch in name for ch in ("/", "\\", "\x00")):
         arc.relay.throw(
-            f"invalid file name {name!r} — must be non-empty and contain no "
-            f"path separators",
+            f"Invalid file name {name!r} — must be non-empty and contain no "
+            f"path separators.",
             status=400,
             code="invalid_name",
         )
     base = (directory / kind).resolve()
     path = (base / f"{name}.json").resolve()
     if path.parent != base:
-        arc.relay.throw(f"invalid file name {name!r}", status=400, code="invalid_name")
+        arc.relay.throw(f"Invalid file name {name!r}.", status=400, code="invalid_name")
     return path

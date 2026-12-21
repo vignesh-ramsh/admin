@@ -59,7 +59,7 @@ async def create_role(name: str, description: str | None = None, identity=None) 
             "_roles", {"name": name, "description": description}
         )
     except ValidationError as exc:
-        arc.relay.throw(str(exc), status=400, code="invalid_role")
+        arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -73,7 +73,7 @@ async def update_role(name: str, description: str | None = None, identity=None) 
     more)."""
     role = await arc.relay.get("_roles", {"name": name}, ["id"])
     if role is None:
-        arc.relay.throw("no such role", status=404, code="not_found")
+        arc.relay.throw("Role not found.", status=404, code="not_found")
     return await arc.relay.save(
         "_roles", {"id": role["id"], "description": description}
     )
@@ -90,7 +90,7 @@ async def set_role_mfa_required(name: str, enable_mfa: bool, identity=None) -> d
     general-purpose update."""
     role = await arc.relay.get("_roles", {"name": name}, ["id"])
     if role is None:
-        arc.relay.throw("no such role", status=404, code="not_found")
+        arc.relay.throw("Role not found.", status=404, code="not_found")
     await arc.relay.save("_roles", {"id": role["id"], "enable_mfa": enable_mfa})
     return {"ok": True, "enable_mfa": enable_mfa}
 
@@ -101,7 +101,7 @@ async def delete_role(name: str, identity=None) -> dict:
         arc.relay.throw("The Superuser role is built in and can't be deleted.", status=400, code="built_in_role")
     role = await arc.relay.get("_roles", {"name": name}, ["id"])
     if role is None:
-        arc.relay.throw("no such role", status=404, code="not_found")
+        arc.relay.throw("Role not found.", status=404, code="not_found")
 
     # Correctness-critical, not just a listing: EVERY user with this role
     # must be found and updated, or deleting a role would silently leave

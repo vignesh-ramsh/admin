@@ -57,7 +57,7 @@ async def delete_filer_storage(title: str, identity=None) -> dict:
         arc.relay.throw("'local' is built in and can't be deleted.", code="storage_built_in")
     row = await arc.relay.get("filerstorage", {"title": title}, ["id"])
     if row is None:
-        arc.relay.throw(f"There is no saved storage '{title}'.", status=404, code="storage_not_found")
+        arc.relay.throw(f"There is no saved storage '{title}'.", status=404, code="not_found")
     await arc.relay.delete("filerstorage", row["id"])  # the hook reads the storages again
     return {"deleted": title}
 
@@ -71,7 +71,7 @@ async def test_filer_storage(title: str) -> dict:
     try:
         storage = await storages.provider(title)
     except storages.UnknownStorage:
-        arc.relay.throw(f"There is no storage '{title}'.", status=404, code="storage_not_found")
+        arc.relay.throw(f"There is no storage '{title}'.", status=404, code="not_found")
     return await storage.check()
 
 

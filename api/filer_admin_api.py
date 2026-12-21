@@ -133,7 +133,7 @@ async def set_filer_settings(values: dict) -> dict:
         if key in _FILER_SETTINGS and raw is not None and arc.settings.is_operator_only(key):
             if str(raw).strip() != str(arc.settings.get(key) or ""):
                 arc.relay.throw(
-                    f"'{key}' can only be changed on the server, with `arc settings set {key} <value>`",
+                    f"'{key}' can only be changed on the server, with `arc settings set {key} <value>`.",
                     status=403,
                     code="operator_only",
                 )
@@ -228,7 +228,7 @@ async def list_filer_files(
         )
     if kind:
         if kind not in _KIND_WHERE:
-            arc.relay.throw(f"kind must be one of {', '.join(_KIND_WHERE)}", code="invalid_kind")
+            arc.relay.throw(f"Kind must be one of {', '.join(_KIND_WHERE)}.", code="invalid_kind")
         parts.append((_KIND_WHERE[kind], []))
     if _as_bool(hide_deleted) and not status:
         parts.append(("status <> 'deleted'", []))
@@ -297,7 +297,7 @@ async def get_filer_file_url(file_id: str) -> dict:
             "infected": "The scanner flagged it, so it is never served.",
             "deleted": "It was deleted.",
         }.get(row["status"], "It is not ready yet.")
-        arc.relay.throw(f"This file can't be opened. {why}", status=409, code="not_servable")
+        arc.relay.throw(f"This file can't be opened. {why}.", status=409, code="not_servable")
     url = await arc.filer.sign_url(file_id)
     return {
         "url": url,

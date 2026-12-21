@@ -31,7 +31,7 @@ def _state_clause(state: str | None) -> tuple[str, list]:
     if not state:
         return "", []
     if state not in _STATES:
-        arc.relay.throw(f"state must be one of {', '.join(_STATES)}", code="bad_state")
+        arc.relay.throw(f"State must be one of {', '.join(_STATES)}.", code="bad_state")
     now = arc.tz.utcnow()
     if state == "revoked":
         return "revoked_at IS NOT NULL", []
@@ -101,7 +101,7 @@ async def list_access_keys(
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
         if user is None:
-            arc.relay.throw("no such user", status=404, code="not_found")
+            arc.relay.throw("User not found.", status=404, code="not_found")
         filters = {"user": user["id"]}
 
     extra_where, extra_params = "", []
@@ -157,18 +157,18 @@ async def create_access_key(
 ) -> dict:
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "has_roles"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     scopes = list(scopes or [])
 
     if "Superuser" in scopes or "*" in scopes:
         arc.relay.throw(
-            "access key scopes may never include Superuser or '*'",
+            "Access key scopes may never include Superuser or '*'.",
             status=400,
             code="scope_forbidden",
         )
     if not has_roles_subset(scopes, user.get("has_roles")):
         arc.relay.throw(
-            "scopes must be a subset of the user's has_roles", status=400, code="invalid_scopes"
+            "Scopes must be a subset of the user's has_roles.", status=400, code="invalid_scopes"
         )
 
     raw_key, prefix, key_hash = new_access_key()
@@ -189,7 +189,7 @@ async def create_access_key(
         # key_prefix/key_hash are both unique, generated from 32 random
         # bytes — a collision is astronomically unlikely, but if it ever
         # happens the caller should get a clean "try again", not a raw 500.
-        arc.relay.throw(str(exc), status=409, code="key_collision")
+        arc.relay.throw("Could not create the access key. Try again.", status=409, code="key_collision")
     # Shown exactly once — only the hash is ever persisted or logged again.
     return {"key": raw_key, "key_prefix": prefix, "id": str(row["id"])}
 
@@ -200,7 +200,7 @@ async def revoke_access_key(key_prefix: str, identity=None) -> dict:
         "_access_keys", {"key_prefix": key_prefix}, ["id", "revoked_at", "key_prefix"]
     )
     if row is None:
-        arc.relay.throw("no such access key", status=404, code="not_found")
+        arc.relay.throw("Access key not found.", status=404, code="not_found")
     if row["revoked_at"] is None:
         await arc.relay.save(
             "_access_keys", {"id": row["id"], "revoked_at": arc.tz.utcnow()}
@@ -214,12 +214,12 @@ async def clear_access_keys(
     email: str | None = None, all_users: bool = False, identity=None
 ) -> dict:
     if not email and not all_users:
-        arc.relay.throw("must specify either email or all_users=true", code="scope_required")
+        arc.relay.throw("Must specify either email or all_users=true.", code="scope_required")
     filters = {"revoked_at": {"is_null": True}}
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
         if user is None:
-            arc.relay.throw("no such user", status=404, code="not_found")
+            arc.relay.throw("User not found.", status=404, code="not_found")
         filters["user"] = user["id"]
     # Correctness-critical: "all_users=True" means revoke EVERY active key —
     # under-fetching here would silently leave some keys still valid.

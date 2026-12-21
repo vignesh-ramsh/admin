@@ -110,7 +110,7 @@ async def get_job_run(run_id: str) -> dict:
     """One execution, with every column (traceback, payload, worker, lease)."""
     rows = await arc.relay.list("_job_log", fields=arc.relay.all_columns("_job_log"), filters={"id": run_id}, limit=1)
     if not rows:
-        arc.relay.throw("no such run", status=404, code="not_found")
+        arc.relay.throw("Run not found.", status=404, code="not_found")
     return rows[0]
 
 

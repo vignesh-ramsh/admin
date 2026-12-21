@@ -93,7 +93,7 @@ async def set_setting(
     A value that is not of the key's type is refused with 400, and a refused call writes nothing."""
     key = key.strip()
     if not key:
-        arc.relay.throw("key is required", code="bad_key")
+        arc.relay.throw("Key is required.", code="bad_key")
     if secret:
         arc.relay.throw(_SECRET_CLI_ONLY.format(key=key), status=403, code="secret_cli_only")
     _refuse_secret(key)
@@ -140,7 +140,7 @@ async def set_setting_description(key: str, description: str) -> dict:
     characters. A secret is refused with 403. Returns the key's refreshed entry."""
     _refuse_secret(key)
     if key not in arc.settings.list_all():
-        arc.relay.throw(f"there is no setting '{key}'", status=404, code="no_such_key")
+        arc.relay.throw(f"There is no setting '{key}'.", status=404, code="not_found")
     try:
         arc.settings.set_description(key, description, by=arc.relay.actor())
     except arc.settings.SettingsError as exc:
@@ -155,7 +155,7 @@ async def reset_setting_description(key: str) -> dict:
     nothing left to show."""
     _refuse_secret(key)
     if key not in arc.settings.list_all():
-        arc.relay.throw(f"there is no setting '{key}'", status=404, code="no_such_key")
+        arc.relay.throw(f"There is no setting '{key}'.", status=404, code="not_found")
     try:
         arc.settings.reset_description(key)
     except arc.settings.SettingsError as exc:
@@ -173,7 +173,7 @@ async def clear_setting(key: str) -> dict:
     key = key.strip()
     _refuse_secret(key)
     if key not in arc.settings.list_all():
-        arc.relay.throw(f"there is no setting '{key}'", status=404, code="no_such_key")
+        arc.relay.throw(f"There is no setting '{key}'.", status=404, code="not_found")
     try:
         cleared = arc.settings.delete(key)
     except arc.settings.OperatorOnlyError as exc:

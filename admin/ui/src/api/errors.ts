@@ -15,10 +15,15 @@ import { ApiError } from "./client";
 export const GENERIC_ERROR = "Something went wrong. Please try again.";
 export const SESSION_ERROR = "Your session has ended. Sign in again to continue.";
 
+/** The message followed by the request id, when the server gave one. */
+function withReference(message: string, error: unknown): string {
+  return error instanceof ApiError && error.requestId ? `${message} (Reference: ${error.requestId})` : message;
+}
+
 /** For a page or panel that could not load. Always the generic sentence. */
 export function loadError(error: unknown): string {
   console.error("[admin] request failed", error);
-  return error instanceof ApiError && error.status === 401 ? SESSION_ERROR : GENERIC_ERROR;
+  return error instanceof ApiError && error.status === 401 ? SESSION_ERROR : withReference(GENERIC_ERROR, error);
 }
 
 /** For something the person tried to do. Keeps the server's reason when the request itself was refused (4xx). */
@@ -26,7 +31,7 @@ export function actionError(error: unknown): string {
   console.error("[admin] request failed", error);
   if (error instanceof ApiError) {
     if (error.status === 401) return SESSION_ERROR;
-    if (error.status >= 400 && error.status < 500 && error.message) return error.message;
+    if (error.status >= 400 && error.status < 500 && error.message) return withReference(error.message, error);
   }
-  return GENERIC_ERROR;
+  return withReference(GENERIC_ERROR, error);
 }

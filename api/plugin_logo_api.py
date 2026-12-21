@@ -16,7 +16,7 @@ async def get_plugin_logo(plugin: str, v: int = 0):
     require_known_plugin(plugin)  # the name never reaches the filesystem unless it is an installed plugin
     logo = _plugin_meta.find_logo(plugin)
     if logo is None:
-        arc.relay.throw("this plugin has no logo", status=404, code="no_plugin_logo")
+        arc.relay.throw("This plugin has no logo.", status=404, code="not_found")
     return FileResponse(
         path=logo,
         media_type=_plugin_meta.LOGO_EXTENSIONS[logo.suffix.lower()],

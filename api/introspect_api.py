@@ -129,7 +129,7 @@ async def get_table_schema(table: str) -> dict:
     try:
         schema = arc.pgdb.schema(table)
     except SchemaError as exc:
-        arc.relay.throw(str(exc), status=404, code="unknown_table")
+        arc.relay.throw("Unknown table.", status=404, code="not_found")
     parent_tables = _parent_tables_by_stem().get(schema.source_path.stem, []) if schema.child else []
     # The plugins that patch this table, in plugin-name order, each with the fields it adds and its own layout
     # breaks. Row Details shows a patch's fields in its own tab (its tab breaks) or in the shared Addons tab.

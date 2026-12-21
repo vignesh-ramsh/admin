@@ -15,13 +15,16 @@ export class ApiError extends Error {
    *  sessions. Absent for every ordinary error; callers that don't know
    *  to look for a specific key just never see this at all. */
   details?: Record<string, unknown>;
+  /** The id the server logged this request under — shown with the error so it can be found. */
+  requestId?: string;
 
-  constructor(message: string, status: number, code?: string, details?: Record<string, unknown>) {
+  constructor(message: string, status: number, code?: string, details?: Record<string, unknown>, requestId?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.requestId = requestId;
   }
 }
 
@@ -29,16 +32,18 @@ async function parseError(res: Response): Promise<ApiError> {
   let message = `Request failed (${res.status})`;
   let code: string | undefined;
   let details: Record<string, unknown> | undefined;
+  let requestId = res.headers.get("x-request-id") ?? undefined;
   try {
     const body = await res.json();
     message = body.error || body.detail || message;
     code = body.code;
-    const { error: _error, code: _code, detail: _detail, ...rest } = body;
+    if (typeof body.request_id === "string") requestId = body.request_id;
+    const { error: _error, code: _code, detail: _detail, request_id: _requestId, ...rest } = body;
     if (Object.keys(rest).length > 0) details = rest;
   } catch {
     /* non-JSON body — keep the generic message */
   }
-  return new ApiError(message, res.status, code, details);
+  return new ApiError(message, res.status, code, details, requestId);
 }
 
 function csrfToken(): string | null {

@@ -80,7 +80,7 @@ def test_clearing_a_value_goes_back_to_the_default(monkeypatch):
     assert asyncio.run(api.clear_setting("authn_session_ttl_hours"))["cleared"] is False
 
 
-@pytest.mark.parametrize(("key", "status", "code"), [("filer_signing_secret", 403, "secret_cli_only"), ("relay_cors_origins", 403, "operator_only"), ("nope", 404, "no_such_key")])
+@pytest.mark.parametrize(("key", "status", "code"), [("filer_signing_secret", 403, "secret_cli_only"), ("relay_cors_origins", 403, "operator_only"), ("nope", 404, "not_found")])
 def test_clearing_refuses_what_it_must(monkeypatch, key, status, code):
     api = _load(monkeypatch)
     with pytest.raises(Thrown) as e:

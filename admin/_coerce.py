@@ -40,11 +40,20 @@ _TRUEISH = frozenset({"1", "true", "yes", "on", "t", "y"})
 
 
 class CoercionError(ValueError):
-    pass
+    """`str(exc)` shows the value (for an import's row report); `public_message` does not."""
+
+    def __init__(self, message: str, *, field: str | None = None, expected: str | None = None) -> None:
+        super().__init__(message)
+        name = f" for {field[:64]!r}" if field else ""
+        wanted = f": expected a valid {expected}" if expected else ""
+        self.public_message = f"Invalid value{name}{wanted}."
+        self.http_status, self.http_code = 400, "bad_value"
 
 
 def _fail(field_name: str, value: Any, expected: str) -> None:
-    raise CoercionError(f"'{field_name}': {value!r} is not a valid {expected}")
+    raise CoercionError(
+        f"'{field_name}': {value!r} is not a valid {expected}", field=field_name, expected=expected
+    )
 
 
 def coerce_value(field: Any, value: Any) -> Any:
@@ -150,4 +159,4 @@ def coerce_filters(schema: Any, filters: dict | None) -> dict | None:
 
 
 def throw_coercion(exc: CoercionError) -> None:
-    arc.relay.throw(str(exc), status=400, code="bad_value")
+    arc.relay.throw(exc.public_message, status=400, code="bad_value")

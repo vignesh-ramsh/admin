@@ -96,7 +96,7 @@ def _search_where(schema, search: list[str] | None) -> tuple[str, list]:
         return "", []
     if len(search) > _MAX_SEARCH_TERMS:
         arc.relay.throw(
-            f"search supports at most {_MAX_SEARCH_TERMS} terms, got {len(search)}.",
+            f"Search supports at most {_MAX_SEARCH_TERMS} terms, got {len(search)}.",
             status=400,
             code="too_many_search_terms",
         )
@@ -154,7 +154,7 @@ def _single_order_by(order_by: list[str] | None) -> tuple[str, bool]:
         return ("id", False)
     if len(order_by) > 1:
         arc.relay.throw(
-            "cursor pagination supports exactly one sort column at a time",
+            "Cursor pagination supports exactly one sort column at a time.",
             code="bad_order_by",
         )
     raw = order_by[0]
@@ -239,7 +239,7 @@ async def get_row(table: str, id: str) -> dict:
     except _READ_ERRORS as exc:
         _friendly(exc)
     if row is None:
-        arc.relay.throw("no such row", status=404, code="not_found")
+        arc.relay.throw("Record not found.", status=404, code="not_found")
     return redact_row(row)
 
 
@@ -271,7 +271,7 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
     _require_not_protected(table)
     schema = _schema_or_throw(table)
     if not ids:
-        arc.relay.throw("ids must be a non-empty list", code="empty_selection")
+        arc.relay.throw("Ids must be a non-empty list.", code="empty_selection")
     try:
         patch = coerce_row(schema, patch)
     except CoercionError as exc:
@@ -288,7 +288,7 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
         # `rows` below instead of raising.
         uuids = [UUID(i) for i in ids]
     except ValueError:
-        arc.relay.throw(f"'{table}': ids must be valid UUIDs", status=400, code="bad_id")
+        arc.relay.throw(f"'{table}': ids must be valid UUIDs.", status=400, code="bad_id")
     try:
         rows = await arc.relay.save_many(
             table, [{**patch, "id": i} for i in uuids]  # type: ignore  # dynamic table by design — module docstring

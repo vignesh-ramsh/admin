@@ -88,7 +88,7 @@ def _search_where(schema, search: list[str] | None) -> tuple[str, list]:
         return "", []
     if len(search) > _MAX_SEARCH_TERMS:
         arc.relay.throw(
-            f"search supports at most {_MAX_SEARCH_TERMS} terms, got {len(search)}.",
+            f"Search supports at most {_MAX_SEARCH_TERMS} terms, got {len(search)}.",
             status=400,
             code="too_many_search_terms",
         )

@@ -127,7 +127,7 @@ async def list_audit_entries(
     unique column, needs no tie-breaker either."""
     audit_table = _audit_table(plugin)
     if not await _table_exists(audit_table):
-        arc.relay.throw(f"plugin '{plugin}' has no audit trail", status=404, code="no_audit_table")
+        arc.relay.throw(f"Plugin '{plugin}' has no audit trail.", status=404, code="not_found")
 
     # limit arrives as a plain query-string string over GET/QUERY (relay's
     # kwarg merging never coerces beyond that) — same fix already applied
@@ -150,7 +150,7 @@ async def list_audit_entries(
         try:
             cursor_id, _ = decode_cursor(after)
         except PaginationError as exc:
-            arc.relay.throw(str(exc), status=400, code="bad_cursor")
+            arc.relay.throw(exc.public_message, status=400, code="bad_cursor")
         n = len(params)
         # DESC (newest first) — the tuple-comparison direction is `<`,
         # mirroring cursor_page's own op-per-direction convention. id

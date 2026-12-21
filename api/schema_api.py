@@ -124,15 +124,15 @@ def _validate_targets(candidate, stem: str) -> None:
                     f"A target is the schema FILE name, not the physical table name."
                 )
             arc.relay.throw(
-                f"field '{f.name}': target '{f.target}' does not match any schema file name{hint}",
+                f"Field '{f.name}': target '{f.target}' does not match any schema file name{hint}.",
                 status=400,
                 code="invalid_target",
             )
 
         if f.type == "TABLE" and not target.child:
             arc.relay.throw(
-                f"field '{f.name}': TABLE target '{f.target}' is not a child table — "
-                f'its schema must declare "child": true',
+                f"Field '{f.name}': TABLE target '{f.target}' is not a child table — "
+                f'its schema must declare "child": true.',
                 status=400,
                 code="invalid_target",
             )
@@ -142,9 +142,9 @@ def _validate_targets(candidate, stem: str) -> None:
             allowed = {pk} | {x.name for x in target.fields if x.unique and x.is_column()}
             if f.target_field not in allowed:
                 arc.relay.throw(
-                    f"field '{f.name}': target_field '{f.target_field}' is not unique on "
+                    f"Field '{f.name}': target_field '{f.target_field}' is not unique on "
                     f"'{f.target}' — Postgres can only reference a unique column. "
-                    f"Unique options: {sorted(allowed)}",
+                    f"Unique options: {sorted(allowed)}.",
                     status=400,
                     code="invalid_target_field",
                 )
@@ -169,9 +169,9 @@ def _validate_one_link_per_child(candidate, plugin: str, stem: str, *, is_patch:
     for f in candidate.child_fields():
         if f.target in seen:
             arc.relay.throw(
-                f"field '{f.name}': table '{candidate.table}' already has a Child table field for '{f.target}' "
+                f"Field '{f.name}': table '{candidate.table}' already has a Child table field for '{f.target}' "
                 f"({seen[f.target]}) — a table can own a child table only once. (Another table may point at "
-                f"'{f.target}' too.)",
+                f"'{f.target}' too.).",
                 status=400,
                 code="duplicate_child_table",
             )
@@ -206,7 +206,7 @@ def _validate_no_name_clash(candidate, plugin: str, stem: str, *, is_patch: bool
         clash = taken.get(f.name)
         if clash and clash[0] != f.id:
             arc.relay.throw(
-                f"field '{f.name}' (id {f.id}) already exists on table '{table}', "
+                f"Field '{f.name}' (id {f.id}) already exists on table '{table}', "
                 f"declared as id {clash[0]} by {clash[1]}. Two declarations of the same "
                 f"column can never migrate — rename this field, or reuse id {clash[0]}.",
                 status=400,
@@ -281,7 +281,7 @@ async def get_schema_file(plugin: str, name: str) -> dict:
     path = schema_file_path(plugin, name, kind="schemas")
     if not path.is_file():
         arc.relay.throw(
-            f"no schema file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
+            f"No schema file '{name}.json' for plugin '{plugin}'.", status=404, code="not_found"
         )
     return json.loads(path.read_text())
 
@@ -291,7 +291,7 @@ async def get_patch_file(plugin: str, name: str) -> dict:
     path = schema_file_path(plugin, name, kind="patches")
     if not path.is_file():
         arc.relay.throw(
-            f"no patch file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
+            f"No patch file '{name}.json' for plugin '{plugin}'.", status=404, code="not_found"
         )
     return json.loads(path.read_text())
 
@@ -367,12 +367,12 @@ async def delete_schema_file(plugin: str, name: str) -> dict:
     path = schema_file_path(plugin, name, kind="schemas")
     if not path.is_file():
         arc.relay.throw(
-            f"no schema file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
+            f"No schema file '{name}.json' for plugin '{plugin}'.", status=404, code="not_found"
         )
     refs = _fields_pointing_at(path)
     if refs:
         arc.relay.throw(
-            f"cannot delete '{name}': still referenced by {', '.join(refs)}. Remove those fields first.",
+            f"Cannot delete '{name}': still referenced by {', '.join(refs)}. Remove those fields first.",
             status=409,
             code="still_referenced",
         )
@@ -402,11 +402,11 @@ async def rename_schema_file(plugin: str, name: str, new_name: str, confirm: boo
     new_path = schema_file_path(plugin, new_name, kind="schemas")
     if not old_path.is_file():
         arc.relay.throw(
-            f"no schema file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
+            f"No schema file '{name}.json' for plugin '{plugin}'.", status=404, code="not_found"
         )
     if new_path.exists():
         arc.relay.throw(
-            f"a schema file named '{new_name}.json' already exists for plugin '{plugin}'",
+            f"A schema file named '{new_name}.json' already exists for plugin '{plugin}'.",
             status=409,
             code="conflict",
         )
@@ -417,7 +417,7 @@ async def rename_schema_file(plugin: str, name: str, new_name: str, confirm: boo
         arc.relay.throw(str(exc), status=400, code="invalid_schema")
     if new_table == current.table:
         arc.relay.throw(
-            f"'{new_name}' gives the same table name '{new_table}' — nothing to rename",
+            f"'{new_name}' gives the same table name '{new_table}' — nothing to rename.",
             status=400,
             code="invalid_schema",
         )
@@ -430,7 +430,7 @@ async def rename_schema_file(plugin: str, name: str, new_name: str, confirm: boo
     )
     if pointing:
         arc.relay.throw(
-            f"cannot rename '{current.table}': these still point at it: {'; '.join(pointing)}. "
+            f"Cannot rename '{current.table}': these still point at it: {'; '.join(pointing)}. "
             f"Change their target first.",
             status=409,
             code="conflict",
@@ -479,7 +479,7 @@ async def delete_patch_file(plugin: str, name: str) -> dict:
     path = schema_file_path(plugin, name, kind="patches")
     if not path.is_file():
         arc.relay.throw(
-            f"no patch file '{name}.json' for plugin '{plugin}'", status=404, code="not_found"
+            f"No patch file '{name}.json' for plugin '{plugin}'.", status=404, code="not_found"
         )
     path.unlink()
     _forget_deleted_file(path)
@@ -553,7 +553,7 @@ async def _apply_or_preview(
     kind = "patch" if is_patch else "schema"
     if not path.is_file():
         arc.relay.throw(
-            f"no {kind} file '{path.stem}.json' for plugin '{plugin}'", status=404, code="not_found"
+            f"No {kind} file '{path.stem}.json' for plugin '{plugin}'.", status=404, code="not_found"
         )
     try:
         candidate = loader(path, plugin=plugin)
@@ -731,7 +731,7 @@ async def preview_schema_plan(plugin: str, name: str, kind: str, content: dict) 
     been saved: {ok, table, empty, ops, warnings}. A draft that is not valid is refused with the same 4xx
     save_schema_file would give, so the builder can show the reason before anything reaches the disk."""
     if kind not in _KINDS:
-        arc.relay.throw("kind must be 'schemas' or 'patches'", status=400, code="bad_kind")
+        arc.relay.throw("Kind must be 'schemas' or 'patches'.", status=400, code="bad_kind")
     is_patch = kind == "patches"
     path = schema_file_path(plugin, name, kind=kind)
     candidate = _validated_candidate(

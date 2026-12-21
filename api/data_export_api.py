@@ -55,14 +55,14 @@ async def start_export(
     already use, so a typed column's filter value works identically here."""
     schema = _schema_or_throw(table)
     if not fields:
-        arc.relay.throw("fields must be a non-empty list", code="empty_fields")
+        arc.relay.throw("Fields must be a non-empty list.", code="empty_fields")
     if format not in _FORMATS:
-        arc.relay.throw(f"format must be one of {sorted(_FORMATS)}", code="bad_format")
+        arc.relay.throw(f"Format must be one of {sorted(_FORMATS)}.", code="bad_format")
     known = schema.columns_by_name
     unknown = [f for f in fields if f not in known]
     if unknown:
         arc.relay.throw(
-            f"'{table}': unknown field(s) {unknown} — not real columns on this table",
+            f"'{table}': unknown field(s) {unknown} — not real columns on this table.",
             status=400,
             code="unknown_field",
         )

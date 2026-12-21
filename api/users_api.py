@@ -84,7 +84,7 @@ def _validate_allowed_ips(allowed_ips: list[str] | None) -> list[str] | None:
                 entry
             )
         except ValueError:
-            arc.relay.throw(f"'{entry}' is not a valid IP address or CIDR range", code="invalid_ip")
+            arc.relay.throw(f"'{entry}' is not a valid IP address or CIDR range.", code="invalid_ip")
         cleaned.append(entry)
     return cleaned
 
@@ -185,7 +185,7 @@ def _user_filter(
     if status:
         wanted = [part.strip() for part in status.split(",") if part.strip()]
         if not wanted or any(part not in _STATUSES for part in wanted):
-            arc.relay.throw(f"status must be one of {', '.join(_STATUSES)}", code="bad_status")
+            arc.relay.throw(f"Status must be one of {', '.join(_STATUSES)}.", code="bad_status")
         filters = {"status": wanted[0] if len(wanted) == 1 else {"in": wanted}}
     return filters, " AND ".join(extra_clauses), extra_params
 
@@ -235,7 +235,7 @@ async def get_user(user_id: str) -> dict:
     (a link from a role or a session), so it asks for it by id."""
     rows = await arc.relay.list("_users", fields=_USER_LIST_FIELDS, filters={"id": user_id}, limit=1)
     if not rows:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     sessions = await _active_session_counts([rows[0]["id"]])
     return _shape_user(rows[0], sessions)
 
@@ -353,7 +353,7 @@ async def create_user(
             row["max_sessions"] = max_sessions
         user = await arc.relay.save("_users", row)
     except ValidationError as exc:
-        arc.relay.throw(str(exc), status=400, code="invalid_user")
+        arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
 
     return {
         "user": {k: v for k, v in user.items() if k != "password_hash"},
@@ -385,7 +385,7 @@ async def update_profile(
     "clear it" rather than "didn't mention it"."""
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
 
     if username and not clear_username:
         # The same normalising authn's own username hook applies (strip, lowercase), so a clash is found here
@@ -409,13 +409,13 @@ async def update_profile(
         update["max_sessions"] = None
     elif max_sessions is not None:
         if max_sessions < 1:
-            arc.relay.throw("max_sessions must be at least 1", code="bad_max_sessions")
+            arc.relay.throw("max_sessions must be at least 1.", code="bad_max_sessions")
         update["max_sessions"] = max_sessions
 
     try:
         await arc.relay.save("_users", update)
     except ValidationError as exc:
-        arc.relay.throw(str(exc), status=400, code="invalid_profile")
+        arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
     return {"ok": True}
 
 
@@ -446,7 +446,7 @@ async def _apply_status(user: dict, status: str, locked_until: str | None, ident
             try:
                 parsed = datetime.fromisoformat(locked_until)
             except ValueError:
-                arc.relay.throw("locked_until must be an ISO datetime", code="bad_locked_until")
+                arc.relay.throw("locked_until must be an ISO datetime.", code="bad_locked_until")
             update["locked_until"] = (
                 parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
             )
@@ -464,10 +464,10 @@ async def set_status(
     email: str, status: str, locked_until: str | None = None, identity=None
 ) -> dict:
     if status not in ("Active", "Inactive", "Locked"):
-        arc.relay.throw("status must be Active, Inactive, or Locked", code="bad_status")
+        arc.relay.throw("Status must be Active, Inactive, or Locked.", code="bad_status")
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     return {"ok": True, "sessions_revoked": await _apply_status(user, status, locked_until, identity)}
 
 
@@ -502,7 +502,7 @@ async def bulk_users_by_filter(
     is left alone by "Inactive" and "sign_out" (use the single-user screen for those). `skipped` says how many users
     were passed over and why."""
     if action not in _BULK_ACTIONS:
-        arc.relay.throw(f"action must be one of {', '.join(_BULK_ACTIONS)}", code="bad_action")
+        arc.relay.throw(f"Action must be one of {', '.join(_BULK_ACTIONS)}.", code="bad_action")
     limit = max(1, min(int(limit), _BULK_CHUNK_MAX))
     filters, extra_where, extra_params = _user_filter(role, q, status, no_role, not_role)
     rows, next_cursor, _ = await cursor_page(
@@ -559,7 +559,7 @@ async def bulk_users_by_filter(
 async def add_role(email: str, role: str, identity=None) -> dict:
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "has_roles"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     current = list(user.get("has_roles") or [])
     if role not in current:  # idempotent, same as the CLI
         current.append(role)
@@ -571,7 +571,7 @@ async def add_role(email: str, role: str, identity=None) -> dict:
 async def remove_role(email: str, role: str, identity=None) -> dict:
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     before = list(user.get("has_roles") or [])
     if role == SUPERUSER_ROLE_NAME and role in before:
         if _is_self(identity, user):
@@ -588,7 +588,7 @@ async def remove_role(email: str, role: str, identity=None) -> dict:
 async def set_password(email: str, password: str, identity=None) -> dict:
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "username"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     try:
         await asyncio.to_thread(
             check_password_strength,
@@ -633,7 +633,7 @@ async def set_user_mfa_required(email: str, enable_mfa: bool, identity=None) -> 
     NEXT login requires."""
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     await arc.relay.save("_users", {"id": user["id"], "enable_mfa": enable_mfa})
     return {"ok": True, "enable_mfa": enable_mfa}
 
@@ -658,9 +658,9 @@ async def rotate_signing_key(email: str, terminate_sessions: bool = False, ident
         "_users", {"email": email.strip().lower()}, ["id", "signing_public_key"]
     )
     if user is None:
-        arc.relay.throw("no such user", status=404, code="not_found")
+        arc.relay.throw("User not found.", status=404, code="not_found")
     if user["signing_public_key"] is None:
-        arc.relay.throw("this user has no signing key to rotate", status=400, code="no_signing_key")
+        arc.relay.throw("This user has no signing key to rotate.", status=400, code="no_signing_key")
 
     await arc.relay.save("_users", {"id": user["id"], "signing_public_key": None})
     revoked = await arc.authn.revoke_user_sessions(user["id"]) if terminate_sessions else 0

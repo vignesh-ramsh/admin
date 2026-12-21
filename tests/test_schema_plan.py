@@ -121,7 +121,7 @@ def test_preview_plans_an_unsaved_draft_and_lists_the_workspace(tmp_path, monkey
                 await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [unique, {"id": "AA01", "name": "Bad Name", "type": "STRING"}]})
             with pytest.raises(Exception, match="Nope"):
                 await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [unique, {"id": "AA01", "name": "ref", "type": "REFERENCE", "target": "Nope"}]})
-            with pytest.raises(Exception, match="kind"):
+            with pytest.raises(Exception, match="Kind"):
                 await api.preview_schema_plan("demo", "Widget", "nonsense", WIDGET)
         finally:
             for name in ("widget", "extra", "_unique_together", "_patch_history", "_field_registry", "_trash"):

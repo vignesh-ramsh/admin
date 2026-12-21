@@ -99,7 +99,7 @@ def test_a_duplicate_name_and_any_other_refusal_are_told_apart(views):
     views.relay.fail_save_with = ValidationError("'_table_views': 'name' is too long")
     with pytest.raises(Thrown) as other:
         _save(views)
-    assert other.value.status == 400 and other.value.code == "bad_view" and "too long" in str(other.value)
+    assert other.value.status == 422 and other.value.code == "invalid_value" and "too long" not in str(other.value)
 
 
 def test_a_new_default_replaces_the_old_one(views):

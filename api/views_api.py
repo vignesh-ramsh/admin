@@ -39,7 +39,7 @@ _READ_LIMIT = None
 def _email(identity) -> str:
     email = by_of(identity)
     if not email:
-        arc.relay.throw("a signed-in user is required to manage views", status=401, code="unauthenticated")
+        arc.relay.throw("A signed-in user is required to manage views.", status=401, code="unauthorized")
     return email
 
 
@@ -68,12 +68,12 @@ async def _visible_rows(table: str, email: str) -> list[dict]:
 
 async def _owned_row(view_id: str, email: str) -> dict:
     if view_id.startswith("builtin:"):
-        arc.relay.throw("built-in views cannot be changed", status=409, code="builtin_view")
+        arc.relay.throw("Built-in views cannot be changed.", status=409, code="builtin_view")
     row = await arc.relay.get(_TABLE, view_id, _FIELDS)
     if row is None:
-        arc.relay.throw("no such view", status=404, code="not_found")
+        arc.relay.throw("View not found.", status=404, code="not_found")
     if row["owner"] != email:
-        arc.relay.throw("only a view's owner can change it", status=403, code="not_owner")
+        arc.relay.throw("Only a view's owner can change it.", status=403, code="not_owner")
     return row
 
 
@@ -123,9 +123,9 @@ _DUPLICATE_MARKERS = ("already exists", "must be unique")
 def _throw_save_error(exc: ValidationError, *, name: str, scope: str) -> None:
     if any(marker in str(exc) for marker in _DUPLICATE_MARKERS):
         arc.relay.throw(
-            f"there is already a {scope} view called '{name}' on this table", status=409, code="duplicate_view_name"
+            f"There is already a {scope} view called '{name}' on this table.", status=409, code="duplicate_view_name"
         )
-    arc.relay.throw(str(exc), status=400, code="bad_view")
+    arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -147,7 +147,7 @@ async def save_view(
     """
     email = _email(identity)
     if scope not in _SCOPES:
-        arc.relay.throw(f"scope must be one of {list(_SCOPES)}", status=400, code="bad_scope")
+        arc.relay.throw(f"Scope must be one of {list(_SCOPES)}.", status=400, code="bad_scope")
     schema = schema_or_throw(table)
     try:
         name = clean_name(name)
@@ -159,7 +159,7 @@ async def save_view(
     if view_id:
         existing = await _owned_row(view_id, email)
         if existing["table"] != table:
-            arc.relay.throw("a view cannot move to another table", status=400, code="bad_view")
+            arc.relay.throw("A view cannot move to another table.", status=400, code="bad_view")
         position = existing["position"]
     else:
         mine = await arc.relay.list(
@@ -167,7 +167,7 @@ async def save_view(
         )
         if len(mine) >= MAX_VIEWS_PER_OWNER_AND_TABLE:
             arc.relay.throw(
-                f"at most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table", status=409, code="too_many_views"
+                f"At most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table.", status=409, code="too_many_views"
             )
         position = max((r["position"] for r in mine), default=-1) + 1
 
@@ -194,7 +194,7 @@ async def save_view(
     # Two saves racing past the check above can both insert; whichever finds the table over its limit undoes its own.
     if len(await arc.relay.list(_TABLE, filters={"table": table, "owner": email}, fields=["id"], limit=_READ_LIMIT)) > MAX_VIEWS_PER_OWNER_AND_TABLE:
         await arc.relay.delete(_TABLE, saved["id"])
-        arc.relay.throw(f"at most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table", status=409, code="too_many_views")
+        arc.relay.throw(f"At most {MAX_VIEWS_PER_OWNER_AND_TABLE} views per table.", status=409, code="too_many_views")
     if is_default:
         patches = await _other_default_patches(table, scope, email, str(saved["id"]))
         if patches:
@@ -221,7 +221,7 @@ async def set_default_view(table: str, view_id: str | None = None, identity=None
     if view_id:
         row = await _owned_row(view_id, email)
         if row["table"] != table or row["scope"] != "personal":
-            arc.relay.throw("only one of your own personal views can be your default", status=400, code="bad_view")
+            arc.relay.throw("Only one of your own personal views can be your default.", status=400, code="bad_view")
         patches.append({"id": row["id"], "is_default": True})
     if patches:
         await arc.relay.save_many(_TABLE, patches)
@@ -241,7 +241,7 @@ async def reorder_views(table: str, view_ids: list[str], identity=None) -> dict:
     }
     unknown = [v for v in view_ids if v not in owned]
     if unknown:
-        arc.relay.throw("some views are not yours or do not exist", status=404, code="not_found")
+        arc.relay.throw("Some views are not yours or do not exist.", status=404, code="not_found")
     patches = [{"id": owned[v]["id"], "position": index} for index, v in enumerate(view_ids)]
     if patches:
         await arc.relay.save_many(_TABLE, patches)

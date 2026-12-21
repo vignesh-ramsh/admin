@@ -32,7 +32,7 @@ def _state_clause(state: str | None) -> tuple[str, list]:
     if not state:
         return "", []
     if state not in _STATES:
-        arc.relay.throw(f"state must be one of {', '.join(_STATES)}", code="bad_state")
+        arc.relay.throw(f"State must be one of {', '.join(_STATES)}.", code="bad_state")
     now = arc.tz.utcnow()
     if state == "revoked":
         return "revoked_at IS NOT NULL", []
@@ -75,11 +75,11 @@ async def _session_filter(email: str | None, q: str | None, state: str | None, s
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
         if user is None:
-            arc.relay.throw("no such user", status=404, code="not_found")
+            arc.relay.throw("User not found.", status=404, code="not_found")
         filters = {"user": user["id"]}
     if session_type:
         if session_type not in _TYPES:
-            arc.relay.throw(f"session_type must be one of {', '.join(_TYPES)}", code="bad_session_type")
+            arc.relay.throw(f"session_type must be one of {', '.join(_TYPES)}.", code="bad_session_type")
         filters = {**(filters or {}), "session_type": session_type}
 
     extra_where, extra_params = "", []
@@ -147,7 +147,7 @@ async def list_sessions(
 async def revoke_session(session_id: str, identity=None) -> dict:
     row = await arc.relay.get("_sessions", session_id, ["id", "revoked_at", "token_hash"])
     if row is None:
-        arc.relay.throw("no such session", status=404, code="not_found")
+        arc.relay.throw("Session not found.", status=404, code="not_found")
     if row["revoked_at"] is None:
         await arc.relay.save(
             "_sessions", {"id": row["id"], "revoked_at": arc.tz.utcnow()}
@@ -217,13 +217,13 @@ async def clear_sessions(email: str | None = None, all_users: bool = False, iden
     """Never runs unscoped — same rule `arc pgdb clear` and the CLI's own
     clear-sessions already enforce."""
     if not email and not all_users:
-        arc.relay.throw("must specify either email or all_users=true", code="scope_required")
+        arc.relay.throw("Must specify either email or all_users=true.", code="scope_required")
     # One UPDATE either way (not one save per session): "all_users=True" means EVERY active session,
     # and `revoked` is how many of them were still live.
     if email:
         user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
         if user is None:
-            arc.relay.throw("no such user", status=404, code="not_found")
+            arc.relay.throw("User not found.", status=404, code="not_found")
         revoked = await arc.authn.revoke_user_sessions(user["id"])
     else:
         revoked = await arc.authn.revoke_all_sessions()

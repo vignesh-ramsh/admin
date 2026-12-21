@@ -60,7 +60,7 @@ async def list_data_jobs(
     filters: dict = {}
     if direction:
         if direction not in _DIRECTIONS:
-            arc.relay.throw(f"direction must be one of {sorted(_DIRECTIONS)}", code="bad_direction")
+            arc.relay.throw(f"Direction must be one of {sorted(_DIRECTIONS)}.", code="bad_direction")
         filters["direction"] = direction
     if table:
         filters["table"] = table
@@ -68,7 +68,7 @@ async def list_data_jobs(
         wanted = [part.strip() for part in status.split(",") if part.strip()]
         unknown = [part for part in wanted if part not in _STATUSES]
         if unknown or not wanted:
-            arc.relay.throw(f"status must be one or more of {list(_STATUSES)}", code="bad_status")
+            arc.relay.throw(f"Status must be one or more of {list(_STATUSES)}.", code="bad_status")
         filters["status"] = wanted[0] if len(wanted) == 1 else {"in": wanted}
     extra_where, extra_params = "", []
     if q and q.strip():
@@ -108,7 +108,7 @@ async def get_data_job(job_id: str) -> dict:
     and only ever populated for a Completed Export."""
     job = await arc.relay.get(JOB_TABLE, job_id, arc.relay.all_columns(JOB_TABLE))
     if job is None:
-        arc.relay.throw("no such job", status=404, code="not_found")
+        arc.relay.throw("Job not found.", status=404, code="not_found")
 
     job["download_url"] = None
     job["scan_pending"] = False

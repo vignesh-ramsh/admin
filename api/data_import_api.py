@@ -77,16 +77,16 @@ async def start_import(
     _require_not_protected(table)
     schema = _schema_or_throw(table)
     if on_error not in _ON_ERROR_VALUES:
-        arc.relay.throw(f"on_error must be one of {sorted(_ON_ERROR_VALUES)}", code="bad_on_error")
+        arc.relay.throw(f"on_error must be one of {sorted(_ON_ERROR_VALUES)}.", code="bad_on_error")
     if import_type not in _IMPORT_TYPES:
-        arc.relay.throw(f"import_type must be one of {sorted(_IMPORT_TYPES)}", code="bad_import_type")
+        arc.relay.throw(f"import_type must be one of {sorted(_IMPORT_TYPES)}.", code="bad_import_type")
     if not column_mapping:
-        arc.relay.throw("column_mapping must map at least one file column", code="empty_mapping")
+        arc.relay.throw("column_mapping must map at least one file column.", code="empty_mapping")
     known = schema.columns_by_name
     unknown_targets = [v for v in column_mapping.values() if v not in known]
     if unknown_targets:
         arc.relay.throw(
-            f"'{table}': unknown field(s) {unknown_targets} in column_mapping", status=400, code="unknown_field"
+            f"'{table}': unknown field(s) {unknown_targets} in column_mapping.", status=400, code="unknown_field"
         )
     # [] and omitted both mean "no match_on" — normalized to None here so
     # the job never has to treat the two differently downstream.
@@ -97,12 +97,12 @@ async def start_import(
         # selected doesn't need to remember to clear it too.
         match_on = None
     elif not match_on:
-        arc.relay.throw(f"import_type={import_type!r} requires match_on to be set", status=400, code="match_on_required")
+        arc.relay.throw(f"import_type={import_type!r} requires match_on to be set.", status=400, code="match_on_required")
     if match_on:
         unknown_match = [f for f in match_on if f not in known]
         if unknown_match:
             arc.relay.throw(
-                f"'{table}': unknown match_on field(s) {unknown_match}", status=400, code="unknown_field"
+                f"'{table}': unknown match_on field(s) {unknown_match}.", status=400, code="unknown_field"
             )
 
     file_row = await load_filerfile_row(file)
@@ -156,14 +156,14 @@ async def commit_import(job_id: str) -> dict:
     reversible; this isn't."""
     job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "table"])
     if job is None:
-        arc.relay.throw("no such import job", status=404, code="not_found")
+        arc.relay.throw("Import job not found.", status=404, code="not_found")
     if job["direction"] != "Import":
-        arc.relay.throw("not an import job", status=409, code="wrong_direction")
+        arc.relay.throw("Not an import job.", status=409, code="wrong_direction")
     # start_import vetted the table, but the job row is plain data: re-check where it is consumed.
     _require_not_protected(job["table"])
     if job["status"] != "PendingReview":
         arc.relay.throw(
-            f"job is '{job['status']}' — only a job awaiting review can be committed", status=409, code="not_pending_review"
+            f"Job is '{job['status']}' — only a job awaiting review can be committed.", status=409, code="not_pending_review"
         )
     updated = await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running"})
 
@@ -187,13 +187,13 @@ async def replace_import_file(job_id: str, file: str) -> dict:
     module docstring)."""
     job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "file", "table"])
     if job is None:
-        arc.relay.throw("no such import job", status=404, code="not_found")
+        arc.relay.throw("Import job not found.", status=404, code="not_found")
     if job["direction"] != "Import":
-        arc.relay.throw("not an import job", status=409, code="wrong_direction")
+        arc.relay.throw("Not an import job.", status=409, code="wrong_direction")
     _require_not_protected(job["table"])
     if job["status"] not in _REPLACEABLE_STATUSES:
         arc.relay.throw(
-            f"job is '{job['status']}' — the file can only be replaced while {sorted(_REPLACEABLE_STATUSES)}",
+            f"Job is '{job['status']}' — the file can only be replaced while {sorted(_REPLACEABLE_STATUSES)}.",
             status=409,
             code="not_replaceable",
         )
@@ -239,13 +239,13 @@ async def resume_import(job_id: str) -> dict:
     job."""
     job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "table"])
     if job is None:
-        arc.relay.throw("no such import job", status=404, code="not_found")
+        arc.relay.throw("Import job not found.", status=404, code="not_found")
     if job["direction"] != "Import":
-        arc.relay.throw("not an import job", status=409, code="wrong_direction")
+        arc.relay.throw("Not an import job.", status=409, code="wrong_direction")
     _require_not_protected(job["table"])
     if job["status"] not in _RESUMABLE_STATUSES:
         arc.relay.throw(
-            f"job is '{job['status']}' — only {sorted(_RESUMABLE_STATUSES)} jobs can be resumed",
+            f"Job is '{job['status']}' — only {sorted(_RESUMABLE_STATUSES)} jobs can be resumed.",
             status=409,
             code="not_resumable",
         )

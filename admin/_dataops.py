@@ -9,6 +9,8 @@ checks and error-translation, rather than each copying them.
 
 from __future__ import annotations
 
+import logging
+
 import arc
 from pgdb.model import SchemaError
 from pgdb.validation import ValidationError
@@ -50,28 +52,42 @@ PROTECTED_WRITE_TABLES = frozenset(
 READ_ERRORS = (SchemaError, ValidationError, arc.relay.QueryError, PaginationError)
 
 
+_logger = logging.getLogger("arc.admin")
+
+
 def friendly(exc: Exception):
-    arc.relay.throw(str(exc), status=400, code="bad_request")
+    """A read or write the database or query engine refused becomes the caller's generic answer, with the
+    full message in the log. Anything that does not say how to answer it is a fault: it is re-raised and
+    the gateway answers 500."""
+    public, status = getattr(exc, "public_message", None), getattr(exc, "http_status", None)
+    if public and status:
+        _logger.warning("admin refused a request: %s: %s", type(exc).__name__, exc)
+        arc.relay.throw(public, status=status, code=exc.http_code, extra=getattr(exc, "http_extra", None) or None)
+    if isinstance(exc, SchemaError):
+        _logger.warning("admin refused a request: %s", exc)
+        arc.relay.throw("The request is not valid.", status=400, code="bad_request")
+    raise exc
 
 
 def schema_or_throw(table: str):
     try:
         return arc.pgdb.schema(table)
     except SchemaError as exc:
-        arc.relay.throw(str(exc), status=404, code="unknown_table")
+        _logger.warning("unknown table %r: %s", table, exc)
+        arc.relay.throw(f"Unknown table {table[:64]!r}.", status=404, code="not_found")
 
 
 def require_not_protected(table: str) -> None:
     if table in PROTECTED_WRITE_TABLES:
         arc.relay.throw(
             f"'{table}' is managed through its own dedicated endpoints "
-            f"(users/roles/sessions/access-keys) — not the generic data browser",
+            f"(users/roles/sessions/access-keys) — not the generic data browser.",
             status=409,
             code="protected_table",
         )
     if table.startswith("_audit_"):
         arc.relay.throw(
-            f"'{table}' is an audit trail, written only by its table's trigger — read-only here",
+            f"'{table}' is an audit trail, written only by its table's trigger — read-only here.",
             status=409,
             code="protected_table",
         )
@@ -96,7 +112,7 @@ async def load_filerfile_row(token: str) -> dict:
     letting a bad/foreign token surface as a confusing downstream error."""
     row = await arc.filer.get_file(token)
     if row is None:
-        arc.relay.throw("no such uploaded file", status=404, code="not_found")
+        arc.relay.throw("Uploaded file not found.", status=404, code="not_found")
     return row
 
 

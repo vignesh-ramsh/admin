@@ -54,9 +54,9 @@ def _instant(value: str | None, name: str) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(value)
     except (TypeError, ValueError):
-        arc.relay.throw(f"{name} must be an ISO-8601 timestamp", status=400, code="bad_date")
+        arc.relay.throw(f"{name} must be an ISO-8601 timestamp.", status=400, code="bad_date")
     if parsed.tzinfo is None:
-        arc.relay.throw(f"{name} needs a time zone", status=400, code="bad_date")
+        arc.relay.throw(f"{name} needs a time zone.", status=400, code="bad_date")
     return parsed
 
 
@@ -88,7 +88,7 @@ def _trash_where(
     until = _instant(deleted_before, "deleted_before")
 
     if drop_type and drop_type not in DROP_TYPES:
-        arc.relay.throw(f"drop_type must be one of {', '.join(DROP_TYPES)}", status=400, code="bad_drop_type")
+        arc.relay.throw(f"drop_type must be one of {', '.join(DROP_TYPES)}.", status=400, code="bad_drop_type")
     where = ["restored_at IS NULL"]
     params: list = []
     if drop_type:
@@ -141,7 +141,7 @@ async def list_trash_rows(
         try:
             cursor_id, _ = decode_cursor(after)
         except PaginationError as exc:
-            arc.relay.throw(str(exc), status=400, code="bad_cursor")
+            arc.relay.throw(exc.public_message, status=400, code="bad_cursor")
         params.append(cursor_id)
         where.append(f"id < ${len(params)}")
 
@@ -183,7 +183,7 @@ async def get_trash_row(trash_id: str) -> dict:
         trash_id,
     )
     if row is None:
-        arc.relay.throw("no such trash entry", status=404, code="not_found")
+        arc.relay.throw("Trash entry not found.", status=404, code="not_found")
     snapshot = row["snapshot"]
     if isinstance(snapshot, str):  # a connection without a jsonb codec hands back the text
         snapshot = json.loads(snapshot)
@@ -209,7 +209,7 @@ async def _restore_entry(trash_row: dict, identity) -> dict:
     trash_id = trash_row["id"]
     if trash_row["drop_type"] != _DROP_TYPE:
         arc.relay.throw(
-            f"a dropped {trash_row['drop_type'].lower()} is not restored here — use `arc pgdb trash recover {trash_id}`",
+            f"A dropped {trash_row['drop_type'].lower()} is not restored here — use `arc pgdb trash recover {trash_id}`.",
             status=409,
             code="not_a_row",
         )
@@ -218,19 +218,19 @@ async def _restore_entry(trash_row: dict, identity) -> dict:
     try:
         arc.pgdb.schema(table)
     except SchemaError:
-        arc.relay.throw(f"'{table}' no longer exists — cannot restore into it", status=409, code="table_gone")
+        arc.relay.throw(f"'{table}' no longer exists — cannot restore into it.", status=409, code="table_gone")
 
     try:
         inserted_id = await _reinsert(table, trash_row)
     except UniqueViolationError as exc:
         arc.relay.throw(
-            f"another row in '{table}' already has the same value ({_detail(exc)}) — change or delete that row first",
+            f"Another row in '{table}' already has the same value ({_detail(exc)}) — change or delete that row first.",
             status=409,
             code="restore_conflict",
         )
     except ForeignKeyViolationError as exc:
         arc.relay.throw(
-            f"it points at a row that no longer exists ({_detail(exc)}) — restore or recreate that row first",
+            f"It points at a row that no longer exists ({_detail(exc)}) — restore or recreate that row first.",
             status=409,
             code="restore_reference_missing",
         )
@@ -243,7 +243,7 @@ async def restore_trash_row(trash_id: str, identity=None) -> dict:
         'SELECT id, "table", drop_type, snapshot FROM _trash WHERE id = $1', trash_id
     )
     if trash_row is None:
-        arc.relay.throw("no such trash entry", status=404, code="not_found")
+        arc.relay.throw("Trash entry not found.", status=404, code="not_found")
     return await _restore_entry(trash_row, identity)
 
 
@@ -275,7 +275,7 @@ async def restore_trash_by_filter(
         try:
             cursor_id, _ = decode_cursor(after)
         except PaginationError as exc:
-            arc.relay.throw(str(exc), status=400, code="bad_cursor")
+            arc.relay.throw(exc.public_message, status=400, code="bad_cursor")
         params.append(cursor_id)
         where.append(f"id < ${len(params)}")
     params.append(limit + 1)
@@ -320,8 +320,8 @@ async def _reinsert(table: str, trash_row: dict):
             )
             if inserted_id is None:
                 arc.relay.throw(
-                    f"a row with this id already exists in '{table}' — delete the conflicting row first, "
-                    f"or restore manually",
+                    f"A row with this id already exists in '{table}' — delete the conflicting row first, "
+                    f"or restore manually.",
                     status=409,
                     code="restore_conflict",
                 )

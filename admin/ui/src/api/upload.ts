@@ -34,14 +34,16 @@ export async function uploadFile(file: File, options: { storage?: string; privat
   if (!res.ok) {
     let message = `Upload failed (${res.status})`;
     let code: string | undefined;
+    let requestId = res.headers.get("x-request-id") ?? undefined;
     try {
       const body = await res.json();
       message = body.error || body.detail || message;
       code = body.code;
+      if (typeof body.request_id === "string") requestId = body.request_id;
     } catch {
       /* not JSON — keep the generic message */
     }
-    throw new ApiError(message, res.status, code);
+    throw new ApiError(message, res.status, code, undefined, requestId);
   }
   return res.json();
 }
