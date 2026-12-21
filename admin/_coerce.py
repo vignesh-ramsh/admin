@@ -36,7 +36,9 @@ import arc
 _TEXT_OPS = frozenset({"like", "ilike", "contains", "startswith", "endswith"})
 _LIST_OPS = frozenset({"in", "not_in", "range"})
 
-_TRUEISH = frozenset({"1", "true", "yes", "on", "t", "y"})
+# The same words pgdb accepts for a BOOLEAN default. Anything else is refused, never read as false.
+_TRUE_WORDS = frozenset({"1", "true", "yes", "on", "t", "y"})
+_FALSE_WORDS = frozenset({"0", "false", "no", "off", "f", "n"})
 
 #: What a column type asks for, in the words pgdb.validation uses for the same refusal.
 _WANTED = {
@@ -48,6 +50,7 @@ _WANTED = {
     "TIME": "a valid time",
     "DATETIME": "a valid date and time",
     "UUID": "a valid ID",
+    "BOOLEAN": "true or false",
     "JSON": "valid JSON",
 }
 
@@ -65,9 +68,10 @@ class CoercionError(ValueError):
 
 def _fail(field_name: str, value: Any, field_type: str) -> None:
     wanted = _WANTED.get(field_type, "a valid value")
+    verb = "must be" if field_type == "BOOLEAN" else "is not"
     raise CoercionError(
         f"'{field_name}': {value!r} is not {wanted}",
-        public=f"'{field_name[:64]}' is not {wanted}.",
+        public=f"'{field_name[:64]}' {verb} {wanted}.",
         field=field_name,
     )
 
@@ -90,7 +94,7 @@ def coerce_value(field: Any, value: Any) -> Any:
         if t == "DECIMAL":
             return Decimal(str(value))
         if t == "BOOLEAN":
-            return value if isinstance(value, bool) else str(value).strip().lower() in _TRUEISH
+            return _to_bool(value)
         if t == "DATE":
             if isinstance(value, datetime):
                 return value.date()
@@ -115,6 +119,21 @@ def coerce_value(field: Any, value: Any) -> Any:
     except (ValueError, TypeError, InvalidOperation):
         _fail(field.name, value, t)
     return value
+
+
+def _to_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float, Decimal)) and value in (0, 1):  # a spreadsheet's 1.0
+        return bool(value)
+    word = str(value).strip().lower()
+    if word in _TRUE_WORDS:
+        return True
+    if word in _FALSE_WORDS:
+        return False
+    if not word:  # only spaces: cleared, like ""
+        return None
+    raise ValueError(word)
 
 
 def _to_datetime(value: Any) -> datetime:

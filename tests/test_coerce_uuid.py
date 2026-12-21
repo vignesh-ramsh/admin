@@ -52,3 +52,27 @@ def test_an_http_caller_gets_the_same_answer_pgdb_gives(field_type, sentence):
     assert (error.http_status, error.http_code, error.public_message) == (422, "invalid_value", sentence)
     assert error.http_extra == {"field": "qty"}
     assert "s3cret" in str(error)  # the import row report shows what was in the file
+
+
+FLAG = SimpleNamespace(name="active", type="BOOLEAN")
+
+
+@pytest.mark.parametrize(
+    "value, meant",
+    [
+        (True, True), (False, False), (1, True), (0, False), (1.0, True), (0.0, False),
+        ("true", True), ("True", True), ("TRUE", True), (" yes ", True), ("on", True), ("t", True), ("Y", True), ("1", True),
+        ("false", False), ("False", False), ("no", False), ("off", False), ("f", False), ("N", False), ("0", False),
+        ("", None), ("   ", None), (None, None),
+    ],
+)
+def test_the_usual_words_for_true_and_false_are_read(value, meant):
+    assert coerce_value(FLAG, value) is meant
+
+
+@pytest.mark.parametrize("value", ["maybe", "enabled", "2", 2, -1, 0.5, [], {}])
+def test_anything_else_is_refused_and_never_saved_as_false(value):
+    with pytest.raises(CoercionError) as caught:
+        coerce_value(FLAG, value)
+    assert caught.value.public_message == "'active' must be true or false."
+    assert (caught.value.http_status, caught.value.http_code) == (422, "invalid_value")
