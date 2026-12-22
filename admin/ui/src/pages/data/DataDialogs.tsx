@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, ArrowRight, Download, FileSpreadsheet, Pencil, Save, Trash2, Upload } from "lucide-react";
-import type { DataJob, ImportPreview, SchemaField } from "@/api/types";
+import type { ImportPreview, SchemaField } from "@/api/types";
 import { dataJobs } from "@/api/endpoints";
 import { uploadFile } from "@/api/upload";
 import { cn } from "../../lib/cn";
@@ -67,7 +67,7 @@ export function ExportDialog({ table, matching, matchingCapped, selected, visibl
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export function ImportDialog({ table, fields, onClose, onStarted }: { table: TableInfo; fields: SchemaField[]; onClose: () => void; onStarted: (job: DataJob) => void }) {
+export function ImportDialog({ table, fields, onClose, onStarted }: { table: TableInfo; fields: SchemaField[]; onClose: () => void; onStarted: (job: { id: string }) => void }) {
   const toast = useToast();
   const [step, setStep] = useState<"upload" | "map">("upload");
   const [busy, setBusy] = useState(false);

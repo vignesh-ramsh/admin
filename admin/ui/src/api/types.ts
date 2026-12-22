@@ -204,7 +204,7 @@ export interface CreatedKey {
 }
 
 export interface CreatedUser {
-  user: User;
+  id: string;
   /** Only when the server made the password up (none was sent). */
   generated_password: string | null;
   skipped_unknown_roles: string[];

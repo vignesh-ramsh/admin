@@ -340,7 +340,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
     const previous = panelRow;
     try {
       const saved = await rowsApi.save(table.table, values);
-      await Promise.all([refreshRows(), qc.invalidateQueries({ queryKey: keys.row(table.table, String(saved.id ?? values.id)) })]);
+      await Promise.all([refreshRows(), qc.invalidateQueries({ queryKey: keys.row(table.table, saved.id) })]);
       if (creating) {
         toast.success(`${table.stem} created`);
         setSeed(null);
@@ -348,7 +348,7 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
         else if (opts.another) {
           setNewKey((n) => n + 1);
           openRow("new");
-        } else openRow(String(saved.id));
+        } else openRow(saved.id);
       } else {
         const undo = previous ? Object.fromEntries(Object.keys(values).filter((k) => k !== "id").map((k) => [k, previous[k] ?? null])) : null;
         toast.success("Changes saved", undefined, undo ? { label: "Undo", run: () => void rowsApi.save(table.table, { id: values.id, ...undo }).then(() => { void refreshRows(); void qc.invalidateQueries({ queryKey: keys.row(table.table, String(values.id)) }); }).catch((e) => toast.error("Could not undo", errorText(e))) } : undefined);

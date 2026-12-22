@@ -211,7 +211,7 @@ export function UsersPage() {
           <UserSheet key={open.id} id={open.id} initial={open.initial} onClose={() => setOpen(null)} />
         </Sheet>
       )}
-      {invite && <InviteDialog onClose={() => setInvite(false)} onCreated={(u) => { setInvite(false); setOpen({ id: u.id, initial: u }); }} />}
+      {invite && <InviteDialog onClose={() => setInvite(false)} onCreated={(id) => { setInvite(false); setOpen({ id }); }} />}
     </PageFrame>
   );
 }
@@ -547,7 +547,7 @@ function ResetPasswordDialog({ user, isMe, onClose }: { user: User; isMe: boolea
   );
 }
 
-function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (u: User) => void }) {
+function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const roles = useRoleList();
   const toast = useToast();
   const invalidate = useInvalidateAccess();
@@ -556,7 +556,7 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   const [picked, setPicked] = useState<string[]>([]);
   const [mode, setMode] = useState<"generate" | "type">("generate");
   const [pw, setPw] = useState(generatePassword);
-  const [created, setCreated] = useState<{ user: User; password: string } | null>(null);
+  const [created, setCreated] = useState<{ user: { id: string; email: string; full_name: string }; password: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -570,7 +570,8 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
     try {
       const r = await usersApi.create({ email: email.trim(), password: pw, roles: picked, full_name: name });
       invalidate();
-      setCreated({ user: r.user, password: pw });
+      // the server answers with the id only: the dialog shows what was typed, with the email as the server stores it
+      setCreated({ user: { id: r.id, email: email.trim().toLowerCase(), full_name: name.trim() }, password: pw });
     } catch (e) {
       setError(actionError(e));
     } finally {
@@ -582,8 +583,8 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
     const { user, password } = created;
     const details = `Sign in at ${window.location.origin}/admin\nEmail: ${user.email}\nTemporary password: ${password}`;
     return (
-      <Dialog title={`${nameOf(user)} can sign in now`} icon={<Check size={16} className="text-success" />} onClose={() => onCreated(user)} size="sm"
-        footer={<><Button variant="ghost" icon={<Copy size={14} />} onClick={() => copyText(details).then(() => toast.success("Sign-in details copied"))}>Copy details</Button><Button variant="primary" onClick={() => onCreated(user)}>Done</Button></>}>
+      <Dialog title={`${nameOf(user)} can sign in now`} icon={<Check size={16} className="text-success" />} onClose={() => onCreated(user.id)} size="sm"
+        footer={<><Button variant="ghost" icon={<Copy size={14} />} onClick={() => copyText(details).then(() => toast.success("Sign-in details copied"))}>Copy details</Button><Button variant="primary" onClick={() => onCreated(user.id)}>Done</Button></>}>
         <div className="flex flex-col gap-3 text-[13px]">
           <p className="text-text-muted">Share these over a secure channel. The password is shown only now — ask them to change it after signing in.</p>
           <pre className="whitespace-pre-wrap rounded-lg border border-border bg-sunken p-3 font-mono text-[12.5px]">{details}</pre>

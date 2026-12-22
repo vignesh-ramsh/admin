@@ -254,7 +254,7 @@ async def save_row(table: str, data: dict, identity=None) -> dict:
     except CoercionError as exc:
         throw_coercion(exc)
     try:
-        return await arc.relay.save(table, data, output=arc.relay.all_columns(table))  # type: ignore  # dynamic table by design — module docstring
+        return await arc.relay.save(table, data)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
 
@@ -284,12 +284,11 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
         arc.relay.throw(f"'{table}': ids must be valid UUIDs.", status=400, code="bad_id")
     try:
         saved = await arc.relay.save_many(
-            table, [{**patch, "id": i} for i in uuids],  # type: ignore  # dynamic table by design — module docstring
-            output=arc.relay.all_columns(table),
+            table, [{**patch, "id": i} for i in uuids]  # type: ignore  # dynamic table by design — module docstring
         )
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True, "count": saved["count"], "rows": [redact_row(r) for r in saved["rows"]]}
+    return {"ok": True, "count": saved["count"]}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -338,14 +337,12 @@ async def save_rows_bulk_by_filter(
     except _READ_ERRORS as exc:
         _friendly(exc)
     if not ids:
-        return {"ok": True, "count": 0, "rows": []}
+        return {"ok": True, "count": 0}
     try:
-        saved = await arc.relay.save_many(
-            table, [{**patch, "id": i} for i in ids], output=arc.relay.all_columns(table)  # type: ignore  # dynamic table by design — module docstring
-        )
+        saved = await arc.relay.save_many(table, [{**patch, "id": i} for i in ids])  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True, "count": saved["count"], "rows": [redact_row(r) for r in saved["rows"]]}
+    return {"ok": True, "count": saved["count"]}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

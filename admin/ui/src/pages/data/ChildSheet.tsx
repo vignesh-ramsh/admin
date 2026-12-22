@@ -72,12 +72,12 @@ export function ChildSheet({
     const creating = !values.id;
     try {
       const saved = await rowsApi.save(child.table, values);
-      await Promise.all([onChanged(), qc.invalidateQueries({ queryKey: keys.row(child.table, String(saved.id ?? values.id)) })]);
+      await Promise.all([onChanged(), qc.invalidateQueries({ queryKey: keys.row(child.table, saved.id) })]);
       toast.success(creating ? `${child.stem} created` : "Changes saved");
       if (opts.close) closeNow();
       else if (creating) {
         if (opts.another) onOpen("new", { parent: parentId });
-        else onOpen(String(saved.id));
+        else onOpen(saved.id);
       }
       return true;
     } catch (e) {

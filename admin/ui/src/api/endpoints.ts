@@ -22,7 +22,6 @@ import type {
   SessionCounts,
   AuditEntry,
   CreatedUser,
-  Role,
   RolePage,
   SessionPage,
   User,
@@ -83,9 +82,9 @@ export const rows = {
       { method: "QUERY" },
     ),
   get: (table: string, id: string) => call<Row>("get_row", { table, id }, { method: "GET" }),
-  save: (table: string, data: Record<string, unknown>) => call<Row>("save_row", { table, data }),
+  save: (table: string, data: Record<string, unknown>) => call<{ id: string }>("save_row", { table, data }),
   saveMany: (table: string, ids: string[], patch: Record<string, unknown>) =>
-    call<{ ok: true; count: number; rows: Row[] }>("save_rows_bulk", { table, ids, patch }),
+    call<{ ok: true; count: number }>("save_rows_bulk", { table, ids, patch }),
   saveByFilter: (table: string, filters: Record<string, unknown> | null, search: string[] | null, patch: Record<string, unknown>) =>
     call<{ ok: true; count: number }>("save_rows_bulk_by_filter", { table, filters, search, patch }),
   /** `trash_ids` maps each deleted row id to its Trash entry (empty when more than 1000 rows went at once): what Undo restores. */
@@ -140,15 +139,15 @@ export const dataJobs = {
   counts: () => call<DataJobCounts>("count_data_jobs_by_status", {}, { method: "GET" }),
   get: (id: string) => call<DataJob>("get_data_job", { job_id: id }, { method: "GET" }),
   rowErrors: (id: string, after?: string | null) => call<ImportRowErrorPage>("list_import_row_errors", { job_id: id, after: after ?? null, limit: 50 }, { method: "GET" }),
-  commit: (id: string) => call<DataJob>("commit_import", { job_id: id }),
-  resume: (id: string) => call<DataJob>("resume_import", { job_id: id }),
-  replaceFile: (id: string, file: string) => call<DataJob>("replace_import_file", { job_id: id, file }),
+  commit: (id: string) => call<{ id: string }>("commit_import", { job_id: id }),
+  resume: (id: string) => call<{ id: string }>("resume_import", { job_id: id }),
+  replaceFile: (id: string, file: string) => call<{ id: string }>("replace_import_file", { job_id: id, file }),
   prune: (olderThanDays = 30) => call<{ ok: boolean; deleted: number }>("prune_data_import_export_log", { older_than_days: olderThanDays }),
   startExport: (p: { table: string; fields: string[]; format: "csv" | "xlsx"; filters?: Record<string, unknown> | null; search?: string[] | null }) =>
-    call<DataJob>("start_export", { table: p.table, fields: p.fields, format: p.format, filters: p.filters ?? null, search: p.search?.length ? p.search : null }),
+    call<{ id: string }>("start_export", { table: p.table, fields: p.fields, format: p.format, filters: p.filters ?? null, search: p.search?.length ? p.search : null }),
   previewImport: (fileId: string) => call<ImportPreview>("preview_import_columns", { file: fileId }, { method: "GET" }),
   startImport: (p: { table: string; file: string; column_mapping: Record<string, string>; on_error: "abort" | "skip"; import_type: "insert" | "update" | "upsert"; match_on?: string[] | null; null_on_empty?: boolean }) =>
-    call<DataJob>("start_import", { ...p, match_on: p.match_on?.length ? p.match_on : null }),
+    call<{ id: string }>("start_import", { ...p, match_on: p.match_on?.length ? p.match_on : null }),
 };
 
 export const health = {
@@ -218,8 +217,8 @@ export const roles = {
   memberCounts: () => call<Record<string, number>>("count_users_by_role", {}, { method: "GET" }),
   /** {role: live keys scoped to it} */
   keyCounts: () => call<Record<string, number>>("count_keys_by_scope", {}, { method: "GET" }),
-  create: (name: string, description: string | null) => call<Role>("create_role", { name, description }),
-  update: (name: string, description: string | null) => call<Role>("update_role", { name, description }),
+  create: (name: string, description: string | null) => call<{ id: string }>("create_role", { name, description }),
+  update: (name: string, description: string | null) => call<{ id: string }>("update_role", { name, description }),
   setMfaRequired: (name: string, enableMfa: boolean) => call<{ ok: true; enable_mfa: boolean }>("set_role_mfa_required", { name, enable_mfa: enableMfa }),
   remove: (name: string) => call<{ ok: true; users_updated: number }>("delete_role", { name }),
 };

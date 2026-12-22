@@ -64,7 +64,7 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
             row = await conn.fetchrow(f'SELECT * FROM "{table}" WHERE {clause}', *where.values())
             return dict(row) if row else None
 
-        async def save(table, data, by=None, output=None):
+        async def save(table, data, by=None):
             columns = [c for c in data if c != "id"]
             sets = ", ".join(f'"{c}" = ${i}' for i, c in enumerate(columns, 2))
             await conn.execute(f'UPDATE "{table}" SET {sets} WHERE id = $1::uuid', str(data["id"]), *[data[c] for c in columns])

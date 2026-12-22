@@ -310,7 +310,7 @@ function AddMembers({ anchor, open, role, onClose }: { anchor: HTMLElement | nul
   );
 }
 
-function NewRoleDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (r: Role) => void }) {
+function NewRoleDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { id: string }) => void }) {
   const toast = useToast();
   const invalidate = useInvalidateAccess();
   const [name, setName] = useState("");
