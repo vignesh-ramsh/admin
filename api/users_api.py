@@ -351,7 +351,7 @@ async def create_user(
         # Left out when not given, so the column's own default (3) applies; an explicit None would store "unlimited".
         if max_sessions is not None:
             row["max_sessions"] = max_sessions
-        user = await arc.relay.save("_users", row)
+        user = await arc.relay.save("_users", row, output=arc.relay.all_columns("_users"))
     except ValidationError as exc:
         arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
 

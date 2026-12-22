@@ -56,7 +56,7 @@ async def create_role(name: str, description: str | None = None, identity=None) 
         arc.relay.throw(f"A role named {name} already exists.", status=409, code="role_exists")
     try:
         return await arc.relay.save(
-            "_roles", {"name": name, "description": description}
+            "_roles", {"name": name, "description": description}, output=arc.relay.all_columns("_roles")
         )
     except ValidationError as exc:
         arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
@@ -75,7 +75,7 @@ async def update_role(name: str, description: str | None = None, identity=None) 
     if role is None:
         arc.relay.throw("Role not found.", status=404, code="not_found")
     return await arc.relay.save(
-        "_roles", {"id": role["id"], "description": description}
+        "_roles", {"id": role["id"], "description": description}, output=arc.relay.all_columns("_roles")
     )
 
 

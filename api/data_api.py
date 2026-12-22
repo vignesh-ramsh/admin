@@ -254,7 +254,7 @@ async def save_row(table: str, data: dict, identity=None) -> dict:
     except CoercionError as exc:
         throw_coercion(exc)
     try:
-        return await arc.relay.save(table, data)  # type: ignore  # dynamic table by design — module docstring
+        return await arc.relay.save(table, data, output=arc.relay.all_columns(table))  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
         _friendly(exc)
 
@@ -277,25 +277,19 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
     except CoercionError as exc:
         throw_coercion(exc)
     try:
-        # save_many()'s update path matches its own RETURNING rows back to
-        # the caller's input by a plain Python dict lookup on "id" (relay/
-        # __init__.py's results_by_id), not a SQL-level comparison — that
-        # only lines up against a real UUID object, the same type every
-        # other admin module already passes (e.g. role["id"] read back off
-        # a prior arc.relay.get/list call). `ids` arrives here as JSON
-        # strings from the browser, so they're parsed back into UUID here
-        # first; a plain string would silently come back as `None` in
-        # `rows` below instead of raising.
+        # `ids` arrives as JSON strings from the browser: parsed into UUID
+        # here so a malformed one is a clear 400 before anything is written.
         uuids = [UUID(i) for i in ids]
     except ValueError:
         arc.relay.throw(f"'{table}': ids must be valid UUIDs.", status=400, code="bad_id")
     try:
-        rows = await arc.relay.save_many(
-            table, [{**patch, "id": i} for i in uuids]  # type: ignore  # dynamic table by design — module docstring
+        saved = await arc.relay.save_many(
+            table, [{**patch, "id": i} for i in uuids],  # type: ignore  # dynamic table by design — module docstring
+            output=arc.relay.all_columns(table),
         )
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True, "count": len(rows), "rows": [redact_row(r) for r in rows]}
+    return {"ok": True, "count": saved["count"], "rows": [redact_row(r) for r in saved["rows"]]}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
@@ -346,10 +340,12 @@ async def save_rows_bulk_by_filter(
     if not ids:
         return {"ok": True, "count": 0, "rows": []}
     try:
-        rows = await arc.relay.save_many(table, [{**patch, "id": i} for i in ids])  # type: ignore  # dynamic table by design — module docstring
+        saved = await arc.relay.save_many(
+            table, [{**patch, "id": i} for i in ids], output=arc.relay.all_columns(table)  # type: ignore  # dynamic table by design — module docstring
+        )
     except _READ_ERRORS as exc:
         _friendly(exc)
-    return {"ok": True, "count": len(rows), "rows": [redact_row(r) for r in rows]}
+    return {"ok": True, "count": saved["count"], "rows": [redact_row(r) for r in saved["rows"]]}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

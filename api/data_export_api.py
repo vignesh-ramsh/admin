@@ -79,6 +79,7 @@ async def start_export(
             "settings": {"filters": filters, "search": search, "fields": fields, "format": format},
             "status": "Queued",
         },
+        output=arc.relay.all_columns(JOB_TABLE),
     )
 
     from admin.jobs.data_export_job import _run_export_job

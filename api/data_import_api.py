@@ -122,6 +122,7 @@ async def start_import(
             },
             "status": "Queued",
         },
+        output=arc.relay.all_columns(JOB_TABLE),
     )
 
     from admin.jobs.data_import_job import _run_import_stage
@@ -165,7 +166,7 @@ async def commit_import(job_id: str) -> dict:
         arc.relay.throw(
             f"Job is '{job['status']}' — only a job awaiting review can be committed.", status=409, code="not_pending_review"
         )
-    updated = await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running"})
+    updated = await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running"}, output=arc.relay.all_columns(JOB_TABLE))
 
     from admin.jobs.data_import_job import _run_import_commit
 
@@ -220,6 +221,7 @@ async def replace_import_file(job_id: str, file: str) -> dict:
             "started_at": None,
             "finished_at": None,
         },
+        output=arc.relay.all_columns(JOB_TABLE),
     )
 
     from admin.jobs.data_import_job import _run_import_stage
@@ -252,6 +254,7 @@ async def resume_import(job_id: str) -> dict:
     updated = await arc.relay.save(
         JOB_TABLE,
         {"id": job_id, "status": "Running", "finished_at": None, "error": None},
+        output=arc.relay.all_columns(JOB_TABLE),
     )
 
     from admin.jobs.data_import_job import _run_import_commit

@@ -43,7 +43,7 @@ async def save_filer_storage(values: dict, identity=None) -> dict:
     if existing is not None:
         payload["id"] = existing["id"]
     # once committed, hooks/FilerStorage.py reads the storages again here and tells the other processes
-    row = await arc.relay.save("filerstorage", payload)
+    row = await arc.relay.save("filerstorage", payload, output=["title"])
     return {"title": row["title"], "created": existing is None}
 
 
