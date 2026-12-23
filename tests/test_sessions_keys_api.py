@@ -64,10 +64,11 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             row = await conn.fetchrow(f'SELECT * FROM "{table}" WHERE {clause}', *where.values())
             return dict(row) if row else None
 
-        async def save(table, data, by=None):
+        async def save(table, data, by=None, output=None):
             columns = [c for c in data if c != "id"]
             sets = ", ".join(f'"{c}" = ${i}' for i, c in enumerate(columns, 2))
-            await conn.execute(f'UPDATE "{table}" SET {sets} WHERE id = $1::uuid', str(data["id"]), *[data[c] for c in columns])
+            row = await conn.fetchrow(f'UPDATE "{table}" SET {sets} WHERE id = $1::uuid RETURNING *', str(data["id"]), *[data[c] for c in columns])
+            return {name: row[name] for name in ["id", *(output or [])]}  # what relay.save() answers with
 
         invalidated = []
 
@@ -94,7 +95,7 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             )
             await conn.execute(
                 'CREATE TABLE "_access_keys" (id uuid primary key default gen_random_uuid(), "user" uuid, key_prefix text, key_hash text, label text, '
-                "scopes jsonb, expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz, created_by text)"
+                "scopes jsonb, allowed_ips jsonb, expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz, created_by text)"
             )
             ann = str(await conn.fetchval("INSERT INTO \"_users\" (email, full_name) VALUES ('ann@x.io', 'Ann Lee') RETURNING id"))
             bob = str(await conn.fetchval("INSERT INTO \"_users\" (email) VALUES ('bob@x.io') RETURNING id"))
@@ -178,6 +179,16 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
                 return sorted(r["label"] for r in (await keys.list_access_keys(**kw))["rows"])
 
             assert await keys.count_keys_by_state() == {"counts": {"active": 3, "expiring": 1, "expired": 1, "revoked": 1}}
+
+            async def own_list(label):
+                return next(r["allowed_ips"] for r in (await keys.list_access_keys())["rows"] if r["label"] == label)
+
+            assert await own_list("never") is None
+            changed = await keys.update_access_key_ips(key_prefix="never", allowed_ips=["203.0.113.7"])
+            assert changed == {"ok": True, "allowed_ips": ["203.0.113.7"]} and await own_list("never") == ["203.0.113.7"]
+            with pytest.raises(Thrown) as missing:
+                await keys.update_access_key_ips(key_prefix="nothing", allowed_ips=[])
+            assert missing.value.code == "not_found"
             assert await labels(state="active") == ["later", "never", "soon"]
             assert await labels(state="expiring") == ["soon"]
             assert await labels(state="expired,revoked") == ["gone", "lapsed"]

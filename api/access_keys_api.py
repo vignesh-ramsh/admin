@@ -119,7 +119,7 @@ async def list_access_keys(
     rows, next_cursor, total = await cursor_page(
         "_access_keys",
         arc.pgdb.schema("_access_keys"),
-        fields=["id", "user", "key_prefix", "label", "scopes", "expires_at", "last_used_at", "revoked_at", "created_by"],
+        fields=["id", "user", "key_prefix", "label", "scopes", "allowed_ips", "expires_at", "last_used_at", "revoked_at", "created_by"],
         filters=filters,
         order_by=("expires_at", True),
         after=after,
@@ -138,6 +138,7 @@ async def list_access_keys(
             "key_prefix": r["key_prefix"],
             "label": r["label"],
             "scopes": r["scopes"],
+            "allowed_ips": r["allowed_ips"],
             "expires_at": r["expires_at"].isoformat() if r["expires_at"] else None,
             "last_used_at": r["last_used_at"].isoformat() if r["last_used_at"] else None,
             "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,
@@ -153,6 +154,7 @@ async def create_access_key(
     scopes: list[str] | None = None,
     label: str | None = None,
     expires_in_days: int | None = None,
+    allowed_ips: list[str] | None = None,
     identity=None,
 ) -> dict:
     user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "has_roles"])
@@ -182,6 +184,7 @@ async def create_access_key(
                 "key_hash": key_hash,
                 "label": label,
                 "scopes": scopes,
+                "allowed_ips": allowed_ips,
                 "expires_at": expires_at,
             },
         )
@@ -192,6 +195,19 @@ async def create_access_key(
         arc.relay.throw("Could not create the access key. Try again.", status=409, code="key_collision")
     # Shown exactly once — only the hash is ever persisted or logged again.
     return {"key": raw_key, "key_prefix": prefix, "id": str(row["id"])}
+
+
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def update_access_key_ips(key_prefix: str, allowed_ips: list[str], identity=None) -> dict:
+    """Replaces the key's own IP list; an empty one removes it. authn's _access_keys hook checks the entries and
+    clears the key's cache entry, so the new list applies from the next request."""
+    row = await arc.relay.get("_access_keys", {"key_prefix": key_prefix}, ["id"])
+    if row is None:
+        arc.relay.throw("Access key not found.", status=404, code="not_found")
+    saved = await arc.relay.save(
+        "_access_keys", {"id": row["id"], "allowed_ips": allowed_ips}, output=["allowed_ips"]
+    )
+    return {"ok": True, "allowed_ips": saved["allowed_ips"]}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])

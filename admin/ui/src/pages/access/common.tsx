@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Copy, Eraser, Plus, RefreshCw, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
@@ -77,9 +77,11 @@ export function PasswordField({ value, onChange, autoFocus }: { value: string; o
 
 /* ---- chips input (allowed IPs) ---- */
 const IP = /^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)(\/([12]?\d|3[0-2]))?$|^[0-9a-f:]{2,39}(\/\d{1,3})?$/i;
-export function ChipsInput({ value, onChange, placeholder, validate = (v) => IP.test(v) || "Not an IP address or CIDR range" }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string; validate?: (v: string) => true | string }) {
+export function ChipsInput({ value, onChange, placeholder, validate = (v) => IP.test(v) || "Not an IP address or CIDR range", onPending }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string; validate?: (v: string) => true | string; /** Told whether there is typed text that is not in `value` yet. */ onPending?: (pending: boolean) => void }) {
   const [draft, setDraft] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const pending = draft.trim() !== "";
+  useEffect(() => onPending?.(pending), [pending]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = () => {
     const parts = draft.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
     if (!parts.length) return;

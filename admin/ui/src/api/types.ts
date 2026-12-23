@@ -189,6 +189,8 @@ export interface AccessKey {
   key_prefix: string;
   label: string | null;
   scopes: string[] | null;
+  /** The key's own IP list. Null: it has none, and the owner's applies. */
+  allowed_ips: string[] | null;
   expires_at: string | null;
   last_used_at: string | null;
   revoked_at: string | null;

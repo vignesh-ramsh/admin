@@ -19,7 +19,7 @@ import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
 import { Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
-import { PruneDialog, RolePills, UserCell } from "./common";
+import { ChipsInput, PruneDialog, RolePills, UserCell } from "./common";
 
 const LABEL: Record<KeyState, string> = { active: "Active", expiring: "Expiring soon", expired: "Expired", revoked: "Revoked" };
 type Filter = "live" | "expiring" | "ended" | "all";
@@ -189,6 +189,7 @@ function KeySheet({ k, onClose, onRevoke, onRotate }: { k: AccessKey; onClose: (
             <span className="flex flex-wrap gap-1.5">{scopes.map((s) => <button key={s} type="button" onClick={() => { const r = roles.data?.rows.find((x) => x.name === s); if (r) { focusStore.set({ kind: "role", id: r.id }); go("roles"); } }} className="rounded-md"><RolePills roles={[s]} /></button>)}</span>
           )}
         </Section>
+        <AllowedIps key={k.id} k={k} editable={live} />
         <KV items={[
           ["Created by", k.created_by ?? "Unknown"],
           ["Expires", k.expires_at ? `${rel(k.expires_at)} · ${formatDateTime(k.expires_at)}` : "Never"],
@@ -199,6 +200,40 @@ function KeySheet({ k, onClose, onRevoke, onRotate }: { k: AccessKey; onClose: (
         <p className="rounded-lg bg-sunken px-3 py-2.5 text-[12.5px] text-text-muted">Only the first 12 characters are stored. If the full key is lost, rotate it — there's no way to see it again.</p>
       </div>
     </SheetFrame>
+  );
+}
+
+const IPS_HINT = "Requests from anywhere else are refused. A list here replaces the owner's; left empty, the owner's applies. Press Enter after each.";
+
+function AllowedIps({ k, editable }: { k: AccessKey; editable: boolean }) {
+  const toast = useToast();
+  const invalidate = useInvalidateAccess();
+  const saved = k.allowed_ips ?? [];
+  const [ips, setIps] = useState(saved);
+  const [pending, setPending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const dirty = ips.join() !== saved.join();
+  const save = async () => {
+    setBusy(true);
+    try {
+      await keysApi.setAllowedIps(k.key_prefix, ips);
+      invalidate();
+      toast.success("Allowed IPs saved", ips.length ? "They apply from the next request." : "The owner's list applies again.");
+    } catch (e) {
+      toast.error("Could not save the allowed IPs", actionError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section title="Allowed IPs" description={editable ? IPS_HINT : undefined}>
+      {!editable ? <p className="font-mono text-[13px] text-text-muted">{saved.length ? saved.join(", ") : "No list of its own"}</p> : (
+        <div className="flex flex-col items-start gap-2">
+          <div className="self-stretch"><ChipsInput value={ips} onChange={setIps} onPending={setPending} placeholder="10.0.0.0/8, 203.0.113.7…" /></div>
+          {dirty && <Button size="sm" variant="primary" disabled={busy || pending} onClick={() => void save()}>{busy ? "Saving…" : "Save IPs"}</Button>}
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -241,6 +276,8 @@ function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; o
   const [picked, setPicked] = useState<User | null>(null);
   const [scopes, setScopes] = useState<string[] | null>(null); // null until the owner is known (a rotation starts from the old scopes)
   const [expiry, setExpiry] = useState<string>(rotate ? (rotate.expires_at ? "90" : "never") : "90");
+  const [ips, setIps] = useState<string[]>(rotate?.allowed_ips ?? []); // a replacement keeps the old key's list
+  const [ipsPending, setIpsPending] = useState(false); // typed but not accepted: creating now would leave it out
   const [revokeOld, setRevokeOld] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -257,14 +294,14 @@ function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; o
   const owner = picked ?? start.data ?? null;
   const grantable = owner ? rolesOf(owner).filter((r) => r !== SUPERUSER) : [];
   const chosen = scopes ?? (rotate ? (rotate.scopes ?? []).filter((s) => grantable.includes(s)) : []);
-  const ok = !!label.trim() && chosen.length > 0 && !!owner && !busy;
+  const ok = !!label.trim() && chosen.length > 0 && !!owner && !ipsPending && !busy;
 
   const create = async () => {
     if (!ok || !owner) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await keysApi.create({ email: owner.email, scopes: chosen, label: label.trim(), expiresInDays: expiry === "never" ? null : Number(expiry) });
+      const r = await keysApi.create({ email: owner.email, scopes: chosen, label: label.trim(), expiresInDays: expiry === "never" ? null : Number(expiry), allowedIps: ips });
       let oldRevoked: boolean | null = null;
       if (rotate && revokeOld) {
         try { await keysApi.revoke(rotate.key_prefix); oldRevoked = true; } catch (e) { oldRevoked = false; toast.error(`The new key exists, but ${rotate.key_prefix}… could not be revoked`, actionError(e)); }
@@ -297,7 +334,7 @@ function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; o
   }
 
   return (
-    <Dialog title={rotate ? `Rotate “${titleOf(rotate)}”` : "Create an access key"} description={rotate ? "A new key with the same owner and scopes. You'll copy it once." : undefined} icon={rotate ? <RefreshCw size={16} /> : <KeyRound size={16} />} onClose={onClose} size="md"
+    <Dialog title={rotate ? `Rotate “${titleOf(rotate)}”` : "Create an access key"} description={rotate ? "A new key with the same owner, scopes and allowed IPs. You'll copy it once." : undefined} icon={rotate ? <RefreshCw size={16} /> : <KeyRound size={16} />} onClose={onClose} size="md"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={() => void create()}>{busy ? "Creating…" : rotate ? "Create replacement" : "Create key"}</Button></>}>
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void create(); }}>
         <Field label="Label" htmlFor="k-label" hint="What uses it, so you know what breaks if you revoke it."><Input id="k-label" autoFocus value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nightly ETL" /></Field>
@@ -316,6 +353,9 @@ function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; o
               {rolesOf(owner).includes(SUPERUSER) && <span className="flex h-8 items-center gap-1.5 rounded-full border border-dashed border-border px-3 text-[13px] text-text-faint" title="Never allowed on an access key"><Shield size={12} /> Superuser</span>}
             </div>
           )}
+        </Field>
+        <Field label="Allowed IPs" hint={IPS_HINT}>
+          <ChipsInput value={ips} onChange={setIps} onPending={setIpsPending} placeholder="Optional: 10.0.0.0/8, 203.0.113.7…" />
         </Field>
         <Field label="Expires" error={error}>
           <div className="flex flex-col gap-1.5">

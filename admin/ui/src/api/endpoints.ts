@@ -251,8 +251,10 @@ export const accessKeys = {
       { method: "GET" },
     ),
   counts: () => call<{ counts: KeyCounts }>("count_keys_by_state", {}, { method: "GET" }),
-  create: (p: { email: string; scopes: string[]; label: string; expiresInDays: number | null }) =>
-    call<CreatedKey>("create_access_key", { email: p.email, scopes: p.scopes, label: p.label, expires_in_days: p.expiresInDays }),
+  create: (p: { email: string; scopes: string[]; label: string; expiresInDays: number | null; allowedIps: string[] }) =>
+    call<CreatedKey>("create_access_key", { email: p.email, scopes: p.scopes, label: p.label, expires_in_days: p.expiresInDays, allowed_ips: p.allowedIps }),
+  setAllowedIps: (keyPrefix: string, allowedIps: string[]) =>
+    call<{ ok: true; allowed_ips: string[] | null }>("update_access_key_ips", { key_prefix: keyPrefix, allowed_ips: allowedIps }),
   revoke: (keyPrefix: string) => call<{ ok: true }>("revoke_access_key", { key_prefix: keyPrefix }),
   prune: (olderThanDays: number) => call<{ ok: true; deleted: number }>("prune_access_keys", { older_than_days: olderThanDays }),
 };
