@@ -3,7 +3,7 @@
  * /api/v1/admin.<fn> (relay's RPC convention); auth uses its own
  * hand-rolled paths (/login, /whoami, ...) served by the authn plugin.
  * Session lives in an httpOnly `arc_session` cookie; mutating requests
- * echo the JS-readable `csrf_token` cookie back as X-CSRF-Token
+ * echo the JS-readable `csrf_token` cookie back as arc-csrf-token
  * (double-submit CSRF pattern). */
 
 export class ApiError extends Error {
@@ -55,7 +55,7 @@ function headers(): Record<string, string> {
   const token = csrfToken();
   return {
     "Content-Type": "application/json",
-    ...(token ? { "X-CSRF-Token": token } : {}),
+    ...(token ? { "arc-csrf-token": token } : {}),
   };
 }
 

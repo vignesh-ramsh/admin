@@ -28,7 +28,7 @@ export async function uploadFile(file: File, options: { storage?: string; privat
   const res = await fetch(`/files/upload${qs ? `?${qs}` : ""}`, {
     method: "POST",
     credentials: "same-origin",
-    headers: token ? { "X-CSRF-Token": token } : {},
+    headers: token ? { "arc-csrf-token": token } : {},
     body: form,
   });
   if (!res.ok) {
