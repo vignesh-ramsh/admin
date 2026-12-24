@@ -233,11 +233,14 @@ async def resume_import(job_id: str) -> dict:
     """Retry-only (see admin/jobs/data_import_job.py's own docstring): re-
     enqueues the COMMIT phase to re-process whatever's still pending/
     failed, using each row's own already-stored raw_data — never re-reads
-    the original file, never re-stages. Rejects a job that isn't in a
+    the original file, never re-stages. The one exception is a job that
+    failed while its file was still being read: that is read again from the
+    top and stops for review, as the first time, because the rows stored so
+    far are only the start of the file. Rejects a job that isn't in a
     genuinely resumable terminal state, guarding a double-click or a
     second browser tab against launching two overlapping runs of the same
     job."""
-    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "table"])
+    job = await arc.relay.get(JOB_TABLE, job_id, ["id", "status", "direction", "table", "stats"])
     if job is None:
         arc.relay.throw("Import job not found.", status=404, code="not_found")
     if job["direction"] != "Import":
@@ -249,12 +252,12 @@ async def resume_import(job_id: str) -> dict:
             status=409,
             code="not_resumable",
         )
+    from admin.jobs.data_import_job import _run_import_commit, _run_import_stage, reading_finished
+
+    commit = reading_finished(job)
     updated = await arc.relay.save(
         JOB_TABLE,
-        {"id": job_id, "status": "Running", "finished_at": None, "error": None},
+        {"id": job_id, "status": "Running" if commit else "Queued", "finished_at": None, "error": None},
     )
-
-    from admin.jobs.data_import_job import _run_import_commit
-
-    arc.relay.enqueue(_run_import_commit, str(job_id))
+    arc.relay.enqueue(_run_import_commit if commit else _run_import_stage, str(job_id))
     return updated

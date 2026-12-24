@@ -193,6 +193,12 @@ async def _iter_raw_data(job_id: str, batch_size: int) -> AsyncIterator[dict[str
             yield w["raw_data"]
 
 
+def reading_finished(job: dict[str, Any]) -> bool:
+    """Whether the whole file has been copied into _data_import_row. The total is saved last, after the last
+    row, so rows without one are the start of a file whose reading was cut short."""
+    return (job.get("stats") or {}).get("total") is not None
+
+
 def _build_row(
     raw_data: dict[str, Any],
     column_mapping: dict[str, str],
@@ -255,18 +261,17 @@ def _build_row(
 
 
 async def _ensure_row_bookkeeping(job: dict) -> None:
-    """First run only: streams the file once, inserts one _data_import_row
-    per data row. The `existing` check is what makes this safe against
-    _run_import_stage being redelivered/retried for the same job_id (a
-    background task queue's normal at-least-once semantics, not a
-    hypothetical) — without it, a redelivery would double-insert every
-    row rather than being a no-op. replace_import_file explicitly wipes
-    _data_import_row before re-enqueuing a fresh stage pass, so a
-    genuine re-stage (as opposed to a redelivery of the same attempt)
-    still runs this for real."""
-    existing = await arc.relay.list("_data_import_row", fields=["id"], filters={"job": job["id"]}, limit=1)
-    if existing:
+    """Streams the file once, inserts one _data_import_row per data row, and
+    saves the total last. _run_import_stage can be run again for the same
+    job_id (a background task queue's normal at-least-once semantics, not a
+    hypothetical): a finished reading (reading_finished) is then left as it
+    is, or every row would be doubled; one that was cut short (a crash, a
+    bad line in the file) starts again from the top, or the rest of the file
+    would be lost without a word. replace_import_file clears the total, so a
+    new file is read for real."""
+    if reading_finished(job):
         return
+    await arc.relay.sql('DELETE FROM "_data_import_row" WHERE job = $1', job["id"], new_transaction=True)
 
     file_row = await arc.relay.get("filerfile", job["file"], ["storage", "storage_key", "original_filename"])
     columns, data_rows = await read_all_rows(file_row)
