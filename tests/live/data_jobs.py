@@ -1,5 +1,8 @@
 """Import and export as a named user, with a real worker; and an import whose reading of the file is cut short."""
 
+import asyncio
+import io
+
 import arc
 from arc.testing import lineup_worker, run_checks, until
 from relay.ambient import _call_context
@@ -62,7 +65,8 @@ async def imports(check):
         state = await until(watch, lambda state: state["status"] in ENDED, 40)
         got = state["status"], await rows_like(f"{on_error}-"), (await copied(job["id"]))[0]
         check(f"import ({on_error}): {written} rows in, {kept} kept as failed", got == (status, written, kept), (got, state))
-        check(f"import ({on_error}): progress can be seen while it runs", len(progress) > 2, progress)
+        if on_error == "skip":  # abort has few steps, easy to miss when looking now and then: see write_stage
+            check(f"import ({on_error}): progress can be seen while it runs", len(progress) > 2, progress)
 
 
 async def exports(check):
@@ -129,12 +133,130 @@ async def cut_short(check):
     check("Retry reads the whole file again and waits for review", got == ("PendingReview", (1000, 1000), 0), got)
 
 
+async def write_stage(check):
+    """The second half, writing the rows: cut short, started twice, and fed from a spreadsheet."""
+    from admin.jobs import data_import_job
+
+    save = arc.relay.save
+    save_many = arc.relay.save_many
+
+    async def ready_import(name, content, on_error="skip", content_type="text/csv"):
+        file = await arc.filer.upload(content, filename=name, content_type=content_type, private=True)
+        settings = {
+            "column_mapping": {"number": "number", "customer": "customer"}, "match_on": None, "import_type": "insert",
+            "on_error": on_error, "null_on_empty": False,
+        }  # fmt: skip
+        job = await save(
+            JOBS, {"table": "trialorder", "direction": "Import", "file": file["id"], "settings": settings, "status": "Queued"}
+        )
+        await arc.relay.run_in_transaction(lambda: data_import_job._run_import_stage(str(job["id"])))
+        return job
+
+    def csv(prefix, count):
+        return ("number,customer\n" + "".join(f"{prefix}{i},c\n" for i in range(count))).encode()
+
+    async def write(job):
+        await arc.relay.run_in_transaction(lambda: data_import_job._run_import_commit(str(job["id"])))
+
+    for on_error in ("skip", "abort"):
+        for after_batches in (1, 2):
+            prefix = f"die-{on_error}{after_batches}-"
+            job = await ready_import("a.csv", csv(prefix, 60), on_error)
+            batches = 0
+
+            async def dies(table, rows, after=after_batches, **options):
+                nonlocal batches
+                result = await save_many(table, rows, **options)
+                batches += 1
+                if table == "trialorder" and batches == after:
+                    raise Crash
+                return result
+
+            arc.relay.save_many = dies
+            try:
+                await write(job)
+            except Crash:
+                pass
+            finally:
+                arc.relay.save_many = save_many
+            written = await rows_like(prefix)
+            left = (await copied(job["id"]))[0]
+            check(f"import ({on_error}) dies writing batch {after_batches}: each row is written or still to do", written + left == 60, (written, left))
+            await write(job)
+            state = await read_job(job["id"])
+            got = state["status"], await rows_like(prefix), state["stats"]
+            check("run again: 60 rows, none failed", got == ("Completed", 60, {"total": 60, "succeeded": 60, "failed": 0}), got)
+
+    job = await ready_import("a.csv", csv("steps-", 4500), "abort")
+    seen = []
+
+    async def looks(table, rows, **options):
+        if table == "trialorder":  # arc.pgdb: another connection, so only what is saved
+            saved = await arc.pgdb.fetch_val("SELECT stats->>'succeeded' FROM _data_import_export_job WHERE id = $1", job["id"])
+            seen.append((int(saved or 0), await rows_like("steps-")))
+        return await save_many(table, rows, **options)
+
+    arc.relay.save_many = looks
+    try:
+        await write(job)
+    finally:
+        arc.relay.save_many = save_many
+    steps = [written for _, written in seen] == list(range(0, 4500, 500)) and all(0 <= written - saved <= 500 for saved, written in seen)
+    check("import (abort): others see each batch and the progress when it is written", steps, seen)
+
+    job = await ready_import("a.csv", csv("both-", 300))
+    await asyncio.gather(write(job), write(job))
+    got = (await read_job(job["id"]))["status"], await rows_like("both-")
+    check("the same job run twice side by side: each row once, none failed", got == ("Completed", 300), got)
+
+    for function, status in (("commit_import", "PendingReview"), ("resume_import", "Failed")):
+        started = []
+        for _ in range(8):
+            job = await save(
+                JOBS,
+                {"table": "trialorder", "direction": "Import", "settings": {}, "stats": {"total": 1}, "status": status},
+            )
+
+            async def click(id=str(job["id"])):
+                await arc.relay.run_in_transaction(lambda: arc.relay.call(f"admin.{function}", job_id=id))
+
+            answers = await asyncio.gather(click(), click(), return_exceptions=True)
+            queued = await arc.pgdb.fetch_val("SELECT count(*) FROM _job_log WHERE payload::text LIKE $1", f"%{job['id']}%")
+            started.append((queued, sorted(getattr(answer, "status", 200) for answer in answers)))
+        check(f"{function} clicked twice at once: one job, one 409", started == [(1, [200, 409])] * 8, started)
+
+    import openpyxl
+
+    cells = {"text": "c", "whole": 7, "part": 7.5, "phone": 919876543210, "large": 123456789012.0, "yes": True, "empty": None}
+    book = openpyxl.Workbook()
+    book.active.append(["number", "customer"])
+    for name, value in cells.items():
+        book.active.append([f"xl-{name}", value])
+    book.active.append([4711, "a number in the required column"])
+    content = io.BytesIO()
+    book.save(content)
+    job = await ready_import(
+        "a.xlsx", content.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    await write(job)
+    got = {
+        row["number"].removeprefix("xl-"): row["customer"]
+        for row in await arc.pgdb.fetch("SELECT number, customer FROM trialorder WHERE number LIKE 'xl-%' OR number = '4711'")
+    }
+    wanted = {
+        "text": "c", "whole": "7", "part": "7.5", "phone": "919876543210", "large": "123456789012", "yes": "TRUE", "empty": None,
+        "4711": "a number in the required column",
+    }  # fmt: skip
+    check("numbers in an Excel file go into text columns as text", got == wanted, got)
+
+
 async def main(check):
     _call_context.set(CallContext(actor="live-tests"))  # a named user: every write says who made it
     with lineup_worker():
         await imports(check)
         await exports(check)
         await cut_short(check)
+    await write_stage(check)
 
 
 run_checks(main)

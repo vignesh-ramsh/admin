@@ -32,6 +32,8 @@ class Relay:
         return [{"id": r} for r in self.rows[: k.get("limit")]]
 
     async def sql(self, statement, *args, **k):
+        if "FOR NO KEY UPDATE" in statement:  # the job's row, locked while it is still in one of these statuses
+            return [{"id": "j"}] if args[0] == "j" and self.job["status"] in args[1] else []
         assert statement == 'DELETE FROM "_data_import_row" WHERE job = $1' and args == ("j",)
         self.rows.clear()
 

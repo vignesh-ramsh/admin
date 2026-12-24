@@ -148,6 +148,17 @@ async def list_import_row_errors(job_id: str, after: str | None = None, limit: i
     return {"rows": rows, "next_cursor": next_cursor, "total": total}
 
 
+async def _hold_job(job_id: str, wanted: frozenset[str]) -> None:
+    """Locks an import job until this call is saved, and refuses if it is no longer in one of the `wanted` statuses.
+    Two requests at the same moment (a double click, a second tab) both read a job that may be started: the second one
+    waits here for the first, then sees the new status, so that the rows are not imported twice."""
+    held = await arc.relay.sql(
+        f'SELECT id FROM "{JOB_TABLE}" WHERE id = $1 AND status = ANY($2::text[]) FOR NO KEY UPDATE', job_id, sorted(wanted)
+    )
+    if not held:
+        arc.relay.throw("This job was just changed by another request.", status=409, code="job_changed")
+
+
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def commit_import(job_id: str) -> dict:
     """PendingReview -> Running. The one action that actually starts
@@ -165,6 +176,7 @@ async def commit_import(job_id: str) -> dict:
         arc.relay.throw(
             f"Job is '{job['status']}' — only a job awaiting review can be committed.", status=409, code="not_pending_review"
         )
+    await _hold_job(job_id, frozenset({"PendingReview"}))
     updated = await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running"})
 
     from admin.jobs.data_import_job import _run_import_commit
@@ -199,6 +211,7 @@ async def replace_import_file(job_id: str, file: str) -> dict:
         )
 
     new_file_row = await load_filerfile_row(file)
+    await _hold_job(job_id, _REPLACEABLE_STATUSES)
 
     old_rows = await arc.relay.list("_data_import_row", fields=["id"], filters={"job": job_id}, limit=None)
     if old_rows:
@@ -255,6 +268,7 @@ async def resume_import(job_id: str) -> dict:
     from admin.jobs.data_import_job import _run_import_commit, _run_import_stage, reading_finished
 
     commit = reading_finished(job)
+    await _hold_job(job_id, _RESUMABLE_STATUSES)
     updated = await arc.relay.save(
         JOB_TABLE,
         {"id": job_id, "status": "Running" if commit else "Queued", "finished_at": None, "error": None},

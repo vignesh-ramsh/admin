@@ -35,9 +35,10 @@ cell in the source file will fail again on resume — fixing that requires
 replacing the file (while still Queued/PendingReview) or starting a fresh
 import, not resuming this one.
 
-Every write here has `new_transaction=True`: a job is one transaction by default (saved together at the
-end), and an import must show its progress, keep the rows that did go in, and not hold a large table's rows
-locked for as long as the file takes.
+Nothing here waits for the end of the job to be saved: a job is one transaction by default, and an import must
+show its progress, keep the rows that did go in, and not hold a large table's rows locked for as long as the file
+takes. Rows are written a batch at a time, each batch in one transaction with taking it off the job's list
+(_write_batch); every other write has `new_transaction=True`.
 """
 
 from __future__ import annotations
@@ -199,6 +200,43 @@ def reading_finished(job: dict[str, Any]) -> bool:
     return (job.get("stats") or {}).get("total") is not None
 
 
+#: Column types that hold text, whatever the file's cell holds.
+_TEXT_TYPES = frozenset({"STRING", "TEXT", "EMAIL", "PHONE", "SELECT"})
+
+
+def _as_text(value: Any) -> Any:
+    """A spreadsheet's number or true/false as the text it shows there: Excel keeps a phone number or a code typed
+    into a cell as a number, and a large one as 123456789012.0. Anything else is returned as it is."""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value) if isinstance(value, (int, float)) else value
+
+
+async def _write_batch(job_id: str, batch: list[tuple[dict, dict]], write: Any) -> int:
+    """`await write(payloads)` for the rows of `batch` ([(payload, staging row), ...]), and take them off the job's
+    list, as ONE transaction: a process that dies leaves a batch written and off the list, or neither, so running the
+    job again neither writes a row twice nor reports one that went in as failed. Returns how many were written.
+
+    The rows are taken off first: a second run of the same job waits for this one there, finds them gone, and leaves
+    them alone."""
+
+    async def both() -> int:
+        taken = await arc.relay.sql(
+            'DELETE FROM "_data_import_row" WHERE job = $1 AND id = ANY($2::uuid[]) RETURNING id',
+            job_id,
+            [w["id"] for _payload, w in batch],
+        )
+        ids = {str(row["id"]) for row in taken}
+        payloads = [payload for payload, w in batch if str(w["id"]) in ids]
+        if payloads:
+            await write(payloads)
+        return len(payloads)
+
+    return await arc.relay.run_in_transaction(both)
+
+
 def _build_row(
     raw_data: dict[str, Any],
     column_mapping: dict[str, str],
@@ -253,6 +291,8 @@ def _build_row(
                 return None, f"'{field_name}': no matching row for {raw_value!r}"
             out[field_name] = str(raw_value)
             continue
+        if field.type in _TEXT_TYPES:
+            raw_value = _as_text(raw_value)
         try:
             out[field_name] = coerce_value(field, raw_value)
         except CoercionError as exc:
@@ -387,22 +427,10 @@ async def _run_import_commit(job_id: str) -> None:
             schema, column_mapping, _iter_raw_data(job_id, _WORK_ROW_SCAN_BATCH)
         )
 
-        # A resumed run's work queue only holds pending/failed rows — a
-        # row that already succeeded on an earlier run isn't reprocessed,
-        # so it isn't recounted by the loop below either. Seeded from the
-        # job's own last-flushed stats rather than counting real "success"
-        # rows in _data_import_row (the row table's own succeeded count
-        # would undercount, per this design's whole point: a row is
-        # deleted the moment it's marked success, so no evidence survives
-        # to count later — see each success site below). flush_progress's
-        # existing cadence (every _PROGRESS_EVERY_ROWS rows or
-        # _PROGRESS_EVERY_SECONDS) bounds how stale this can be on a
-        # resume after a crash: at most one partial flush interval's
-        # worth of successes undercounted in the job's own stats — the
-        # actual target-table writes and dedup are unaffected either way,
-        # since a deleted-and-succeeded row is never re-picked-up by
-        # _iter_work_row_batches regardless of what the stats say.
-        succeeded = job["stats"]["succeeded"] if job.get("stats") else 0
+        # A row leaves _data_import_row in the transaction that writes it, so what is no longer there went in:
+        # on an earlier run of this job (a crash, a Retry), whatever its last saved progress says.
+        waiting = await arc.relay.count("_data_import_row", {"job": job_id, "status": {"in": ["pending", "failed"]}})
+        succeeded = max((job.get("stats") or {}).get("total") or 0, waiting) - waiting
         failed = 0
         total = job["stats"]["total"] if job.get("stats") else None
         last_progress_at = time.monotonic()
@@ -416,6 +444,16 @@ async def _run_import_commit(job_id: str) -> None:
                     {"id": job_id, "stats": {"total": total, "succeeded": succeeded, "failed": failed}}, new_transaction=True,
                 )
                 last_progress_at = now
+
+        async def write_one(payloads: list[dict]) -> None:
+            await arc.relay.save(
+                job["table"], payloads[0], match_on=match_on, allow_insert=allow_insert, allow_update=allow_update  # type: ignore  # job["table"] is resolved at runtime, not a literal
+            )
+
+        async def write_many(payloads: list[dict]) -> None:
+            await arc.relay.save_many(
+                job["table"], payloads, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update  # type: ignore  # job["table"] is resolved at runtime, not a literal
+            )
 
         if settings["on_error"] == "abort":
             # Pre-flight: every unresolved REFERENCE must be known BEFORE
@@ -459,14 +497,12 @@ async def _run_import_commit(job_id: str) -> None:
             # bounded to _ABORT_CHUNK rows in memory at a time rather than
             # the whole job's queue.
             async for chunk in _iter_work_row_batches(job_id, _ABORT_CHUNK):
-                payloads = [
-                    _build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)[0]
+                built = [
+                    (_build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)[0], w)
                     for w in chunk
                 ]
                 try:
-                    await arc.relay.save_many(
-                        job["table"], payloads, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update, new_transaction=True  # type: ignore  # job["table"] is resolved at runtime, not a literal
-                    )
+                    succeeded += await _write_batch(job_id, built, write_many)
                 except Exception as exc:  # noqa: BLE001 - recorded on every row in this chunk, then re-raised path below
                     for w in chunk:
                         await arc.relay.save(
@@ -484,25 +520,6 @@ async def _run_import_commit(job_id: str) -> None:
                         }, new_transaction=True,
                     )
                     return
-                # save_many()'s return is [*inserts, *updates] in that
-                # relative order — NOT input order — and a match_on that
-                # fans out turns one input row into several updates, so
-                # there's no safe way to zip its result back to `chunk`
-                # positionally. Record success without resolved_row_id
-                # rather than risk attaching the wrong id to a row.
-                await arc.relay.save_many(
-                    "_data_import_row", [{"id": w["id"], "status": "success", "error": None} for w in chunk], new_transaction=True
-                )
-                # A successful row's own staging record has no further
-                # purpose — only failed rows need to stick around for the
-                # error review UI and Resume (2026-08-26 design: preserve
-                # just the failures out of a large import, not every row
-                # that already wrote cleanly). The "mark success" write
-                # above still happens first and stays durable regardless
-                # of whether this delete lands, so a crash between the two
-                # only ever leaves a harmless orphaned success row behind.
-                await arc.relay.delete_many("_data_import_row", [w["id"] for w in chunk], new_transaction=True)
-                succeeded += len(chunk)
                 await flush_progress()
 
         else:  # "skip"
@@ -522,53 +539,20 @@ async def _run_import_commit(job_id: str) -> None:
 
                 if built:
                     try:
-                        await arc.relay.save_many(
-                            job["table"],
-                            [p for p, _w in built],
-                            match_on=match_on,
-                            allow_insert=allow_insert,
-                            allow_update=allow_update, new_transaction=True,
-                        )
+                        succeeded += await _write_batch(job_id, built, write_many)
                     except Exception:
                         # Optimistic batch had a bad row somewhere in it —
                         # fall back to one-at-a-time for just this batch,
                         # so the OTHER rows in it (which were actually
                         # fine) don't get punished for the one that wasn't.
-                        # arc.relay.save() (unlike save_many()) returns
-                        # exactly one row for exactly one call, so
-                        # resolved_row_id is safe to record here.
-                        #
-                        # Only the target-table write itself is inside the
-                        # try — marking "success" and deleting the staging
-                        # row happen unconditionally once that write is
-                        # confirmed, so neither can be mistaken for a row
-                        # failure the way nesting them inside the same
-                        # try/except used to risk.
                         for payload, w in built:
                             try:
-                                result_row = await arc.relay.save(
-                                    job["table"], payload, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update, new_transaction=True
-                                )
+                                succeeded += await _write_batch(job_id, [(payload, w)], write_one)
                             except Exception as row_exc:  # noqa: BLE001 - this row's own failure, recorded and skipped
                                 await arc.relay.save(
                                     "_data_import_row", {"id": w["id"], "status": "failed", "error": str(row_exc)}, new_transaction=True
                                 )
                                 failed += 1
-                                continue
-                            await arc.relay.save(
-                                "_data_import_row",
-                                {"id": w["id"], "status": "success", "resolved_row_id": result_row["id"], "error": None}, new_transaction=True,
-                            )
-                            await arc.relay.delete("_data_import_row", w["id"], new_transaction=True)
-                            succeeded += 1
-                    else:
-                        # Same non-positional-return caveat as abort-mode
-                        # above — mark success without resolved_row_id.
-                        await arc.relay.save_many(
-                            "_data_import_row", [{"id": w["id"], "status": "success", "error": None} for _p, w in built], new_transaction=True
-                        )
-                        await arc.relay.delete_many("_data_import_row", [w["id"] for _p, w in built], new_transaction=True)
-                        succeeded += len(built)
                 await flush_progress()
 
         await flush_progress(force=True)

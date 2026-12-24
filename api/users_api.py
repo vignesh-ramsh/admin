@@ -100,13 +100,16 @@ def _escape_like(value: str) -> str:
 
 async def _guard_last_superuser(user_id, *, why: str) -> None:
     """Somebody must stay able to sign in as Superuser: refuse a change that would leave no OTHER
-    active holder of the role."""
-    others = await arc.relay.sql_val(
-        'SELECT count(*) FROM "_users" WHERE COALESCE(has_roles ? $1, false) AND status = \'Active\' AND id <> $2::uuid',
+    active holder of the role.
+
+    The holders' rows are locked until this call's transaction ends. Without that, two Superusers removing each
+    other at the same moment would each still count the other one. The second one waits here, and then finds the
+    rows as the first one left them. (NO KEY: they can still sign in meanwhile.)"""
+    holders = await arc.relay.sql(
+        'SELECT id FROM "_users" WHERE COALESCE(has_roles ? $1, false) AND status = \'Active\' ORDER BY id FOR NO KEY UPDATE',
         SUPERUSER_ROLE_NAME,
-        str(user_id),
     )
-    if not others:
+    if all(str(row["id"]) == str(user_id) for row in holders):
         arc.relay.throw(
             f"{why} — they are the only active Superuser. Make someone else a Superuser first.",
             status=400,

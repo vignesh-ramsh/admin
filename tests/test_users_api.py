@@ -60,6 +60,7 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
             return await conn.fetchval(query, *args)
 
         async def get(table, where, fields=None):
+            where = where if isinstance(where, dict) else {"id": where}
             clause = " AND ".join(f'"{k}" = ${i}' for i, k in enumerate(where, 1))
             row = await conn.fetchrow(f'SELECT * FROM "{table}" WHERE {clause}', *where.values())
             return dict(row) if row else None
@@ -76,6 +77,9 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
             revoked.append(str(user_id))
             return 1
 
+        async def clear_login_failures(*args, **kw):
+            pass
+
         relay = SimpleNamespace(
             throw=_throw,
             QueryError=Exception,
@@ -89,7 +93,7 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
         monkeypatch.setattr(arc, "relay", relay, raising=False)
         monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda table: schemas[table], ref_columns=lambda: {}), raising=False)
         monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
-        monkeypatch.setattr(arc, "authn", SimpleNamespace(revoke_user_sessions=revoke_user_sessions), raising=False)
+        monkeypatch.setattr(arc, "authn", SimpleNamespace(revoke_user_sessions=revoke_user_sessions, clear_login_failures=clear_login_failures), raising=False)
         users, keys = _load("users_api"), _load("access_keys_api")
         monkeypatch.setattr(users, "arc", arc)
 
@@ -104,7 +108,8 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
             await conn.execute(
                 'CREATE TABLE "_users" (id uuid primary key default gen_random_uuid(), email text unique, password_hash text, '
                 "status text, has_roles jsonb, max_sessions int, allowed_ips jsonb, failed_login_count int, locked_until timestamptz, "
-                "last_login_at timestamptz, username text, full_name text, created_by text, updated_by text, theme text)"
+                "last_login_at timestamptz, username text, full_name text, created_by text, updated_by text, theme text, "
+                "enable_mfa boolean, signing_public_key text)"
             )
             await conn.execute('CREATE TABLE "_sessions" (id uuid primary key default gen_random_uuid(), "user" uuid, revoked_at timestamptz, expires_at timestamptz)')
             await conn.execute(
@@ -169,7 +174,7 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
                 await users.get_user("00000000-0000-0000-0000-000000000000")
             assert missing.value.status == 404
 
-            assert await users.count_users_by_status() == {"counts": {"Active": 2, "Inactive": 1, "Locked": 1}}
+            assert await users.count_users_by_status() == {"counts": {"Active": 2, "Inactive": 1, "Locked": 1, "Flagged": 0}}
 
             # --- guards: nobody locks themselves out, and a Superuser always remains
             with pytest.raises(Thrown) as own:
