@@ -114,7 +114,7 @@ async def _run_export_job(job_id: str) -> None:
         logger.error(f"export job {job_id} vanished before it could run")
         return
 
-    await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running", "started_at": arc.tz.utcnow()})
+    await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running", "started_at": arc.tz.utcnow()}, new_transaction=True)
 
     try:
         settings = job["settings"]
@@ -161,7 +161,7 @@ async def _run_export_job(job_id: str) -> None:
             )
             if rows_total is None:
                 rows_total = total
-                await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": 0}})
+                await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": 0}}, new_transaction=True)
             for row in page_rows:
                 values = [row.get(f) for f in fields]
                 if writer is not None:
@@ -172,13 +172,13 @@ async def _run_export_job(job_id: str) -> None:
 
             now_ts = arc.tz.utcnow().timestamp()
             if rows_written % _PROGRESS_EVERY_ROWS == 0 or now_ts - last_progress_at >= _PROGRESS_EVERY_SECONDS:
-                await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": rows_written}})
+                await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": rows_written}}, new_transaction=True)
                 last_progress_at = now_ts
 
             if cursor is None:
                 break
 
-        await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": rows_written}})
+        await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": rows_written}}, new_transaction=True)
 
         if writer is not None:
             content = buf.getvalue().encode("utf-8")
@@ -195,10 +195,10 @@ async def _run_export_job(job_id: str) -> None:
         )
         await arc.relay.save(
             JOB_TABLE,
-            {"id": job_id, "status": "Completed", "file": file_row["id"], "finished_at": arc.tz.utcnow()},
+            {"id": job_id, "status": "Completed", "file": file_row["id"], "finished_at": arc.tz.utcnow()}, new_transaction=True,
         )
     except Exception as exc:  # noqa: BLE001 - a background job must record its own failure, never crash silently
         logger.error(f"export job {job_id} failed: {exc}")
         await arc.relay.save(
-            JOB_TABLE, {"id": job_id, "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}
+            JOB_TABLE, {"id": job_id, "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}, new_transaction=True
         )

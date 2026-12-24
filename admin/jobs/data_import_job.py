@@ -34,6 +34,10 @@ exist, but it also means a row that failed because of a genuinely bad
 cell in the source file will fail again on resume — fixing that requires
 replacing the file (while still Queued/PendingReview) or starting a fresh
 import, not resuming this one.
+
+Every write here has `new_transaction=True`: a job is one transaction by default (saved together at the
+end), and an import must show its progress, keep the rows that did go in, and not hold a large table's rows
+locked for as long as the file takes.
 """
 
 from __future__ import annotations
@@ -274,12 +278,12 @@ async def _ensure_row_bookkeeping(job: dict) -> None:
         raw_data = dict(zip(columns, raw_row))
         batch.append({"job": job["id"], "row_number": row_number, "raw_data": raw_data, "status": "pending"})
         if len(batch) >= _BOOKKEEPING_BATCH:
-            await arc.relay.save_many("_data_import_row", batch)  # type: ignore  # batch accumulates via .append(), not a literal — see arc/stubs.py's _relay_stub_source docstring
+            await arc.relay.save_many("_data_import_row", batch, new_transaction=True)  # type: ignore  # batch accumulates via .append(), not a literal — see arc/stubs.py's _relay_stub_source docstring
             batch = []
     if batch:
-        await arc.relay.save_many("_data_import_row", batch)  # type: ignore  # batch accumulates via .append(), not a literal — see arc/stubs.py's _relay_stub_source docstring
+        await arc.relay.save_many("_data_import_row", batch, new_transaction=True)  # type: ignore  # batch accumulates via .append(), not a literal — see arc/stubs.py's _relay_stub_source docstring
 
-    await arc.relay.save(JOB_TABLE, {"id": job["id"], "stats": {"total": row_number, "succeeded": 0, "failed": 0}})
+    await arc.relay.save(JOB_TABLE, {"id": job["id"], "stats": {"total": row_number, "succeeded": 0, "failed": 0}}, new_transaction=True)
 
 
 async def _refuse_protected_table(job: dict[str, Any]) -> bool:
@@ -291,7 +295,7 @@ async def _refuse_protected_table(job: dict[str, Any]) -> bool:
     except Exception as exc:  # noqa: BLE001 - relay.throw raises its own error type; any refusal marks the job Failed
         logger.error(f"import job {job['id']} refused: {exc}")
         await arc.relay.save(
-            JOB_TABLE, {"id": job["id"], "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}
+            JOB_TABLE, {"id": job["id"], "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}, new_transaction=True
         )
         return True
     return False
@@ -308,7 +312,7 @@ async def _run_import_stage(job_id: str) -> None:
     if await _refuse_protected_table(job):
         return
 
-    await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running", "started_at": arc.tz.utcnow()})
+    await arc.relay.save(JOB_TABLE, {"id": job_id, "status": "Running", "started_at": arc.tz.utcnow()}, new_transaction=True)
 
     try:
         await _ensure_row_bookkeeping(job)
@@ -336,7 +340,7 @@ async def _run_import_stage(job_id: str) -> None:
             for w in batch:
                 _payload, err = _build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)
                 if err is not None:
-                    await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err})
+                    await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err}, new_transaction=True)
                     failed += 1
 
         await arc.relay.save(
@@ -345,12 +349,12 @@ async def _run_import_stage(job_id: str) -> None:
                 "id": job_id,
                 "status": "PendingReview",
                 "stats": {"total": total, "succeeded": 0, "failed": failed},
-            },
+            }, new_transaction=True,
         )
     except Exception as exc:  # noqa: BLE001 - a background job must record its own failure, never crash silently
         logger.error(f"import job {job_id} staging failed: {exc}")
         await arc.relay.save(
-            JOB_TABLE, {"id": job_id, "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}
+            JOB_TABLE, {"id": job_id, "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}, new_transaction=True
         )
 
 
@@ -404,7 +408,7 @@ async def _run_import_commit(job_id: str) -> None:
             if force or (succeeded + failed) % _PROGRESS_EVERY_ROWS == 0 or now - last_progress_at >= _PROGRESS_EVERY_SECONDS:
                 await arc.relay.save(
                     JOB_TABLE,
-                    {"id": job_id, "stats": {"total": total, "succeeded": succeeded, "failed": failed}},
+                    {"id": job_id, "stats": {"total": total, "succeeded": succeeded, "failed": failed}}, new_transaction=True,
                 )
                 last_progress_at = now
 
@@ -428,7 +432,7 @@ async def _run_import_commit(job_id: str) -> None:
 
             if preflight_errors:
                 for w, err in preflight_errors:
-                    await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err})
+                    await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err}, new_transaction=True)
                 failed = len(preflight_errors)
                 await flush_progress(force=True)
                 await arc.relay.save(
@@ -438,7 +442,7 @@ async def _run_import_commit(job_id: str) -> None:
                         "status": "Failed",
                         "error": f"{len(preflight_errors)} row(s) failed to resolve — nothing was written",
                         "finished_at": arc.tz.utcnow(),
-                    },
+                    }, new_transaction=True,
                 )
                 return
 
@@ -456,12 +460,12 @@ async def _run_import_commit(job_id: str) -> None:
                 ]
                 try:
                     await arc.relay.save_many(
-                        job["table"], payloads, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update  # type: ignore  # job["table"] is resolved at runtime, not a literal
+                        job["table"], payloads, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update, new_transaction=True  # type: ignore  # job["table"] is resolved at runtime, not a literal
                     )
                 except Exception as exc:  # noqa: BLE001 - recorded on every row in this chunk, then re-raised path below
                     for w in chunk:
                         await arc.relay.save(
-                            "_data_import_row", {"id": w["id"], "status": "failed", "error": str(exc)}
+                            "_data_import_row", {"id": w["id"], "status": "failed", "error": str(exc)}, new_transaction=True
                         )
                     failed += len(chunk)
                     await flush_progress(force=True)
@@ -472,7 +476,7 @@ async def _run_import_commit(job_id: str) -> None:
                             "status": "Failed",
                             "error": f"batch commit failed: {exc}",
                             "finished_at": arc.tz.utcnow(),
-                        },
+                        }, new_transaction=True,
                     )
                     return
                 # save_many()'s return is [*inserts, *updates] in that
@@ -482,7 +486,7 @@ async def _run_import_commit(job_id: str) -> None:
                 # positionally. Record success without resolved_row_id
                 # rather than risk attaching the wrong id to a row.
                 await arc.relay.save_many(
-                    "_data_import_row", [{"id": w["id"], "status": "success", "error": None} for w in chunk]
+                    "_data_import_row", [{"id": w["id"], "status": "success", "error": None} for w in chunk], new_transaction=True
                 )
                 # A successful row's own staging record has no further
                 # purpose — only failed rows need to stick around for the
@@ -492,7 +496,7 @@ async def _run_import_commit(job_id: str) -> None:
                 # above still happens first and stays durable regardless
                 # of whether this delete lands, so a crash between the two
                 # only ever leaves a harmless orphaned success row behind.
-                await arc.relay.delete_many("_data_import_row", [w["id"] for w in chunk])
+                await arc.relay.delete_many("_data_import_row", [w["id"] for w in chunk], new_transaction=True)
                 succeeded += len(chunk)
                 await flush_progress()
 
@@ -508,7 +512,7 @@ async def _run_import_commit(job_id: str) -> None:
                         built.append((payload, w))
 
                 for w, err in batch_errors:
-                    await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err})
+                    await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err}, new_transaction=True)
                 failed += len(batch_errors)
 
                 if built:
@@ -518,7 +522,7 @@ async def _run_import_commit(job_id: str) -> None:
                             [p for p, _w in built],
                             match_on=match_on,
                             allow_insert=allow_insert,
-                            allow_update=allow_update,
+                            allow_update=allow_update, new_transaction=True,
                         )
                     except Exception:
                         # Optimistic batch had a bad row somewhere in it —
@@ -538,35 +542,35 @@ async def _run_import_commit(job_id: str) -> None:
                         for payload, w in built:
                             try:
                                 result_row = await arc.relay.save(
-                                    job["table"], payload, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update
+                                    job["table"], payload, match_on=match_on, allow_insert=allow_insert, allow_update=allow_update, new_transaction=True
                                 )
                             except Exception as row_exc:  # noqa: BLE001 - this row's own failure, recorded and skipped
                                 await arc.relay.save(
-                                    "_data_import_row", {"id": w["id"], "status": "failed", "error": str(row_exc)}
+                                    "_data_import_row", {"id": w["id"], "status": "failed", "error": str(row_exc)}, new_transaction=True
                                 )
                                 failed += 1
                                 continue
                             await arc.relay.save(
                                 "_data_import_row",
-                                {"id": w["id"], "status": "success", "resolved_row_id": result_row["id"], "error": None},
+                                {"id": w["id"], "status": "success", "resolved_row_id": result_row["id"], "error": None}, new_transaction=True,
                             )
-                            await arc.relay.delete("_data_import_row", w["id"])
+                            await arc.relay.delete("_data_import_row", w["id"], new_transaction=True)
                             succeeded += 1
                     else:
                         # Same non-positional-return caveat as abort-mode
                         # above — mark success without resolved_row_id.
                         await arc.relay.save_many(
-                            "_data_import_row", [{"id": w["id"], "status": "success", "error": None} for _p, w in built]
+                            "_data_import_row", [{"id": w["id"], "status": "success", "error": None} for _p, w in built], new_transaction=True
                         )
-                        await arc.relay.delete_many("_data_import_row", [w["id"] for _p, w in built])
+                        await arc.relay.delete_many("_data_import_row", [w["id"] for _p, w in built], new_transaction=True)
                         succeeded += len(built)
                 await flush_progress()
 
         await flush_progress(force=True)
         final_status = "Completed" if failed == 0 else "CompletedWithErrors"
-        await arc.relay.save(JOB_TABLE, {"id": job_id, "status": final_status, "finished_at": arc.tz.utcnow()})
+        await arc.relay.save(JOB_TABLE, {"id": job_id, "status": final_status, "finished_at": arc.tz.utcnow()}, new_transaction=True)
     except Exception as exc:  # noqa: BLE001 - a background job must record its own failure, never crash silently
         logger.error(f"import job {job_id} commit failed: {exc}")
         await arc.relay.save(
-            JOB_TABLE, {"id": job_id, "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}
+            JOB_TABLE, {"id": job_id, "status": "Failed", "error": str(exc), "finished_at": arc.tz.utcnow()}, new_transaction=True
         )

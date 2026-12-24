@@ -249,6 +249,7 @@ async def prune_sessions(older_than_days: int = 30) -> dict:
             'SELECT id FROM "_sessions" WHERE revoked_at < $1 OR expires_at < $1 LIMIT $2) RETURNING id',
             cutoff,
             _PRUNE_BATCH,
+            new_transaction=True,  # each batch commits by itself
         )
         deleted += len(rows)
         if len(rows) < _PRUNE_BATCH:
