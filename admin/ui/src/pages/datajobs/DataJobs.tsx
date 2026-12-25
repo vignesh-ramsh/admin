@@ -10,6 +10,7 @@ import { uploadFile } from "@/api/upload";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatNumber, plural } from "../../lib/format";
 import { copyText, useDebounced } from "../../lib/hooks";
+import { importRetry } from "../../lib/importRetry";
 import { ATTENTION_STATUSES, LIVE_STATUSES, OPEN_STATUSES, POLL_MS, exportSettings, figures, importSettings, isLive, needsReview, progressOf, useJobCounts, type JobStatus } from "../../data/dataJobs";
 import { useTableList } from "../../data/tables";
 import { useWorkspace } from "../../data/workspace";
@@ -264,6 +265,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
   const ex = exportSettings(j);
   const review = needsReview(j.status);
   const canResume = imp && (j.status === "Failed" || j.status === "CompletedWithErrors");
+  const retry = importRetry(j.stats);
 
   const run = async (fn: () => Promise<unknown>, done: string, failure: string, detail?: string) => {
     setBusy(true);
@@ -328,7 +330,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
         </>}
         {canResume && <>
           <Button variant="secondary" icon={<ArrowDownToLine size={14} />} onClick={() => openTable(j.table, null, "import")}>New import</Button>
-          <Button variant="primary" icon={<RotateCcw size={14} />} disabled={busy} onClick={() => setConfirm("resume")}>Retry failed rows</Button>
+          <Button variant="primary" icon={<RotateCcw size={14} />} disabled={busy} onClick={() => setConfirm("resume")}>{retry.button}</Button>
         </>}
         {!imp && j.status === "Completed" && (
           j.download_url
@@ -423,8 +425,8 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
         </Confirm>
       )}
       {confirm === "resume" && (
-        <Confirm title="Retry the failed rows?" icon={<RotateCcw size={16} />} confirm={busy ? "Starting…" : "Retry"} onConfirm={() => { if (!busy) void run(() => dataJobs.resume(id), "Retry started", "Could not retry the import"); }} onClose={() => setConfirm(null)}>
-          <p>Runs the rows that did not make it in again, using the data already read from the file. Rows that failed on a bad value will fail again; correct the file and start a new import for those.</p>
+        <Confirm title={retry.title} icon={<RotateCcw size={16} />} confirm={busy ? "Starting…" : "Retry"} onConfirm={() => { if (!busy) void run(() => dataJobs.resume(id), "Retry started", "Could not retry the import"); }} onClose={() => setConfirm(null)}>
+          <p>{retry.body}</p>
         </Confirm>
       )}
     </SheetFrame>
