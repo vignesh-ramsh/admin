@@ -69,6 +69,30 @@ async def imports(check):
             check(f"import ({on_error}): progress can be seen while it runs", len(progress) > 2, progress)
 
 
+async def imports_by_link(check):
+    """The rows are found by a link column. A file has the id as text, the table has it as a UUID."""
+    for on_error in ("skip", "abort"):
+        for column in ("note", "note_title"):
+            titles = [f"{on_error}-{column}-{i}" for i in range(3)]
+            ids = [str((await arc.relay.save("trialnote", {"title": title}))["id"]) for title in titles]
+            links = ids if column == "note" else titles
+            await arc.pgdb.execute("DELETE FROM trialline")
+            await arc.relay.save_many("trialline", [{column: link, "item": "old"} for link in links])
+            for import_type in ("update", "upsert"):
+                content = "link,what\n" + "".join(f"{link},{import_type}\n" for link in links)
+                file = await arc.filer.upload(content.encode(), filename="links.csv", content_type="text/csv", private=True)
+                job = await arc.relay.call(
+                    "admin.start_import", table="trialline", file=file["file_id"], match_on=[column], import_type=import_type,
+                    on_error=on_error, column_mapping={"link": column, "what": "item"},
+                )  # fmt: skip
+                await job_until(job["id"], "PendingReview", "Failed")
+                await arc.relay.call("admin.commit_import", job_id=str(job["id"]))
+                state = await job_until(job["id"], *ENDED)
+                items = [row["item"] for row in await arc.pgdb.fetch("SELECT item FROM trialline")]
+                got = state["status"], state["stats"]["succeeded"], items
+                check(f"{import_type} by {column} ({on_error}): the 3 rows are changed, none added", got == ("Completed", 3, [import_type] * 3), got)
+
+
 async def exports(check):
     job = await arc.relay.call("admin.start_export", table="trialorder", fields=["number"], format="csv")
     state = await job_until(job["id"], "Completed", "Failed")
@@ -254,6 +278,7 @@ async def main(check):
     _call_context.set(CallContext(actor="live-tests"))  # a named user: every write says who made it
     with lineup_worker():
         await imports(check)
+        await imports_by_link(check)
         await exports(check)
         await cut_short(check)
     await write_stage(check)
