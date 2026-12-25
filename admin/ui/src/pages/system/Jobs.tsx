@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, CircleAlert, CircleCheck, CircleX, Clock, Copy, History, Loader2, Timer, Wand2, X } from "lucide-react";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CalendarClock, CircleAlert, CircleCheck, CircleX, Clock, Copy, History, Loader2, Play, Timer, Wand2, X } from "lucide-react";
 import { jobs as jobsApi } from "@/api/endpoints";
-import { loadError } from "@/api/errors";
+import { actionError, loadError } from "@/api/errors";
 import { keys } from "@/api/query";
 import type { JobRun, RecentRun, RunStatus, ScheduledJob } from "@/api/types";
 import { cn } from "../../lib/cn";
@@ -32,6 +32,20 @@ function RunStrip({ runs, n = 12 }: { runs: RecentRun[]; n?: number }) {
       {shown.map((r) => <span key={r.id} title={`${RUN_LABEL[r.status]} · ${rel(whenOf(r))} · ${took(r.duration_ms)}`} className={cn("h-4 w-[5px] rounded-[2px]", runBar(r))} />)}
     </span>
   );
+}
+
+/** Runs a scheduled task now. Only there while its latest run is a failed one. */
+function RunNow({ task, primary }: { task: ScheduledJob | undefined; primary?: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const run = useMutation({
+    mutationFn: (name: string) => jobsApi.runFailed(name),
+    onSuccess: (_, name) => toast.success("Job queued", `${name} runs as soon as a worker is free.`),
+    onError: (e) => toast.error("Could not run the job", actionError(e)),
+    onSettled: () => Promise.all([keys.scheduledJobs, keys.jobStats, ["job-log"]].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+  });
+  if (!task || task.last_status !== "failed" || task.recent_runs.some(inFlight)) return null;
+  return <Button variant={primary ? "primary" : "secondary"} size={primary ? "sm" : "xs"} icon={<Play size={primary ? 14 : 12} />} loading={run.isPending} onClick={() => run.mutate(task.task_name)}>Run now</Button>;
 }
 
 export function JobsPage() {
@@ -119,7 +133,7 @@ function ScheduledTab({ query, onOpen, active }: { query: ReturnType<typeof useQ
     { key: "task", header: "Task", className: "max-w-[300px]", cell: (s) => <span className="block min-w-0"><span className="block truncate font-mono text-[13px] font-medium">{s.task_name}</span><span className="block truncate text-[12.5px] text-text-faint">on {s.queue}</span></span>, sort: (a, b) => a.task_name.localeCompare(b.task_name) },
     { key: "when", header: "Schedule", cell: (s) => <span className="min-w-0"><span className="block truncate">{s.human}</span><span className="block font-mono text-[12px] text-text-faint">{s.cron}</span></span>, hide: "md" },
     { key: "recent", header: "Recent runs", cell: (s) => <RunStrip runs={s.recent_runs} />, hide: "lg" },
-    { key: "last", header: "Last run", cell: (s) => { const r = s.recent_runs[0]; return r ? <span className="flex flex-col whitespace-nowrap"><Status tone={RUN_TONE[r.status]} pulse={inFlight(r)}>{inFlight(r) ? RUN_LABEL[r.status] : rel(whenOf(r))}</Status><span className="pl-3.5 text-[12px] text-text-faint">{inFlight(r) ? "now" : `${RUN_LABEL[r.status].toLowerCase()} in ${took(r.duration_ms)}`}</span></span> : <span className="text-text-faint">Never</span>; }, sort: (a, b) => (a.last_run_at ?? "").localeCompare(b.last_run_at ?? "") },
+    { key: "last", header: "Last run", cell: (s) => { const r = s.recent_runs[0]; return r ? <span className="flex flex-col whitespace-nowrap"><Status tone={RUN_TONE[r.status]} pulse={inFlight(r)}>{inFlight(r) ? RUN_LABEL[r.status] : rel(whenOf(r))}</Status><span className="pl-3.5 text-[12px] text-text-faint">{inFlight(r) ? "now" : RUN_LABEL[r.status].toLowerCase() + (r.duration_ms === null ? "" : ` in ${took(r.duration_ms)}`)}</span></span> : <span className="text-text-faint">Never</span>; }, sort: (a, b) => (a.last_run_at ?? "").localeCompare(b.last_run_at ?? "") },
     { key: "next", header: "Next run", cell: (s) => s.next ? <span className="flex flex-col whitespace-nowrap"><span>{rel(s.next.toISOString())}</span><span className="text-[12px] text-text-faint">{fmtUtc(s.next).replace(/^\w+ /, "")}</span></span> : "—", sort: (a, b) => (a.next?.getTime() ?? 0) - (b.next?.getTime() ?? 0) },
   ];
   if (query.isError) return <EmptyState icon={<CircleAlert size={20} />} title="Could not load the scheduled tasks" action={<Button onClick={() => void query.refetch()}>Try again</Button>}>{loadError(query.error)}</EmptyState>;
@@ -132,6 +146,7 @@ function ScheduledTab({ query, onOpen, active }: { query: ReturnType<typeof useQ
             <div key={s.task_name} className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <CircleX size={15} className="shrink-0" />
               <span className="min-w-0 flex-1"><Mono className="!text-danger">{s.task_name}</Mono> failed on its last run, {rel(s.last_run_at)}.</span>
+              <RunNow task={s} />
               <Button size="xs" variant="secondary" onClick={() => onOpen(s.task_name)}>Look</Button>
             </div>
           ))}
@@ -156,7 +171,7 @@ function TaskSheet({ s, onClose, onOpenRun, onLog }: { s: ScheduledJob; onClose:
   const max = Math.max(1, ...runs.map((r) => r.duration_ms ?? 0));
   return (
     <SheetFrame title={<span className="font-mono">{s.task_name}</span>} subtitle={`Runs on the ${s.queue} queue`} onClose={onClose}
-      footer={<><span className="flex-1" /><Button variant="secondary" icon={<History size={14} />} onClick={onLog}>All runs in the log</Button></>}>
+      footer={<><span className="flex-1" /><Button variant="secondary" icon={<History size={14} />} onClick={onLog}>All runs in the log</Button><RunNow task={s} primary /></>}>
       <div className="flex flex-col gap-6 p-4 sm:p-5">
         <div className="rounded-xl border border-border bg-sunken/50 p-4">
           <p className="text-[15px] font-medium">{describeCron(s.cron)}</p>
@@ -261,16 +276,16 @@ function RunSheet({ id, initial, scheduled, onClose, onTask }: { id: string; ini
       </SheetFrame>
     );
   }
-  return <RunDetails r={r} scheduled={scheduled.some((s) => s.task_name === r.task_name)} onClose={onClose} onTask={onTask} />;
+  return <RunDetails r={r} task={scheduled.find((s) => s.task_name === r.task_name)} onClose={onClose} onTask={onTask} />;
 }
 
-function RunDetails({ r, scheduled, onClose, onTask }: { r: JobRun; scheduled: boolean; onClose: () => void; onTask: (name: string) => void }) {
+function RunDetails({ r, task, onClose, onTask }: { r: JobRun; task: ScheduledJob | undefined; onClose: () => void; onTask: (name: string) => void }) {
   const last = lastLine(r.error);
   const [kind, ...msg] = last.split(": ");
   const hasPayload = r.payload !== null && r.payload !== undefined && !(typeof r.payload === "object" && Object.keys(r.payload as object).length === 0);
   return (
     <SheetFrame title={<span className="font-mono">{r.task_name}</span>} subtitle={<span className="flex items-center gap-2"><Status tone={RUN_TONE[r.status]} pulse={r.status === "Running"}>{RUN_LABEL[r.status]}</Status><span>{rel(whenOf(r))}</span></span>} onClose={onClose}
-      footer={scheduled ? <Button variant="ghost" icon={<CalendarClock size={14} />} onClick={() => onTask(r.task_name)}>Schedule</Button> : undefined}>
+      footer={task ? <><Button variant="ghost" icon={<CalendarClock size={14} />} onClick={() => onTask(r.task_name)}>Schedule</Button><span className="flex-1" />{r.status === "failed" && <RunNow task={task} primary />}</> : undefined}>
       <div className="flex flex-col gap-6 p-4 sm:p-5">
         {r.status === "failed" && last && (
           <div className="rounded-xl border border-danger/40 bg-danger-bg p-4">

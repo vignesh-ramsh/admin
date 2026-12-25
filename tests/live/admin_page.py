@@ -50,6 +50,19 @@ async def main(check):
         queued = await arc.pgdb.fetch_val("SELECT count(*) FROM _job_log WHERE payload::text LIKE $1", f"%{response.json().get('id')}%")
         check("an export is saved with the job that makes it", (response.status_code, queued) == (200, 1), (response.text, queued))
 
+        async def ran(status):
+            await arc.relay.save("_job_log", {"task_name": "trial.nightly", "queue": "default", "executor": "lineup", "job_type": "Scheduler", "status": status, "finished_at": arc.tz.utcnow()})
+
+        got = [(await call("run_failed_job", task_name="trial.nightly")).status_code]
+        await ran("success")
+        got.append((await call("run_failed_job", task_name="trial.nightly")).status_code)
+        await ran("failed")
+        got += sorted(r.status_code for r in await asyncio.gather(*(call("run_failed_job", task_name="trial.nightly") for _ in range(3))))
+        got.append((await call("run_failed_job", task_name="trial.jobs.two")).status_code)
+        check("a scheduled job can be started only after it failed, and once", got == [409, 409, 200, 409, 409, 404], got)
+        queued = await arc.pgdb.fetch("SELECT status, triggered_by FROM _job_log WHERE task_name = 'trial.nightly' AND job_type = 'Task'")
+        check("that run is recorded, with who started it", len(queued) == 1 and queued[0]["triggered_by"] not in (None, "", "guest"), queued)
+
         response = await call("clear_sessions", all_users=True)
         left = await arc.pgdb.fetch_val('SELECT count(*) FROM "_sessions" WHERE revoked_at IS NULL')
         check("signing everyone out leaves no session", (response.status_code, left) == (200, 0), (response.text, left))

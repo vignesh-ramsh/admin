@@ -268,6 +268,7 @@ export const jobs = {
       { q: p.q?.trim() || null, status: p.status || null, job_type: p.jobType || null, executor: p.executor || null, queue: p.queue || null, task_name: p.task || null, after: p.after ?? null, limit: p.limit ?? 50 },
       { method: "GET" },
     ),
+  runFailed: (task: string) => call<{ ok: boolean }>("run_failed_job", { task_name: task }),
   run: (id: string) => call<JobRun>("get_job_run", { run_id: id }, { method: "GET" }),
 };
 

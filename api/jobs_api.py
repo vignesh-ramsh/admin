@@ -115,6 +115,28 @@ async def get_job_run(run_id: str) -> dict:
     return rows[0]
 
 
+@arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
+async def run_failed_job(task_name: str) -> dict:
+    """Queue a scheduled task now, because its latest run failed. Only then: while it is queued or running, or
+    when it succeeded, there is nothing to repeat."""
+    entries = arc.lineup.scheduled_tasks() if hasattr(arc, "lineup") else []
+    if task_name not in {entry["task_name"] for entry in entries}:
+        arc.relay.throw("Scheduled task not found.", status=404, code="not_found")
+    # Held until the new run is saved, so that a second click finds it
+    async with arc.relay.lock(f"admin:run-job:{task_name}"):
+        latest = await arc.relay.sql_one(
+            'SELECT status FROM "_job_log" WHERE task_name = $1 '
+            f"ORDER BY status IN ('Queued', 'Running') DESC, {_WHEN} DESC, id DESC LIMIT 1",
+            task_name,
+        )
+        if latest and latest["status"] in ("Queued", "Running"):
+            arc.relay.throw("This task is already running or waiting for a worker.", status=409, code="in_progress")
+        if not latest or latest["status"] != "failed":
+            arc.relay.throw("The latest run of this task did not fail.", status=409, code="not_failed")
+        arc.relay.enqueue(arc.lineup.registered(task_name))
+    return {"ok": True}
+
+
 def _escape_like(value: str) -> str:
     """Same escaping every other admin search makes: a literal % or _ must not become a wildcard."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
