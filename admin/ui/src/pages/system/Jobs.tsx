@@ -4,11 +4,11 @@ import { AlertTriangle, CalendarClock, CircleAlert, CircleCheck, CircleX, Clock,
 import { jobs as jobsApi } from "@/api/endpoints";
 import { loadError } from "@/api/errors";
 import { keys } from "@/api/query";
-import type { JobRun, RecentRun, ScheduledJob } from "@/api/types";
+import type { JobRun, RecentRun, RunStatus, ScheduledJob } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatDateTime, plural } from "../../lib/format";
 import { copyText, useDebounced, useLocalState, usePhone } from "../../lib/hooks";
-import { POLL_MS, RUN_LABEL, RUN_TONE, inFlight, lastLine, useJobStats, whenOf } from "../../data/jobs";
+import { POLL_MS, RUN_LABEL, RUN_TONE, inFlight, runBar, lastLine, useJobStats, whenOf } from "../../data/jobs";
 import { usePageCrumb } from "../../shell/crumbs";
 import type { Tone } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
@@ -29,7 +29,7 @@ function RunStrip({ runs, n = 12 }: { runs: RecentRun[]; n?: number }) {
   return (
     <span className="flex items-end gap-[3px]" aria-label={`Last ${shown.length} runs: ${shown.filter((r) => r.status === "failed").length} failed`}>
       {Array.from({ length: n - shown.length }, (_, i) => <span key={`e${i}`} className="h-4 w-[5px] rounded-[2px] bg-sunken" />)}
-      {shown.map((r) => <span key={r.id} title={`${RUN_LABEL[r.status]} · ${rel(whenOf(r))} · ${took(r.duration_ms)}`} className={cn("h-4 w-[5px] rounded-[2px]", r.status === "failed" ? "bg-danger" : inFlight(r) ? "animate-pulse bg-accent-action" : "bg-success/70")} />)}
+      {shown.map((r) => <span key={r.id} title={`${RUN_LABEL[r.status]} · ${rel(whenOf(r))} · ${took(r.duration_ms)}`} className={cn("h-4 w-[5px] rounded-[2px]", runBar(r))} />)}
     </span>
   );
 }
@@ -172,7 +172,7 @@ function TaskSheet({ s, onClose, onOpenRun, onLog }: { s: ScheduledJob; onClose:
           {runs.length ? (
             <>
               <div className="flex h-16 items-end gap-1 rounded-lg border border-border px-2 pb-2 pt-3" aria-hidden>
-                {runs.slice().reverse().map((r) => <button key={r.id} type="button" title={`${rel(whenOf(r))} · ${took(r.duration_ms)}`} onClick={() => onOpenRun(r.id)} className={cn("max-w-[18px] flex-1 rounded-sm transition-opacity hover:opacity-70", r.status === "failed" ? "bg-danger" : inFlight(r) ? "animate-pulse bg-accent-action" : "bg-success/60")} style={{ height: `${Math.max(8, ((r.duration_ms ?? 0) / max) * 100)}%` }} />)}
+                {runs.slice().reverse().map((r) => <button key={r.id} type="button" title={`${rel(whenOf(r))} · ${took(r.duration_ms)}`} onClick={() => onOpenRun(r.id)} className={cn("max-w-[18px] flex-1 rounded-sm transition-opacity hover:opacity-70", runBar(r))} style={{ height: `${Math.max(8, ((r.duration_ms ?? 0) / max) * 100)}%` }} />)}
               </div>
               <ul className="divide-y divide-border rounded-xl border border-border">
                 {runs.slice(0, 8).map((r) => (
@@ -194,7 +194,7 @@ function TaskSheet({ s, onClose, onOpenRun, onLog }: { s: ScheduledJob; onClose:
 
 /* ================= log ================= */
 
-type RunFilter = "all" | "failed" | "Running" | "Queued" | "success";
+type RunFilter = "all" | RunStatus;
 function LogTab({ stats, task, onTask, onOpen, active }: { stats: ReturnType<typeof useJobStats>["data"]; task: string; onTask: (t: string) => void; onOpen: (r: JobRun) => void; active: string | null }) {
   const [st, setSt] = useState<RunFilter>("all");
   const [exec, setExec] = useState("");
@@ -227,7 +227,7 @@ function LogTab({ stats, task, onTask, onOpen, active }: { stats: ReturnType<typ
   ];
   return (
     <>
-      <Toolbar right={total === null ? undefined : <span className="tnum">{plural(total, "run")}</span>} search={<SearchInput value={q} onChange={setQ} placeholder="Task or error text…" className="w-44 sm:w-64" />} pills={<FilterPills label="Result" value={st} onChange={setSt} items={[{ value: "all", label: "All" }, { value: "failed", label: "Failed", count: c?.failed, tone: "danger" }, { value: "Running", label: "Running", count: c?.Running }, { value: "Queued", label: "Queued", count: c?.Queued }, { value: "success", label: "Succeeded", count: c?.success }]} />} filters={<><Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Started by" className="!w-auto"><option value="">Schedule or manual</option><option value="Scheduler">Schedule</option><option value="Task">Manual / queued</option></Select><Select value={exec} onChange={(e) => setExec(e.target.value)} aria-label="Worker" className="!w-auto"><option value="">Any worker</option><option value="lineup">lineup</option><option value="relay">relay</option></Select>{(stats?.queues.length ?? 0) > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">Any queue</option>{stats!.queues.map((x) => <option key={x}>{x}</option>)}</Select>}{task && <button type="button" onClick={() => onTask("")} className="flex h-8 items-center gap-1.5 rounded-full border border-accent-500 bg-selected px-3 font-mono text-[12.5px]">{task}<X size={12} /></button>}</>} active={(type ? 1 : 0) + (exec ? 1 : 0) + (queue ? 1 : 0) + (task ? 1 : 0)} onClear={() => { setType(""); setExec(""); setQueue(""); onTask(""); }} />
+      <Toolbar right={total === null ? undefined : <span className="tnum">{plural(total, "run")}</span>} search={<SearchInput value={q} onChange={setQ} placeholder="Task or error text…" className="w-44 sm:w-64" />} pills={<FilterPills label="Result" value={st} onChange={setSt} items={[{ value: "all", label: "All" }, { value: "failed", label: "Failed", count: c?.failed, tone: "danger" }, { value: "Running", label: "Running", count: c?.Running }, { value: "Queued", label: "Queued", count: c?.Queued }, { value: "success", label: "Succeeded", count: c?.success }, ...(c?.cancelled || st === "cancelled" ? [{ value: "cancelled" as const, label: "Cancelled", count: c?.cancelled }] : [])]} />} filters={<><Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Started by" className="!w-auto"><option value="">Schedule or manual</option><option value="Scheduler">Schedule</option><option value="Task">Manual / queued</option></Select><Select value={exec} onChange={(e) => setExec(e.target.value)} aria-label="Worker" className="!w-auto"><option value="">Any worker</option><option value="lineup">lineup</option><option value="relay">relay</option></Select>{(stats?.queues.length ?? 0) > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">Any queue</option>{stats!.queues.map((x) => <option key={x}>{x}</option>)}</Select>}{task && <button type="button" onClick={() => onTask("")} className="flex h-8 items-center gap-1.5 rounded-full border border-accent-500 bg-selected px-3 font-mono text-[12.5px]">{task}<X size={12} /></button>}</>} active={(type ? 1 : 0) + (exec ? 1 : 0) + (queue ? 1 : 0) + (task ? 1 : 0)} onClear={() => { setType(""); setExec(""); setQueue(""); onTask(""); }} />
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the execution log" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
       ) : list.isPending ? (

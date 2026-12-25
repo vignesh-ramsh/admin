@@ -695,7 +695,8 @@ export interface SchemaImpact {
 }
 
 /* ---- Jobs ---- */
-export type RunStatus = "Queued" | "Running" | "success" | "failed";
+/** "cancelled": a shutdown cut the job off before it finished. */
+export type RunStatus = "Queued" | "Running" | "success" | "failed" | "cancelled";
 
 /** One execution in relay's job log. Not every column is set on every row: a queued run has no start yet. */
 export interface JobRun {

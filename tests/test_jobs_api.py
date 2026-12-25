@@ -126,7 +126,7 @@ def test_scheduled_runs_stats_and_log(monkeypatch):
 
             # --- stats
             stats = await jobs.get_job_stats()
-            assert stats["counts"] == {"Queued": 1, "Running": 1, "success": 16, "failed": 1}
+            assert stats["counts"] == {"Queued": 1, "Running": 1, "success": 16, "failed": 1, "cancelled": 0}
             assert stats["failed_24h"] == 1 and stats["latest_failed"] == {"id": failed_id, "task_name": "hr.accrue"}
             assert stats["runs_24h"] == 18 and stats["manual_24h"] == 0 and stats["queues"] == ["default", "maintenance"]
 

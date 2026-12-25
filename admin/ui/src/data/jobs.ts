@@ -6,8 +6,10 @@ import type { Tone } from "../ui/Badge";
 
 /* What the Jobs page and the sidebar badge share about runs. */
 
-export const RUN_TONE: Record<RunStatus, Tone> = { success: "success", failed: "danger", Running: "accent", Queued: "neutral" };
-export const RUN_LABEL: Record<RunStatus, string> = { success: "Succeeded", failed: "Failed", Running: "Running", Queued: "Queued" };
+export const RUN_TONE: Record<RunStatus, Tone> = { success: "success", failed: "danger", Running: "accent", Queued: "neutral", cancelled: "warning" };
+export const RUN_LABEL: Record<RunStatus, string> = { success: "Succeeded", failed: "Failed", Running: "Running", Queued: "Queued", cancelled: "Cancelled" };
+/** A finished run's bar in the charts. */
+export const runBar = (r: Pick<JobRun, "status">) => (r.status === "failed" ? "bg-danger" : r.status === "cancelled" ? "bg-warning" : inFlight(r) ? "animate-pulse bg-accent-action" : "bg-success/70");
 export const POLL_MS = 5_000;
 
 /** When a run began, or was queued if no worker has taken it yet. */

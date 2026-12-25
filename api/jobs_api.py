@@ -71,7 +71,7 @@ async def list_scheduled_jobs() -> list[dict]:
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def get_job_stats() -> dict:
     """What the Jobs page's tiles and filters need, from one scan of the log:
-      counts            {Queued, Running, success, failed: n} over everything the log still holds
+      counts            {Queued, Running, success, failed, cancelled: n} over everything the log still holds
       runs_24h          runs that finished, or started, in the last 24 hours
       failed_24h        of those, the failed ones
       manual_24h        of those, the ones queued by hand or by another task (job_type "Task")
@@ -84,6 +84,7 @@ async def get_job_stats() -> dict:
         "count(*) FILTER (WHERE status = 'Running') AS running, "
         "count(*) FILTER (WHERE status = 'success') AS success, "
         "count(*) FILTER (WHERE status = 'failed') AS failed, "
+        "count(*) FILTER (WHERE status = 'cancelled') AS cancelled, "
         f"count(*) FILTER (WHERE {_WHEN} >= $1) AS runs_24h, "
         f"count(*) FILTER (WHERE status = 'failed' AND {_WHEN} >= $1) AS failed_24h, "
         f"count(*) FILTER (WHERE job_type = 'Task' AND {_WHEN} >= $1) AS manual_24h "
@@ -96,7 +97,7 @@ async def get_job_stats() -> dict:
     )
     queues = await arc.relay.sql('SELECT DISTINCT queue FROM "_job_log" WHERE queue IS NOT NULL ORDER BY queue')
     return {
-        "counts": {"Queued": row["queued"], "Running": row["running"], "success": row["success"], "failed": row["failed"]},
+        "counts": {key: row[key.lower()] for key in ("Queued", "Running", "success", "failed", "cancelled")},
         "runs_24h": row["runs_24h"],
         "failed_24h": row["failed_24h"],
         "manual_24h": row["manual_24h"],
