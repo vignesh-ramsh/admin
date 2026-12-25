@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertCircle, ChevronDown, Columns3, Download, FileCode2, Lock, MoreHorizontal, MoreVertical, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { AlertCircle, Columns3, Download, FileCode2, Lock, MoreHorizontal, MoreVertical, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
 import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from "@/api/endpoints";
 import { keys } from "@/api/query";
 import type { Row, SchemaField, TableMeta } from "@/api/types";
@@ -29,7 +29,10 @@ import { AddFilter, FilterChip, newCondition } from "./Filters";
 import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, UnsavedDialog, type ExportScope } from "./DataDialogs";
 import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
+import { ItemHeader } from "../ItemHeader";
+import { FilterPills } from "../kit";
 import { TableExplorer } from "./TableExplorer";
+import { TableList } from "./TableList";
 import { actionError, loadError } from "@/api/errors";
 
 const ALL_ROWS = { id: "all", name: "All rows" } as const;
@@ -45,33 +48,26 @@ function useDebounced<T>(value: T, ms: number): T {
 
 const errorText = actionError;
 
-/* The page: resolves which table the address bar names, then hands the table
+/* The page: `/data` is the list of tables; `/data/<table>` resolves which table the address bar names, then hands the table
    to TableView (keyed by table, so filters, selection and scroll never leak
    from one table into the next). */
 export function DataBrowser() {
   const { dataTable, go } = useWorkspace();
-  const navigate = useNavigate();
   const list = useTableList();
   const current = useTable(dataTable);
 
-  // `/data` alone lands on the first table people actually keep data in.
-  useEffect(() => {
-    if (dataTable || !list.items.length) return;
-    const first = list.items.find((t) => !t.system && !t.child) ?? list.items[0];
-    navigate(`/data/${encodeURIComponent(first.table)}`, { replace: true });
-  }, [dataTable, list.items, navigate]);
+  if (!dataTable) return <TableList />;
 
   return (
     <Frame tables={list.items} active={dataTable}>
-      {(tablesButton) => {
+      {(header) => {
         if (list.error) return <Message icon={<SearchX size={20} />} title="Could not load the tables" detail={loadError(list.error)} action={<Button onClick={() => list.refetch()}>Retry</Button>} />;
         if (list.loading) return <Message title="Loading tables…" />;
         if (!list.items.length) return <Message icon={<Table2 size={22} />} title="No tables yet" detail="A table shows up here once a schema has been migrated. Create one in the Schema Builder, then apply it." action={<Button variant="primary" icon={<FileCode2 size={14} />} onClick={() => go("schema")}>Open Schema Builder</Button>} />;
-        if (!dataTable) return <Message title="Opening a table…" />;
-        if (!current.listed) return <Message icon={<SearchX size={20} />} title={`No table called “${dataTable}”`} detail="It may have been renamed or removed. Pick another from the list." />;
-        if (current.error) return <Message icon={<SearchX size={20} />} title="Could not load this table" detail={loadError(current.error)} action={<Button onClick={() => current.refetch()}>Retry</Button>} />;
+        if (!current.listed) return <Message icon={<SearchX size={20} />} title={`No table called “${dataTable}”`} detail="It may have been renamed or removed. Pick another from the list." action={<Button onClick={() => go("data")}>All tables</Button>} />;
+        if (current.error) return <Message icon={<SearchX size={20} />} title="Could not load this table" detail={loadError(current.error)} action={<div className="flex gap-2"><Button onClick={() => go("data")}>All tables</Button><Button onClick={() => current.refetch()}>Retry</Button></div>} />;
         if (!current.table) return <Message title="Loading…" />;
-        return <TableView key={current.table.table} table={current.table} metas={list.metas} tablesButton={tablesButton} />;
+        return <TableView key={current.table.table} table={current.table} metas={list.metas} header={header} />;
       }}
     </Frame>
   );
@@ -88,25 +84,23 @@ function Message({ icon, title, detail, action }: { icon?: ReactNode; title: str
   );
 }
 
-/* The table list beside the page; on narrow screens a pop-over instead. */
-function Frame({ tables, active, children }: { tables: TableListItem[]; active: string | null; children: (tablesButton: ReactNode) => ReactNode }) {
-  const { openTable } = useWorkspace();
-  const belowLg = useBelowLg();
-  const [explorer, setExplorer] = useLocalState("arc-admin-explorer", true);
+/** The open table's header: back to the list, its name as a drop-down of the other tables, and its actions. */
+type TableHeader = (name: string, sub: ReactNode, actions: ReactNode) => ReactNode;
+
+function Frame({ tables, active, children }: { tables: TableListItem[]; active: string | null; children: (header: TableHeader) => ReactNode }) {
+  const { openTable, go } = useWorkspace();
   const [pinned, setPinned] = useLocalState<string[]>("arc-admin-pins", []);
   const [pop, setPop] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key !== "[" || e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
       e.preventDefault();
-      if (belowLg) setPop((v) => !v);
-      else setExplorer(!explorer);
+      setPop((v) => !v);
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
-  }, [belowLg, explorer, setExplorer]);
+  }, []);
 
   const explorerEl = (
     <TableExplorer
@@ -115,40 +109,27 @@ function Frame({ tables, active, children }: { tables: TableListItem[]; active: 
       onSelect={(t) => { openTable(t); setPop(false); }}
       pinned={pinned}
       onTogglePin={(t) => setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]))}
-      onHide={belowLg ? undefined : () => setExplorer(false)}
-      autoFocus={belowLg}
+      onAll={() => go("data")}
+      autoFocus
     />
   );
-  const tablesButton =
-    belowLg || !explorer ? (
-      <Button ref={btn} variant="secondary" icon={belowLg ? <Table2 size={14} /> : <PanelLeftOpen size={14} />} onClick={() => (belowLg ? setPop((v) => !v) : setExplorer(true))} className="max-sm:max-w-[55vw]">
-        {belowLg ? <span className="truncate font-mono">{active ?? "Tables"}</span> : "Tables"}
-        {belowLg && <ChevronDown size={13} className="text-text-faint" />}
-      </Button>
-    ) : null;
-
-  return (
-    <div className="flex min-h-0 flex-1">
-      {!belowLg && explorer && <aside className="w-[248px] shrink-0 border-r border-border bg-surface">{explorerEl}</aside>}
-      <section className="flex min-w-0 flex-1 flex-col">{children(tablesButton)}</section>
-      {belowLg && (
-        <Popover anchor={btn.current} open={pop} onClose={() => setPop(false)} width={300} title="Tables" className="h-[min(520px,70vh)]">
-          <div className="h-[min(520px,70vh)] max-sm:h-[70dvh]">{explorerEl}</div>
-        </Popover>
-      )}
-    </div>
+  const header: TableHeader = (name, sub, actions) => (
+    <ItemHeader name={name} back={() => go("data")} backLabel="Back to all tables" picker={explorerEl} pickerLabel="Jump to another table" open={pop} setOpen={setPop} sub={sub} actions={actions} />
   );
+
+  return <section className="flex min-w-0 flex-1 flex-col">{children(header)}</section>;
 }
 
 type Dialogs = null | "export" | "import" | "bulk" | "delete";
 
-function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: TableMeta[]; tablesButton: ReactNode }) {
+function TableView({ table, metas, header }: { table: TableInfo; metas: TableMeta[]; header: TableHeader }) {
   const { dataRow, openTable, openSchema, go } = useWorkspace();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const toast = useToast();
   const phone = usePhone();
+  const wide = !useBelowLg();
   const belowXl = useBelowXl();
   useRefLabelVersion();
 
@@ -487,189 +468,269 @@ function TableView({ table, metas, tablesButton }: { table: TableInfo; metas: Ta
   const tabs = [allViewTab, ...savedViews.map((v) => ({ id: v.id, name: v.name }))];
   const activeTab = tabs.some((t) => t.id === wantedId) ? wantedId : ALL_ROWS.id;
 
-  return (
+  /* The same pieces, arranged twice: the desktop page and the small-screen one. */
+  const badges = (
     <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2.5 sm:px-4">
-        {tablesButton}
-        <div className="flex min-w-0 items-center gap-2 max-lg:hidden">
-          <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em]">{table.stem}</h1>
-          <span className="font-mono text-[12.5px] text-text-faint">{table.plugin}.{table.table}</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
-          {table.audit && <Badge tone="accent">audited</Badge>}
-          {table.child && <Badge tone="info">child table</Badge>}
-          {table.system && <Badge tone="neutral"><Lock size={10} /> system</Badge>}
-          {!table.applied && <Badge tone="warning" dot>not migrated</Badge>}
-        </div>
-        <div className="ml-auto flex items-center gap-1.5">
-          {!readOnly && table.applied && (
-            <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={startNew}>
-              <span className="max-sm:hidden">New row</span>
-            </Button>
-          )}
-          <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
-        </div>
+      {table.audit && <Badge tone="accent">audited</Badge>}
+      {table.child && <Badge tone="info">child table</Badge>}
+      {table.system && <Badge tone="neutral"><Lock size={10} /> system</Badge>}
+      {!table.applied && <Badge tone="warning" dot>not migrated</Badge>}
+    </>
+  );
+  const actions = (
+    <>
+      {!readOnly && table.applied && (
+        <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={startNew}>
+          <span className="max-sm:hidden">New row</span>
+        </Button>
+      )}
+      <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
+    </>
+  );
+  const saveButtons = (
+    <>
+      {view?.editable && <Button size="xs" variant="ghost" icon={<Save size={13} />} disabled={busy} onClick={() => void saveView("update")}>Update view</Button>}
+      <Button ref={saveViewBtn} size="xs" variant="ghost" icon={<Save size={13} />} onClick={() => setSaveViewOpen(true)}>Save as new</Button>
+      <Button size="xs" variant="ghost" onClick={resetEdits}>Reset</Button>
+    </>
+  );
+  const viewsFailed = viewsQuery.isError && <button type="button" onClick={() => void viewsQuery.refetch()} className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-warning hover:bg-active" title="Saved views could not be loaded. Click to try again."><AlertCircle size={13} />Saved views unavailable · Retry</button>;
+  const viewActions = <IconButton ref={viewMenuBtn} size="xs" label="View actions" icon={<MoreVertical size={14} />} onClick={() => setViewMenu((v) => !v)} />;
+  const searchBox = (className: string) => <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className={className} onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />;
+  const chips = query.conditions.map((cd) => (
+    <FilterChip
+      key={cd.id}
+      field={filterFields.find((f) => f.name === cd.field)}
+      cond={cd}
+      onChange={(n) => setQuery({ ...query, conditions: query.conditions.map((x) => (x.id === cd.id ? n : x)) })}
+      onRemove={() => setQuery({ ...query, conditions: query.conditions.filter((x) => x.id !== cd.id) })}
+    />
+  ));
+  const addFilter = <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} />;
+  const sortChip = sortLabel && (
+    <span className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-strong pl-2 text-[12.5px] text-text-muted max-sm:h-10">
+      Sorted by <span className="font-mono text-text">{sortLabel}</span>
+      <button type="button" aria-label="Clear sort" onClick={() => setQuery({ ...query, sort: null })} className="flex h-full w-7 items-center justify-center text-text-faint hover:text-text"><X size={12} /></button>
+    </span>
+  );
+  const clearAll = (query.conditions.length > 0 || query.search) && (
+    <button type="button" onClick={() => setQuery({ ...query, search: "", conditions: [] })} className="shrink-0 px-1 text-[12.5px] text-text-faint hover:text-text">Clear all</button>
+  );
+  const tools = (
+    <>
+      <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} compact={belowXl} />
+      <IconButton
+        label={density === "comfortable" ? "Comfortable rows: on (click for compact rows)" : "Comfortable rows"}
+        icon={<Rows3 size={15} />}
+        pressed={density === "comfortable"}
+        aria-pressed={density === "comfortable"}
+        onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
+      />
+      <IconButton label="Refresh" icon={<RefreshCw size={15} className={cn(rowsQuery.isFetching && "animate-spin")} />} onClick={() => void rowsQuery.refetch()} />
+    </>
+  );
+  const notMigrated = <Message icon={<Table2 size={22} />} title={`${table.stem} hasn't been migrated yet`} detail="The schema file exists on disk, but the table isn't in the database. Review and apply it to start adding rows." action={<Button variant="primary" icon={<FileCode2 size={14} />} onClick={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}>Review in Schema Builder</Button>} />;
+  const rowsArea = (
+    <div className="relative flex min-h-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {rowsQuery.isError ? (
+          <Message icon={<SearchX size={20} />} title="Could not load rows" detail={loadError(rowsQuery.error)} action={<Button onClick={() => void rowsQuery.refetch()}>Retry</Button>} />
+        ) : rowsQuery.isPending || !ready ? (
+          <Message title="Loading rows…" />
+        ) : rows.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-active text-text-faint"><SearchX size={20} /></span>
+            <p className="text-[15px] font-semibold">{filtered ? "No rows match this view" : `${table.stem} has no rows yet`}</p>
+            <p className="max-w-sm text-[13px] text-text-muted">{filtered ? "Nothing passes the current filters or search." : "Add the first one, or import a file."}</p>
+            <div className="mt-1 flex gap-2">
+              {filtered ? <Button onClick={() => setQuery({ ...query, search: "", conditions: [] })}>Clear filters</Button> : !readOnly && <Button icon={<Upload size={14} />} onClick={() => setDialog("import")}>Import</Button>}
+              {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={startNew}>New row</Button>}
+            </div>
+          </div>
+        ) : (
+          <DataGrid
+            key={table.table}
+            ref={grid}
+            rows={rows}
+            hasMore={!!rowsQuery.hasNextPage}
+            onLoadMore={loadMore}
+            columns={columns}
+            widths={widths}
+            onResize={(n, w) => setColState({ ...colState, widths: { ...colState.widths, [n]: w } })}
+            sort={query.sort}
+            onSort={(field, desc) => setQuery({ ...query, sort: desc === null ? null : { field, desc } })}
+            density={density}
+            selected={selected}
+            onToggle={toggleId}
+            onToggleAll={() => { setSelected((s) => (rows.every((r) => s.has(r.id)) ? new Set() : new Set(rows.map((r) => r.id)))); }}
+            openRowId={dataRow}
+            onOpen={openRow}
+            readOnly={readOnly}
+            onOpenRef={openRef}
+            onHide={(n) => setColState({ ...colState, hidden: [...colState.hidden, n] })}
+            onFilter={(f) => setQuery({ ...query, conditions: [...query.conditions, newCondition(f)] })}
+          />
+        )}
+
+        {(
+          <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[12px] text-text-faint">
+            <span className="tnum">
+              Showing <span className="text-text-muted">{formatNumber(rows.length)}</span>{total !== null && <> of <span className="text-text-muted">{matchingLabel}</span></>} rows
+              {rowsQuery.isFetching && !rowsQuery.isPending && " · updating…"}
+            </span>
+            <span className="ml-auto hidden items-center gap-3 lg:flex">
+              <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
+              <span className="flex items-center gap-1"><Kbd>↵</Kbd> or click to open</span>
+              <span className="flex items-center gap-1"><Kbd>Space</Kbd> select</span>
+            </span>
+          </div>
+        )}
       </div>
 
-      {readOnly && (
-        <div className="flex items-center gap-3 border-b border-border bg-info-bg px-4 py-2 text-[13px] text-info">
-          <Lock size={14} className="shrink-0" />
-          <span className="flex-1"><strong>{table.table}</strong> belongs to {table.plugin} and is read-only here, so nothing bypasses its own validation.</span>
-          {table.plugin === "authn" && <Button size="xs" variant="secondary" onClick={() => go("users")}>Open its screen</Button>}
+      {/* Bulk bar */}
+      {selected.size > 0 && !readOnly && (
+        <div className="absolute bottom-12 left-1/2 z-30 flex max-w-[calc(100%-24px)] animate-slide-up items-center gap-1 rounded-xl bg-surface p-1.5 shadow-float" style={{ transform: "translateX(-50%)" }}>
+          <span className="px-2 text-[13px] font-medium tnum">{selected.size} selected</span>
+          <span className="mx-1 h-5 w-px bg-border" />
+          <Button size="xs" variant="ghost" icon={<Pencil size={13} />} onClick={() => setDialog("bulk")}>Edit</Button>
+          <Button size="xs" variant="ghost" icon={<Download size={13} />} onClick={() => setDialog("export")}>Export</Button>
+          <Button size="xs" variant="danger-ghost" icon={<Trash2 size={13} />} onClick={() => { setDeleteIds([...selected]); setDeleteFromBar(true); setDialog("delete"); }}>Delete</Button>
+          <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={14} />} onClick={() => setSelected(new Set())} />
         </div>
       )}
+    </div>
+  );
 
-      {!table.applied ? (
-        <Message icon={<Table2 size={22} />} title={`${table.stem} hasn't been migrated yet`} detail="The schema file exists on disk, but the table isn't in the database. Review and apply it to start adding rows." action={<Button variant="primary" icon={<FileCode2 size={14} />} onClick={() => openSchema(`${table.plugin}/schemas/${table.stem}`)}>Review in Schema Builder</Button>} />
+  const head = header(table.stem, <><span className="mr-0.5 font-mono text-[12.5px] text-text-faint">{table.plugin}.{table.table}</span>{badges}</>, actions);
+
+  return (
+    <>
+      {wide ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 pb-5 pt-6 lg:px-8">
+          {head}
+          {readOnly && (
+            <div className="flex items-center gap-3 rounded-lg bg-info-bg px-3 py-2 text-[13px] text-info">
+              <Lock size={14} className="shrink-0" />
+              <span className="flex-1"><strong>{table.table}</strong> belongs to {table.plugin} and is read-only here, so nothing bypasses its own validation.</span>
+              {table.plugin === "authn" && <Button size="xs" variant="secondary" onClick={() => go("users")}>Open its screen</Button>}
+            </div>
+          )}
+          {!table.applied ? (
+            <div className="flex min-h-0 flex-1 rounded-xl border border-border bg-surface shadow-card">{notMigrated}</div>
+          ) : (
+            <>
+              <div className="mt-1 flex items-center gap-2">
+                {searchBox("w-60 shrink-0")}
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  <FilterPills
+                    label="Views"
+                    value={activeTab}
+                    onChange={pickView}
+                    items={tabs.map((v) => ({
+                      value: v.id,
+                      label: (
+                        <span className="flex items-center gap-1.5">
+                          {v.name}
+                          {v.id !== ALL_ROWS.id && viewsQuery.data?.default_id === v.id && <Star size={10} className="fill-current text-text-faint" aria-label="Default view" />}
+                          {v.id === activeTab && viewDirty && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
+                        </span>
+                      ),
+                    }))}
+                  />
+                  {viewsFailed}
+                  {viewActions}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {addFilter}
+                  {tools}
+                </div>
+              </div>
+              {(query.conditions.length > 0 || !!query.search || !!sortLabel || viewDirty) && (
+                <div className="flex items-start gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    {chips}
+                    {sortChip}
+                    {clearAll}
+                  </div>
+                  {viewDirty && <div className="flex h-8 shrink-0 items-center gap-1">{saveButtons}</div>}
+                </div>
+              )}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-card">{rowsArea}</div>
+            </>
+          )}
+        </div>
       ) : (
         <>
-          {/* Views */}
-          <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 pt-1.5 sm:px-4">
-            {tabs.map((v) => {
-              const on = v.id === activeTab;
-              const isDefault = (viewsQuery.data?.default_id ?? ALL_ROWS.id) === v.id;
-              return (
-                <button key={v.id} type="button" onClick={() => pickView(v.id)} className={cn("relative flex h-8 shrink-0 items-center gap-1.5 rounded-t-md px-2.5 text-[13px] font-medium max-sm:h-10", on ? "text-text" : "text-text-muted hover:text-text")}>
-                  {v.name}
-                  {isDefault && v.id !== ALL_ROWS.id && <Star size={10} className="fill-current text-text-faint" aria-label="Default view" />}
-                  {on && viewDirty && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-                  {on && <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-full bg-accent-action" />}
-                </button>
-              );
-            })}
-            {viewsQuery.isError && <button type="button" onClick={() => void viewsQuery.refetch()} className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-warning hover:bg-active" title="Saved views could not be loaded. Click to try again."><AlertCircle size={13} />Saved views unavailable · Retry</button>}
-            <IconButton ref={viewMenuBtn} size="xs" label="View actions" icon={<MoreVertical size={14} />} onClick={() => setViewMenu((v) => !v)} />
-            {viewDirty && (
-              <span className="ml-1 flex shrink-0 items-center gap-1">
-                {view?.editable && <Button size="xs" variant="ghost" icon={<Save size={13} />} disabled={busy} onClick={() => void saveView("update")}>Update view</Button>}
-                <Button ref={saveViewBtn} size="xs" variant="ghost" icon={<Save size={13} />} onClick={() => setSaveViewOpen(true)}>Save as new</Button>
-                <Button size="xs" variant="ghost" onClick={resetEdits}>Reset</Button>
-              </span>
-            )}
-          </div>
+          <div className="border-b border-border bg-surface px-3 py-2.5 sm:px-4">{head}</div>
 
-          {/* Toolbar */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-            <SearchInput inputRef={searchRef} value={query.search} onChange={(v) => setQuery({ ...query, search: v })} placeholder={`Search ${table.table}…`} kbd="/" className="min-w-0 flex-1 sm:w-60 sm:flex-none" onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); grid.current?.focus(); } }} />
-            {phone && <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact />}
-            {phone && (
-              <>
-                <button ref={setOptsBtn} type="button" aria-label="More table options" aria-expanded={optsOpen} onClick={() => setOptsOpen((v) => !v)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-surface text-text-muted shadow-card transition-colors active:bg-active">
-                  <MoreHorizontal size={17} />
-                </button>
-                <Popover anchor={optsBtn} open={optsOpen} onClose={() => setOptsOpen(false)} title="Table options" sheetClassName="px-2 pb-4">
-                  <MenuItem icon={<Columns3 size={15} />} hint={colState.hidden.length ? `${colState.hidden.length} hidden` : undefined} onSelect={() => { setOptsOpen(false); colsOpen[1](true); }}>Columns</MenuItem>
-                  <MenuItem icon={<Rows3 size={15} />} hint={density === "comfortable" ? "On" : "Off"} onSelect={() => { setDensity(density === "comfortable" ? "compact" : "comfortable"); setOptsOpen(false); }}>Comfortable rows</MenuItem>
-                  <MenuItem icon={<RefreshCw size={15} />} onSelect={() => { void rowsQuery.refetch(); setOptsOpen(false); }}>Refresh</MenuItem>
-                </Popover>
-                <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} openState={colsOpen} />
-              </>
-            )}
-            <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap", phone && !query.conditions.length && !sortLabel && !query.search && "hidden")}>
-              {query.conditions.map((cd) => (
-                <FilterChip
-                  key={cd.id}
-                  field={filterFields.find((f) => f.name === cd.field)}
-                  cond={cd}
-                  onChange={(n) => setQuery({ ...query, conditions: query.conditions.map((x) => (x.id === cd.id ? n : x)) })}
-                  onRemove={() => setQuery({ ...query, conditions: query.conditions.filter((x) => x.id !== cd.id) })}
-                />
-              ))}
-              {!phone && <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} />}
-              {sortLabel && (
-                <span className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-strong pl-2 text-[12.5px] text-text-muted max-sm:h-10">
-                  Sorted by <span className="font-mono text-text">{sortLabel}</span>
-                  <button type="button" aria-label="Clear sort" onClick={() => setQuery({ ...query, sort: null })} className="flex h-full w-7 items-center justify-center text-text-faint hover:text-text"><X size={12} /></button>
-                </span>
-              )}
-              {(query.conditions.length > 0 || query.search) && (
-                <button type="button" onClick={() => setQuery({ ...query, search: "", conditions: [] })} className="shrink-0 px-1 text-[12.5px] text-text-faint hover:text-text">Clear all</button>
-              )}
+          {readOnly && (
+            <div className="flex items-center gap-3 border-b border-border bg-info-bg px-4 py-2 text-[13px] text-info">
+              <Lock size={14} className="shrink-0" />
+              <span className="flex-1"><strong>{table.table}</strong> belongs to {table.plugin} and is read-only here, so nothing bypasses its own validation.</span>
+              {table.plugin === "authn" && <Button size="xs" variant="secondary" onClick={() => go("users")}>Open its screen</Button>}
             </div>
-            {!phone && (
-              <div className="ml-auto flex items-center gap-1.5">
-                <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} compact={belowXl} />
-                <IconButton
-                  label={density === "comfortable" ? "Comfortable rows: on (click for compact rows)" : "Comfortable rows"}
-                  icon={<Rows3 size={15} />}
-                  pressed={density === "comfortable"}
-                  aria-pressed={density === "comfortable"}
-                  onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
-                />
-                <IconButton label="Refresh" icon={<RefreshCw size={15} className={cn(rowsQuery.isFetching && "animate-spin")} />} onClick={() => void rowsQuery.refetch()} />
-              </div>
-            )}
-          </div>
+          )}
 
-          {/* Body */}
-          <div className="relative flex min-h-0 flex-1">
-            <div className="flex min-w-0 flex-1 flex-col">
-              {rowsQuery.isError ? (
-                <Message icon={<SearchX size={20} />} title="Could not load rows" detail={loadError(rowsQuery.error)} action={<Button onClick={() => void rowsQuery.refetch()}>Retry</Button>} />
-              ) : rowsQuery.isPending || !ready ? (
-                <Message title="Loading rows…" />
-              ) : rows.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-active text-text-faint"><SearchX size={20} /></span>
-                  <p className="text-[15px] font-semibold">{filtered ? "No rows match this view" : `${table.stem} has no rows yet`}</p>
-                  <p className="max-w-sm text-[13px] text-text-muted">{filtered ? "Nothing passes the current filters or search." : "Add the first one, or import a file."}</p>
-                  <div className="mt-1 flex gap-2">
-                    {filtered ? <Button onClick={() => setQuery({ ...query, search: "", conditions: [] })}>Clear filters</Button> : !readOnly && <Button icon={<Upload size={14} />} onClick={() => setDialog("import")}>Import</Button>}
-                    {!readOnly && <Button variant="primary" icon={<Plus size={14} />} onClick={startNew}>New row</Button>}
+          {!table.applied ? (
+            notMigrated
+          ) : (
+            <>
+              {/* Views */}
+              <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 pt-1.5 sm:px-4">
+                {tabs.map((v) => {
+                  const on = v.id === activeTab;
+                  const isDefault = (viewsQuery.data?.default_id ?? ALL_ROWS.id) === v.id;
+                  return (
+                    <button key={v.id} type="button" onClick={() => pickView(v.id)} className={cn("relative flex h-8 shrink-0 items-center gap-1.5 rounded-t-md px-2.5 text-[13px] font-medium max-sm:h-10", on ? "text-text" : "text-text-muted hover:text-text")}>
+                      {v.name}
+                      {isDefault && v.id !== ALL_ROWS.id && <Star size={10} className="fill-current text-text-faint" aria-label="Default view" />}
+                      {on && viewDirty && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
+                      {on && <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-full bg-accent-action" />}
+                    </button>
+                  );
+                })}
+                {viewsFailed}
+                {viewActions}
+                {viewDirty && (
+                  <span className="ml-1 flex shrink-0 items-center gap-1">
+                    {saveButtons}
+                  </span>
+                )}
+              </div>
+
+              {/* Toolbar */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
+                {searchBox("min-w-0 flex-1 sm:w-60 sm:flex-none")}
+                {phone && <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} compact />}
+                {phone && (
+                  <>
+                    <button ref={setOptsBtn} type="button" aria-label="More table options" aria-expanded={optsOpen} onClick={() => setOptsOpen((v) => !v)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-surface text-text-muted shadow-card transition-colors active:bg-active">
+                      <MoreHorizontal size={17} />
+                    </button>
+                    <Popover anchor={optsBtn} open={optsOpen} onClose={() => setOptsOpen(false)} title="Table options" sheetClassName="px-2 pb-4">
+                      <MenuItem icon={<Columns3 size={15} />} hint={colState.hidden.length ? `${colState.hidden.length} hidden` : undefined} onSelect={() => { setOptsOpen(false); colsOpen[1](true); }}>Columns</MenuItem>
+                      <MenuItem icon={<Rows3 size={15} />} hint={density === "comfortable" ? "On" : "Off"} onSelect={() => { setDensity(density === "comfortable" ? "compact" : "comfortable"); setOptsOpen(false); }}>Comfortable rows</MenuItem>
+                      <MenuItem icon={<RefreshCw size={15} />} onSelect={() => { void rowsQuery.refetch(); setOptsOpen(false); }}>Refresh</MenuItem>
+                    </Popover>
+                    <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} openState={colsOpen} />
+                  </>
+                )}
+                <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap", phone && !query.conditions.length && !sortLabel && !query.search && "hidden")}>
+                  {chips}
+                  {!phone && addFilter}
+                  {sortChip}
+                  {clearAll}
+                </div>
+                {!phone && (
+                  <div className="ml-auto flex items-center gap-1.5">
+                    {tools}
                   </div>
-                </div>
-              ) : (
-                <DataGrid
-                  key={table.table}
-                  ref={grid}
-                  rows={rows}
-                  hasMore={!!rowsQuery.hasNextPage}
-                  onLoadMore={loadMore}
-                  columns={columns}
-                  widths={widths}
-                  onResize={(n, w) => setColState({ ...colState, widths: { ...colState.widths, [n]: w } })}
-                  sort={query.sort}
-                  onSort={(field, desc) => setQuery({ ...query, sort: desc === null ? null : { field, desc } })}
-                  density={density}
-                  selected={selected}
-                  onToggle={toggleId}
-                  onToggleAll={() => { setSelected((s) => (rows.every((r) => s.has(r.id)) ? new Set() : new Set(rows.map((r) => r.id)))); }}
-                  openRowId={dataRow}
-                  onOpen={openRow}
-                  readOnly={readOnly}
-                  onOpenRef={openRef}
-                  onHide={(n) => setColState({ ...colState, hidden: [...colState.hidden, n] })}
-                  onFilter={(f) => setQuery({ ...query, conditions: [...query.conditions, newCondition(f)] })}
-                />
-              )}
-
-              {(
-                <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[12px] text-text-faint">
-                  <span className="tnum">
-                    Showing <span className="text-text-muted">{formatNumber(rows.length)}</span>{total !== null && <> of <span className="text-text-muted">{matchingLabel}</span></>} rows
-                    {rowsQuery.isFetching && !rowsQuery.isPending && " · updating…"}
-                  </span>
-                  <span className="ml-auto hidden items-center gap-3 lg:flex">
-                    <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
-                    <span className="flex items-center gap-1"><Kbd>↵</Kbd> or click to open</span>
-                    <span className="flex items-center gap-1"><Kbd>Space</Kbd> select</span>
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Bulk bar */}
-            {selected.size > 0 && !readOnly && (
-              <div className="absolute bottom-12 left-1/2 z-30 flex max-w-[calc(100%-24px)] animate-slide-up items-center gap-1 rounded-xl bg-surface p-1.5 shadow-float" style={{ transform: "translateX(-50%)" }}>
-                <span className="px-2 text-[13px] font-medium tnum">{selected.size} selected</span>
-                <span className="mx-1 h-5 w-px bg-border" />
-                <Button size="xs" variant="ghost" icon={<Pencil size={13} />} onClick={() => setDialog("bulk")}>Edit</Button>
-                <Button size="xs" variant="ghost" icon={<Download size={13} />} onClick={() => setDialog("export")}>Export</Button>
-                <Button size="xs" variant="danger-ghost" icon={<Trash2 size={13} />} onClick={() => { setDeleteIds([...selected]); setDeleteFromBar(true); setDialog("delete"); }}>Delete</Button>
-                <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={14} />} onClick={() => setSelected(new Set())} />
+                )}
               </div>
-            )}
-          </div>
+
+              {rowsArea}
+            </>
+          )}
         </>
       )}
 

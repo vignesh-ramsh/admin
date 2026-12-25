@@ -1,24 +1,17 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, Lock, PanelLeftClose, Pin, PinOff, Rows3, Table2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Lock, Pin, PinOff, Rows3, Table2 } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { IconButton } from "../../ui/Button";
+import { Button } from "../../ui/Button";
 import { SearchInput } from "../../ui/Inputs";
 import type { TableListItem as TableInfo } from "../../data/tables";
+import { inScope, matchesTable, type Scope } from "./TableList";
 
-type Scope = "all" | "parent" | "child" | "system";
-
-export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, onHide, autoFocus }: { tables: TableInfo[]; active: string | null; onSelect: (t: string) => void; pinned: string[]; onTogglePin: (t: string) => void; onHide?: () => void; autoFocus?: boolean }) {
+export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, onAll, autoFocus }: { tables: TableInfo[]; active: string | null; onSelect: (t: string) => void; pinned: string[]; onTogglePin: (t: string) => void; /** To the full list. */ onAll: () => void; autoFocus?: boolean }) {
   const [q, setQ] = useState("");
   const [scope, setScope] = useState<Scope>("all");
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const filtered = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return tables.filter((x) => {
-      if (scope === "parent" && (x.child || x.system)) return false;
-      if (scope === "child" && !x.child) return false;
-      if (scope === "system" && !x.system) return false;
-      return !t || x.table.includes(t) || x.stem.toLowerCase().includes(t) || x.plugin.includes(t);
-    });
+    return tables.filter((x) => inScope(x, scope) && matchesTable(x, q));
   }, [tables, q, scope]);
   const groups = useMemo(() => {
     const m = new Map<string, TableInfo[]>();
@@ -41,7 +34,7 @@ export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, o
           className={cn("flex h-8 w-full items-center gap-2 rounded-md pl-2 pr-1.5 text-left group-hover:pr-8 text-[13px] max-lg:h-10", on ? "bg-selected text-text" : "text-text-muted hover:bg-hover hover:text-text")}
         >
           {t.child ? <Rows3 size={14} className="shrink-0 text-text-faint" /> : t.system ? <Lock size={13} className="shrink-0 text-text-faint" /> : <Table2 size={14} className={cn("shrink-0", on ? "text-accent-700 dark:text-accent-300" : "text-text-faint")} />}
-          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{t.table}</span>
+          <span className="min-w-0 flex-1 truncate" title={t.table}>{t.stem}</span>
           {!t.applied ? <span className="shrink-0 rounded bg-warning-bg px-1 text-[11px] font-medium text-warning">draft</span> : null}
         </button>
         <button type="button" aria-label={pinned.includes(t.table) ? `Unpin ${t.table}` : `Pin ${t.table}`} onClick={() => onTogglePin(t.table)} className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-text-faint hover:bg-active hover:text-text group-hover:flex">
@@ -55,10 +48,9 @@ export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, o
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 px-3 pt-3 pb-2">
         <p className="flex-1 text-[13px] font-semibold">Tables <span className="font-normal text-text-faint">{tables.length}</span></p>
-        {onHide && <IconButton size="xs" label="Hide tables ( [ )" icon={<PanelLeftClose size={15} />} onClick={onHide} />}
       </div>
       <div className="px-3">
-        <SearchInput value={q} onChange={setQ} placeholder="Find a table…" autoFocus={autoFocus} />
+        <SearchInput value={q} onChange={setQ} placeholder="Find a table…" autoFocus={autoFocus} onKeyDown={(e) => { if (e.key === "Enter" && q && filtered[0]) onSelect(filtered[0].table); }} />
         <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Table kind">
           {(["all", "parent", "child", "system"] as Scope[]).map((s) => (
             <button key={s} type="button" role="radio" aria-checked={scope === s} onClick={() => setScope(s)} className={cn("h-6 rounded-md px-2 text-[12px] font-medium capitalize max-lg:h-8", scope === s ? "bg-active text-text" : "text-text-faint hover:text-text")}>
@@ -89,6 +81,7 @@ export function TableExplorer({ tables, active, onSelect, pinned, onTogglePin, o
         })}
         {groups.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-text-faint">{q ? <>No table matches “{q}”.</> : "No tables yet."}</p>}
       </div>
+      <div className="flex shrink-0 justify-end border-t border-border p-2"><Button size="xs" variant="ghost" onClick={onAll}>See all tables <ArrowRight size={13} /></Button></div>
     </div>
   );
 }

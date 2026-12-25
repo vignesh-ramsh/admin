@@ -180,14 +180,24 @@ function Breadcrumbs({ page }: { page: Page }) {
   const crumb = useCrumbSlot();
   const item = navItem(page);
   const group = navGroupOf(page);
+  const { go } = useWorkspace();
+  // These two open on a list, so their name in the trail leads back to it.
+  const listed = page === "data" || page === "schema";
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
       <span className="hidden text-text-faint md:inline">{group.label}</span>
       <ChevronRight size={13} className="hidden shrink-0 text-text-faint md:inline" />
-      <span className={cn("flex shrink-0 items-center gap-1.5 font-medium", crumb ? "text-text-muted max-sm:hidden" : "text-text")}>
-        <item.icon size={14} className="text-text-faint" />
-        {item.label}
-      </span>
+      {listed && crumb ? (
+        <button type="button" onClick={() => go(page)} className="flex shrink-0 items-center gap-1.5 rounded font-medium text-text-muted hover:text-text max-sm:hidden">
+          <item.icon size={14} className="text-text-faint" />
+          {item.label}
+        </button>
+      ) : (
+        <span className={cn("flex shrink-0 items-center gap-1.5 font-medium", crumb ? "text-text-muted max-sm:hidden" : "text-text")}>
+          <item.icon size={14} className="text-text-faint" />
+          {item.label}
+        </span>
+      )}
       {crumb && (
         <>
           <ChevronRight size={13} className="shrink-0 text-text-faint max-sm:hidden" />

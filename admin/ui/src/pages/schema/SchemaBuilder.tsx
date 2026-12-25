@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, AlertTriangle, ArrowRight, Check, ChevronDown, Copy, CornerDownLeft, Database, FileCode2, Lock, MoreVertical,
-  PanelLeftOpen, Pencil, Plus, Puzzle, Redo2, RotateCcw, Rows3, SlidersHorizontal, Sparkles, Trash2, Undo2, X,
+  AlertCircle, AlertTriangle, ArrowRight, Check, ChevronDown, Copy, CornerDownLeft, Database, FileCode2, FilePlus2, Lock, MoreVertical,
+  Pencil, Puzzle, Redo2, RotateCcw, Rows3, SlidersHorizontal, Sparkles, Trash2, Undo2, X,
 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
@@ -24,7 +24,9 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
+import { ItemHeader } from "../ItemHeader";
 import { FieldList, TypeTile } from "./FieldList";
+import { FileList } from "./FileList";
 import { Inspector } from "./Inspector";
 import { FileExplorer, NewFileDialog, type FileEntry } from "./Files";
 import { IndexesPanel, JsonPanel, RelationsPanel, ReviewDialog } from "./Panels";
@@ -98,26 +100,22 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
   const { schemaKey, openSchema, openTable } = useWorkspace();
   const qc = useQueryClient();
   const toast = useToast();
-  const belowLg = useBelowLg();
   const [drafts, setDrafts] = useLocalState<Record<string, Draft>>("arc-admin-schema-drafts", {});
-  const [explorer, setExplorer] = useLocalState("arc-admin-schema-explorer", true);
   const [filesPop, setFilesPop] = useState(false);
   const [dialog, setDialog] = useState<null | "new" | "rename" | "delete">(null);
-  const filesBtn = useRef<HTMLButtonElement>(null);
-  const lastKey = useRef("");
   /** Where to land in the next editor: the Patches tab of a table, with one plugin's block open. */
   const [goto, setGoto] = useState<{ key: string; tab: Tab; plugin?: string } | null>(null);
 
   const newFiles = useMemo(() => Object.entries(drafts).filter(([, d]) => d.isNew).map(([key, d]) => ({ key, file: d.file })), [drafts]);
   const world = useMemo(() => [...files, ...newFiles.map((x) => x.file)], [files, newFiles]);
   const exists = (k: string | null) => !!k && (files.some((f) => fileKey(f) === k) || !!drafts[k]?.isNew);
-  const active: string | null = exists(schemaKey) ? schemaKey! : exists(lastKey.current) ? lastKey.current : world[0] ? fileKey(world[0]) : null;
-  lastKey.current = active ?? "";
+  // Without a file in the address bar the page is the list of files.
+  const active: string | null = exists(schemaKey) ? schemaKey : null;
 
   useEffect(() => {
     if (schemaKey === "new") {
       setDialog("new");
-      openSchema(active);
+      openSchema(active, true); // replaced, so Back does not open the dialog again
     }
   }, [schemaKey, active, openSchema]);
 
@@ -204,7 +202,6 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
 
   const remove = async () => {
     if (!current || !active) return;
-    const next = entries.find((e) => e.key !== active && e.file.kind === current.kind)?.key ?? entries.find((e) => e.key !== active)?.key ?? null;
     try {
       let left: string | undefined;
       if (saved) {
@@ -220,7 +217,7 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
       }
       putDraft(active, null);
       setDialog(null);
-      openSchema(next);
+      openSchema(null, true);
       toast.success(saved ? `${current.name} file deleted` : "Draft discarded", left);
     } catch (e) {
       toast.error("Could not delete", errorText(e));
@@ -232,25 +229,21 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
       if (e.key === "[") {
         e.preventDefault();
-        if (belowLg) setFilesPop((v) => !v);
-        else setExplorer((v) => !v);
+        if (active) setFilesPop((v) => !v);
       }
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
-  }, [belowLg, setExplorer]);
+  }, [active]);
 
-  const explorerEl = <FileExplorer entries={entries} active={active ?? ""} onSelect={select} onNew={() => { setFilesPop(false); setDialog("new"); }} onHide={belowLg ? undefined : () => setExplorer(false)} autoFocus={belowLg} />;
-  const filesButton = (belowLg || !explorer) && (
-    <Button ref={filesBtn} variant="secondary" icon={belowLg ? <FileCode2 size={14} /> : <PanelLeftOpen size={14} />} onClick={() => (belowLg ? setFilesPop((v) => !v) : setExplorer(true))} className="max-sm:max-w-[48vw]">
-      {belowLg ? <span className="truncate">{current?.name ?? "Files"}</span> : "Files"}
-      {belowLg && <ChevronDown size={13} className="text-text-faint" />}
-    </Button>
+  const toList = () => { setFilesPop(false); setGoto(null); openSchema(null); };
+  const explorerEl = <FileExplorer entries={entries} active={active ?? ""} onSelect={select} onNew={() => { setFilesPop(false); setDialog("new"); }} onAll={toList} autoFocus />;
+  const header: FileHeader = (name, sub, actions) => (
+    <ItemHeader name={name} back={toList} backLabel="Back to all schema files" picker={explorerEl} pickerLabel="Jump to another file" open={filesPop} setOpen={setFilesPop} sub={sub} actions={actions} />
   );
 
   return (
     <div className="flex min-h-0 flex-1">
-      {!belowLg && explorer && <aside className="w-[248px] shrink-0 border-r border-border bg-surface">{explorerEl}</aside>}
       {current && active ? (
         <SchemaEditor
           key={active}
@@ -262,7 +255,7 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
           isNew={!saved}
           behind={!!saved && saved.applied && behind.has(tableName(saved))}
           world={world}
-          filesButton={filesButton}
+          header={header}
           onDraft={(f) => putDraft(active, f && (!saved || !sameFile(f, saved)) ? f : !saved ? current : null, !saved)}
           onApplied={(f) => {
             // show the applied file at once; the refetch below confirms it
@@ -283,16 +276,8 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
           }}
         />
       ) : (
-        <section className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-          <FileCode2 size={22} className="text-text-faint" />
-          <p className="text-[14px] font-medium">No schema files yet</p>
-          <p className="max-w-sm text-[13px] text-text-muted">A schema file declares one table. Create one to start.</p>
-          <div className="flex gap-2">{filesButton}<Button variant="primary" icon={<Plus size={14} />} onClick={() => setDialog("new")}>New schema</Button></div>
-        </section>
+        <FileList entries={entries} missing={schemaKey && schemaKey !== "new" && !dialog ? schemaKey : null} onSelect={select} onNew={() => setDialog("new")} />
       )}
-      <Popover anchor={filesBtn.current} open={filesPop && belowLg} onClose={() => setFilesPop(false)} width={300} title="Schema files" className="h-[min(560px,72vh)]">
-        <div className="h-[min(560px,72vh)] max-sm:h-[72dvh]">{explorerEl}</div>
-      </Popover>
       {dialog === "new" && <NewFileDialog files={world} plugins={plugins} defaultPlugin={current?.plugin ?? ""} onClose={() => setDialog(null)} onCreate={create} />}
       {dialog === "rename" && current && <RenameDialog file={current} saved={saved} dirty={!!draft && !!saved && !sameFile(draft.file, saved)} world={world} onClose={() => setDialog(null)} onRename={rename} />}
       {dialog === "delete" && current && <DeleteFileDialog file={current} saved={saved} world={world} onClose={() => setDialog(null)} onDelete={remove} />}
@@ -302,10 +287,15 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
 
 /* ================= editor ================= */
 
+const CARD = "overflow-hidden rounded-xl border border-border bg-surface shadow-card";
+
+/** The open file's header: back to the list, its name as a drop-down of the other files, and its actions. */
+type FileHeader = (name: string, sub: React.ReactNode, actions: React.ReactNode) => React.ReactNode;
+
 type Tab = "fields" | "patches" | "indexes" | "relations" | "layout" | "json";
 
 function SchemaEditor({
-  fileKeyStr, goto, onOpenFile, saved, initial, isNew, behind, world, filesButton, onDraft, onApplied, onBrowse, onNew, onRequest, onOpenStem,
+  fileKeyStr, goto, onOpenFile, saved, initial, isNew, behind, world, header, onDraft, onApplied, onBrowse, onNew, onRequest, onOpenStem,
 }: {
   fileKeyStr: string;
   /** Open on this tab, with this plugin's patch expanded (a click on a patch in the file list). */
@@ -318,7 +308,7 @@ function SchemaEditor({
   /** Saved and migrated before, but the file on disk is ahead of the database. */
   behind: boolean;
   world: SchemaFile[];
-  filesButton: React.ReactNode;
+  header: FileHeader;
   onDraft: (f: SchemaFile | null) => void;
   onApplied: (f: SchemaFile) => void;
   onBrowse: () => void;
@@ -624,159 +614,215 @@ function SchemaEditor({
   const ixIssues = issues.some((x) => x.area === "indexes" && x.level === "error");
   const layoutErrors = issues.some((x) => isBreakId(x.fieldId) && x.level === "error");
 
+  /* The same pieces, arranged twice: the desktop page and the small-screen one. */
+  const wide = !useBelowLg();
+  const copyName = <button type="button" onClick={() => copyText(table).then(() => toast.success("Copied table name", table))} title="Copy table name" className="group flex items-center gap-1 rounded px-1 font-mono text-[12.5px] text-text-faint hover:bg-hover hover:text-text">
+    {file.plugin}.{table}
+    <Copy size={11} className="opacity-0 group-hover:opacity-100" />
+  </button>;
+  const badges = (
+    <>
+      {isPatch && <Badge tone="info"><Puzzle size={10} /> patch → {baseTable?.plugin ?? "?"}.{table}</Badge>}
+      {c.child && <Badge tone="info"><Rows3 size={10} /> child</Badge>}
+      {c.audit && <Badge tone="accent">audited</Badge>}
+      {c.system && <Badge><Lock size={10} /> system</Badge>}
+      {isNew ? <Badge tone="success" dot>new</Badge> : !saved?.applied ? <Badge tone="info" dot>not migrated</Badge> : null}
+    </>
+  );
+  const undoRedo = !readOnly && !phone && (
+    <>
+      <IconButton label="Undo (⌘Z)" icon={<Undo2 size={15} />} disabled={!canUndo} onClick={undo} />
+      <IconButton label="Redo (⇧⌘Z)" icon={<Redo2 size={15} />} disabled={!canRedo} onClick={redo} />
+      <span className="mx-1 h-5 w-px bg-border" />
+    </>
+  );
+  const problems = issues.length > 0 && (
+    <button ref={problemsBtn} type="button" onClick={() => setProblemsOpen((v) => !v)} className={cn("flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium", errors.length ? "bg-danger-bg text-danger" : "bg-warning-bg text-warning")}>
+      {errors.length ? <AlertCircle size={13} /> : <AlertTriangle size={13} />} {plural(issues.length, "problem")}
+    </button>
+  );
+  const tabsEl = <Tabs
+    value={tab}
+    onChange={setTab}
+    items={[
+      { value: "fields", label: "Fields", count: c.fields.length + patchFiles.reduce((n, p) => n + p.content.fields.length, 0) },
+      ...(isPatch ? [] : [{ value: "patches" as Tab, label: "Patches", count: patchFiles.length }]),
+      { value: "indexes", label: <span className="flex items-center gap-1.5">{phone ? "Indexes" : "Indexes & constraints"}{ixIssues && <AlertCircle size={12} className="text-danger" />}</span>, count: ixCount },
+      { value: "relations", label: "Relations", count: relCount },
+      { value: "layout" as Tab, label: <span className="flex items-center gap-1.5">Layout{layoutErrors && <AlertCircle size={12} className="text-danger" />}</span> },
+      { value: "json", label: "JSON" },
+    ]}
+  />;
+  const content = (
+    <div className={cn("flex min-h-0 flex-1", wide && (tab === "fields" ? "gap-4" : "overflow-hidden rounded-xl border border-border bg-surface shadow-card"))}>
+      {tab === "fields" && (
+        <>
+          <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", wide && CARD)}>
+          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+            <div className={cn("flex w-full flex-col gap-3 p-3", !wide && "mx-auto max-w-3xl sm:p-5")}>
+              {baseTable && <BaseFields base={baseTable} onOpen={() => onOpenStem(baseTable.name)} />}
+              {!readOnly && needsIdentifier(file) && <IdentifierAdvice key={`${file.plugin}/${file.kind}/${file.name}`} />}
+              {c.fields.length === 0 && removed.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong px-6 py-10 text-center">
+                  <Sparkles size={20} className="text-text-faint" />
+                  <p className="text-[14px] font-medium">No fields yet</p>
+                  <p className="max-w-sm text-[13px] text-text-muted">Use <span className="font-medium text-text">Add field</span> below to add the first one.</p>
+                </div>
+              ) : (
+                <div onClick={(e) => { const t = e.target as HTMLElement; if (belowXl && !readOnly && !multiOn && t.closest("[data-field]") && !t.closest("button")) setSheet(true); }}>
+                  <FieldList
+                    rows={doc.rows}
+                    onRows={(r) => setRows(r)}
+                    selectedId={selected}
+                    onSelect={setSelected}
+                    statusOf={statusOf}
+                    issues={issues}
+                    removed={removed}
+                    onRestore={restore}
+                    onRemove={removeField}
+                    onDuplicate={duplicate}
+                    onEnter={() => { if (belowXl) setSheet(true); requestAnimationFrame(() => nameRef.current?.focus()); }}
+                    readOnly={readOnly}
+                    audited={audited}
+                    multi={{ picked, on: multiOn, toggle: togglePick, begin: beginPick, clear: clearPicked }}
+                  />
+                </div>
+              )}
+              {!isPatch && patchFiles.length > 0 && <PatchedFields owner={file} patches={patchFiles} onEdit={(plugin) => { setOpenPatch(plugin); setTab("patches"); }} />}
+              {!readOnly && c.fields.length > 0 && (
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-text-faint max-sm:hidden">
+                  <span><Kbd>N</Kbd> add</span><span><Kbd>↑</Kbd><Kbd>↓</Kbd> select</span><span><Kbd>⌥</Kbd><Kbd>↑↓</Kbd> move</span><span><Kbd>⌘</Kbd><Kbd>D</Kbd> duplicate</span><span><Kbd>⌫</Kbd> remove</span><span>drag to reorder</span>
+                </p>
+              )}
+            </div>
+          </div>
+          {!readOnly && (
+            <FieldDock
+              card={wide}
+              onAddField={addBlank}
+              onAddBreak={addBreak}
+              bulk={multiOn ? { count: pickedFields.length, total: c.fields.length, allRequired, allUnique, allList, noList: listable.length === 0, listSkipped: pickedFields.length - listable.length, onRequired: bulkRequired, onUnique: bulkUnique, onList: bulkList, onDelete: () => setAskDelete(true), onAll: () => setPicked(new Set(c.fields.map((f) => f.id))), onClear: clearPicked } : null}
+            />
+          )}
+          </div>
+          {!belowXl && (
+            <aside className={cn("w-[380px] shrink-0", CARD)}>
+              {inspector || <TableSummary file={file} rowCount={rowCount} isNew={isNew} applied={!!saved?.applied} readOnly={readOnly} />}
+            </aside>
+          )}
+        </>
+      )}
+      {tab === "patches" && !isPatch && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><PatchesPanel owner={file} patches={patchFiles} open={openPatch} onOpen={setOpenPatch} onEdit={(p) => onOpenFile(fileKey(p))} /></div>}
+      {tab === "indexes" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">{readOnly ? <ReadOnlyNote /> : <IndexesPanel file={file} fields={[...(baseTable?.content.fields ?? []), ...c.fields]} onChange={patchContent} issues={issues} />}</div>}
+      {tab === "layout" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><LayoutPanel rows={doc.rows} issues={issues} onPick={(id) => { setTab("fields"); setSelected(id); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-field="${id}"]`)?.scrollIntoView({ block: "nearest" })); }} /></div>}
+      {tab === "relations" && <div className="min-w-0 flex-1"><RelationsPanel file={file} fields={c.fields} files={all} onOpen={onOpenStem} /></div>}
+      {tab === "json" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><JsonPanel file={file} saved={saved} /></div>}
+    </div>
+  );
+
   return (
     <section className="flex min-w-0 flex-1 flex-col">
-      {/* ---- header ---- */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2.5 sm:px-4">
-        {filesButton}
-        <div className="flex min-w-0 items-center gap-2 max-lg:hidden">
-          <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em]">{file.name}</h1>
-          <button type="button" onClick={() => copyText(table).then(() => toast.success("Copied table name", table))} title="Copy table name" className="group flex items-center gap-1 rounded px-1 font-mono text-[12.5px] text-text-faint hover:bg-hover hover:text-text">
-            {file.plugin}.{table}
-            <Copy size={11} className="opacity-0 group-hover:opacity-100" />
-          </button>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
-          {isPatch && <Badge tone="info"><Puzzle size={10} /> patch → {baseTable?.plugin ?? "?"}.{table}</Badge>}
-          {c.child && <Badge tone="info"><Rows3 size={10} /> child</Badge>}
-          {c.audit && <Badge tone="accent">audited</Badge>}
-          {c.system && <Badge><Lock size={10} /> system</Badge>}
-          {isNew ? <Badge tone="success" dot>new</Badge> : !saved?.applied ? <Badge tone="info" dot>not migrated</Badge> : null}
-        </div>
-        <div className="ml-auto flex items-center gap-1">
-          {!readOnly && !phone && (
+      {wide ? (
+        <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-3 px-6 pb-5 pt-6 lg:px-8">
+          {header(
+            file.name,
+            <>{copyName}{badges}</>,
             <>
-              <IconButton label="Undo (⌘Z)" icon={<Undo2 size={15} />} disabled={!canUndo} onClick={undo} />
-              <IconButton label="Redo (⇧⌘Z)" icon={<Redo2 size={15} />} disabled={!canRedo} onClick={redo} />
-              <span className="mx-1 h-5 w-px bg-border" />
-            </>
+              {undoRedo}
+              {!isPatch && !readOnly && <Button ref={optsBtn} icon={<SlidersHorizontal size={14} />} onClick={() => setOptsOpen((v) => !v)} aria-label="Table options">Options</Button>}
+              <Button icon={<Database size={14} />} disabled={!saved?.applied} onClick={onBrowse} title={saved?.applied ? undefined : "Apply it first"}>Data</Button>
+              <IconButton ref={moreBtn} label="More" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} className="border border-border-strong bg-surface shadow-card" />
+              {!readOnly && <Button variant={destructive ? "danger" : "primary"} disabled={!pending} onClick={openReview} kbd="⌘S" icon={<ArrowRight size={14} />}>Review &amp; apply</Button>}
+            </>,
           )}
-          {!isPatch && !readOnly && (
-            <Button ref={optsBtn} variant="ghost" icon={<SlidersHorizontal size={14} />} onClick={() => setOptsOpen((v) => !v)} aria-label="Table options">
-              <span className="max-md:hidden">Options</span>
-            </Button>
-          )}
-          {!phone && <Button variant="ghost" icon={<Database size={14} />} disabled={!saved?.applied} onClick={onBrowse} title={saved?.applied ? undefined : "Apply it first"}>Data</Button>}
-          {phone && <Button variant="primary" icon={<Plus size={16} />} onClick={onNew} aria-label="New schema or patch" title="New schema or patch" className="w-10 px-0" />}
-          <IconButton ref={moreBtn} label="More" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
-        </div>
-      </div>
-
-      {readOnly && (
-        <div className="flex items-center gap-3 border-b border-border bg-info-bg px-4 py-2 text-[13px] text-info">
-          <Lock size={14} className="shrink-0" />
-          <span className="flex-1"><strong>{file.name}</strong> is managed by {file.plugin}. Its schema is read-only here; change it in the plugin's source.</span>
-        </div>
-      )}
-
-      {/* ---- tabs ---- */}
-      <div className="scrollbar-none overflow-x-auto border-b border-border bg-surface px-3 sm:px-4">
-        <Tabs
-          value={tab}
-          onChange={setTab}
-          items={[
-            { value: "fields", label: "Fields", count: c.fields.length + patchFiles.reduce((n, p) => n + p.content.fields.length, 0) },
-            ...(isPatch ? [] : [{ value: "patches" as Tab, label: "Patches", count: patchFiles.length }]),
-            { value: "indexes", label: <span className="flex items-center gap-1.5">{phone ? "Indexes" : "Indexes & constraints"}{ixIssues && <AlertCircle size={12} className="text-danger" />}</span>, count: ixCount },
-            { value: "relations", label: "Relations", count: relCount },
-            { value: "layout" as Tab, label: <span className="flex items-center gap-1.5">Layout{layoutErrors && <AlertCircle size={12} className="text-danger" />}</span> },
-            { value: "json", label: "JSON" },
-          ]}
-        />
-      </div>
-
-      {/* ---- body ---- */}
-      <div className="flex min-h-0 flex-1">
-        {tab === "fields" && (
-          <>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-3 sm:p-5">
-                {baseTable && <BaseFields base={baseTable} onOpen={() => onOpenStem(baseTable.name)} />}
-                {!readOnly && needsIdentifier(file) && <IdentifierAdvice key={`${file.plugin}/${file.kind}/${file.name}`} />}
-                {c.fields.length === 0 && removed.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong px-6 py-10 text-center">
-                    <Sparkles size={20} className="text-text-faint" />
-                    <p className="text-[14px] font-medium">No fields yet</p>
-                    <p className="max-w-sm text-[13px] text-text-muted">Use <span className="font-medium text-text">Add field</span> below to add the first one.</p>
-                  </div>
-                ) : (
-                  <div onClick={(e) => { const t = e.target as HTMLElement; if (belowXl && !readOnly && !multiOn && t.closest("[data-field]") && !t.closest("button")) setSheet(true); }}>
-                    <FieldList
-                      rows={doc.rows}
-                      onRows={(r) => setRows(r)}
-                      selectedId={selected}
-                      onSelect={setSelected}
-                      statusOf={statusOf}
-                      issues={issues}
-                      removed={removed}
-                      onRestore={restore}
-                      onRemove={removeField}
-                      onDuplicate={duplicate}
-                      onEnter={() => { if (belowXl) setSheet(true); requestAnimationFrame(() => nameRef.current?.focus()); }}
-                      readOnly={readOnly}
-                      audited={audited}
-                      multi={{ picked, on: multiOn, toggle: togglePick, begin: beginPick, clear: clearPicked }}
-                    />
-                  </div>
-                )}
-                {!isPatch && patchFiles.length > 0 && <PatchedFields owner={file} patches={patchFiles} onEdit={(plugin) => { setOpenPatch(plugin); setTab("patches"); }} />}
-                {!readOnly && c.fields.length > 0 && (
-                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-text-faint max-sm:hidden">
-                    <span><Kbd>N</Kbd> add</span><span><Kbd>↑</Kbd><Kbd>↓</Kbd> select</span><span><Kbd>⌥</Kbd><Kbd>↑↓</Kbd> move</span><span><Kbd>⌘</Kbd><Kbd>D</Kbd> duplicate</span><span><Kbd>⌫</Kbd> remove</span><span>drag to reorder</span>
-                  </p>
-                )}
-              </div>
+          {readOnly && (
+            <div className="flex items-center gap-3 rounded-lg bg-info-bg px-3 py-2 text-[13px] text-info">
+              <Lock size={14} className="shrink-0" />
+              <span className="flex-1"><strong>{file.name}</strong> is managed by {file.plugin}. Its schema is read-only here; change it in the plugin's source.</span>
             </div>
+          )}
+          <div className="flex items-center gap-3 border-b border-border">
+            <div className="min-w-0 flex-1">{tabsEl}</div>
             {!readOnly && (
-              <FieldDock
-                onAddField={addBlank}
-                onAddBreak={addBreak}
-                bulk={multiOn ? { count: pickedFields.length, total: c.fields.length, allRequired, allUnique, allList, noList: listable.length === 0, listSkipped: pickedFields.length - listable.length, onRequired: bulkRequired, onUnique: bulkUnique, onList: bulkList, onDelete: () => setAskDelete(true), onAll: () => setPicked(new Set(c.fields.map((f) => f.id))), onClear: clearPicked } : null}
-              />
-            )}
-            </div>
-            {!belowXl && (
-              <aside className="w-[420px] shrink-0 border-l border-border bg-surface">
-                {inspector || <TableSummary file={file} rowCount={rowCount} isNew={isNew} applied={!!saved?.applied} readOnly={readOnly} />}
-              </aside>
-            )}
-          </>
-        )}
-        {tab === "patches" && !isPatch && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><PatchesPanel owner={file} patches={patchFiles} open={openPatch} onOpen={setOpenPatch} onEdit={(p) => onOpenFile(fileKey(p))} /></div>}
-        {tab === "indexes" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">{readOnly ? <ReadOnlyNote /> : <IndexesPanel file={file} fields={[...(baseTable?.content.fields ?? []), ...c.fields]} onChange={patchContent} issues={issues} />}</div>}
-        {tab === "layout" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><LayoutPanel rows={doc.rows} issues={issues} onPick={(id) => { setTab("fields"); setSelected(id); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-field="${id}"]`)?.scrollIntoView({ block: "nearest" })); }} /></div>}
-        {tab === "relations" && <div className="min-w-0 flex-1"><RelationsPanel file={file} fields={c.fields} files={all} onOpen={onOpenStem} /></div>}
-        {tab === "json" && <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto"><JsonPanel file={file} saved={saved} /></div>}
-      </div>
-
-      {/* ---- changes bar ---- */}
-      {!readOnly && (
-        <div className={cn("flex items-center gap-2 border-t px-3 py-2 sm:px-4", pending ? "border-border-strong bg-surface-raised" : "border-border bg-surface")}>
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
-            {!pending ? (
-              <span className="flex items-center gap-1.5 text-text-muted"><Check size={14} className="text-success" /> In sync with the database</span>
-            ) : (
-              <>
-                <span className={cn("h-2 w-2 shrink-0 rounded-full", isNew ? "bg-success" : dirty ? "bg-warning" : "bg-info")} />
-                <span className="truncate">
-                  <span className="font-medium">{isNew ? "New file" : dirty ? plural(ops.length, "change") : !saved?.applied ? "Not migrated" : "Not applied yet"}</span>
-                  {destructive > 0 && <span className="text-danger max-sm:hidden"> · {destructive} destructive</span>}
-                  {!phone && <span className="text-text-faint"> · {isNew ? "not on disk yet" : dirty ? "draft saved in this browser" : "on disk, not in the database"}</span>}
-                </span>
-              </>
-            )}
-            {issues.length > 0 && (
-              <button ref={problemsBtn} type="button" onClick={() => setProblemsOpen((v) => !v)} className={cn("flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium", errors.length ? "bg-danger-bg text-danger" : "bg-warning-bg text-warning")}>
-                {errors.length ? <AlertCircle size={13} /> : <AlertTriangle size={13} />} {plural(issues.length, "problem")}
-              </button>
+              <div className="flex shrink-0 items-center gap-2 text-[12.5px]">
+                {!pending ? (
+                  <span className="flex items-center gap-1.5 text-text-muted"><Check size={14} className="text-success" /> In sync<span className="-ml-0.5 hidden min-[1400px]:inline">with the database</span></span>
+                ) : (
+                  <>
+                    <span className={cn("h-2 w-2 shrink-0 rounded-full", isNew ? "bg-success" : dirty ? "bg-warning" : "bg-info")} />
+                    <span className="whitespace-nowrap">
+                      <span className="font-medium">{isNew ? "New file" : dirty ? plural(ops.length, "change") : !saved?.applied ? "Not migrated" : "Not applied yet"}</span>
+                      {destructive > 0 && <span className="text-danger"> · {destructive} destructive</span>}
+                      <span className="hidden text-text-faint min-[1400px]:inline"> · {isNew ? "not on disk yet" : dirty ? "draft saved in this browser" : "on disk, not in the database"}</span>
+                    </span>
+                  </>
+                )}
+                {problems}
+                {dirty && !isNew && <Button size="xs" variant="ghost" icon={<RotateCcw size={13} />} onClick={discard}>Discard</Button>}
+              </div>
             )}
           </div>
-          {dirty && !isNew && <Button variant="ghost" icon={<RotateCcw size={13} />} onClick={discard}><span className="max-sm:hidden">Discard</span></Button>}
-          <Button variant={destructive ? "danger" : "primary"} disabled={!pending} onClick={openReview} kbd={phone ? undefined : "⌘S"} icon={<ArrowRight size={14} />}>
-            Review<span className="-ml-1 max-sm:hidden">&nbsp;&amp; apply</span>
-          </Button>
+          {content}
         </div>
+      ) : (
+        <>
+          {/* ---- header ---- */}
+          <div className="border-b border-border bg-surface px-3 py-2.5 sm:px-4">
+            {header(
+              file.name,
+              <>{copyName}{badges}</>,
+              <>
+                {undoRedo}
+                {!isPatch && !readOnly && (
+                  <Button ref={optsBtn} variant="ghost" icon={<SlidersHorizontal size={14} />} onClick={() => setOptsOpen((v) => !v)} aria-label="Table options">
+                    <span className="max-md:hidden">Options</span>
+                  </Button>
+                )}
+                {!phone && <Button variant="ghost" icon={<Database size={14} />} disabled={!saved?.applied} onClick={onBrowse} title={saved?.applied ? undefined : "Apply it first"}>Data</Button>}
+                <IconButton ref={moreBtn} label="More" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
+              </>,
+            )}
+          </div>
+
+          {readOnly && (
+            <div className="flex items-center gap-3 border-b border-border bg-info-bg px-4 py-2 text-[13px] text-info">
+              <Lock size={14} className="shrink-0" />
+              <span className="flex-1"><strong>{file.name}</strong> is managed by {file.plugin}. Its schema is read-only here; change it in the plugin's source.</span>
+            </div>
+          )}
+
+          {/* ---- tabs ---- */}
+          <div className="scrollbar-none overflow-x-auto border-b border-border bg-surface px-3 sm:px-4">
+            {tabsEl}
+          </div>
+
+          {content}
+
+          {/* ---- changes bar ---- */}
+          {!readOnly && (
+            <div className={cn("flex items-center gap-2 border-t px-3 py-2 sm:px-4", pending ? "border-border-strong bg-surface-raised" : "border-border bg-surface")}>
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
+                {!pending ? (
+                  <span className="flex items-center gap-1.5 text-text-muted"><Check size={14} className="text-success" /> In sync with the database</span>
+                ) : (
+                  <>
+                    <span className={cn("h-2 w-2 shrink-0 rounded-full", isNew ? "bg-success" : dirty ? "bg-warning" : "bg-info")} />
+                    <span className="truncate">
+                      <span className="font-medium">{isNew ? "New file" : dirty ? plural(ops.length, "change") : !saved?.applied ? "Not migrated" : "Not applied yet"}</span>
+                      {destructive > 0 && <span className="text-danger max-sm:hidden"> · {destructive} destructive</span>}
+                      {!phone && <span className="text-text-faint"> · {isNew ? "not on disk yet" : dirty ? "draft saved in this browser" : "on disk, not in the database"}</span>}
+                    </span>
+                  </>
+                )}
+                {problems}
+              </div>
+              {dirty && !isNew && <Button variant="ghost" icon={<RotateCcw size={13} />} onClick={discard}><span className="max-sm:hidden">Discard</span></Button>}
+              <Button variant={destructive ? "danger" : "primary"} disabled={!pending} onClick={openReview} kbd={phone ? undefined : "⌘S"} icon={<ArrowRight size={14} />}>
+                Review<span className="-ml-1 max-sm:hidden">&nbsp;&amp; apply</span>
+              </Button>
+            </div>
+          )}
+        </>
       )}
 
       {/* ---- overlays ---- */}
@@ -823,6 +869,7 @@ function SchemaEditor({
         </div>
       </Popover>
       <Popover anchor={moreBtn.current} open={moreOpen} onClose={() => setMoreOpen(false)} width={240} placement="bottom-end" className="p-1">
+        {phone && <MenuItem icon={<FilePlus2 size={14} />} onSelect={() => { setMoreOpen(false); onNew(); }}>New schema or patch</MenuItem>}
         {phone && <MenuItem icon={<Database size={14} />} disabled={!saved?.applied} onSelect={() => { setMoreOpen(false); onBrowse(); }}>Browse data</MenuItem>}
         {phone && !readOnly && <MenuItem icon={<Undo2 size={14} />} disabled={!canUndo} onSelect={undo}>Undo</MenuItem>}
         {phone && !readOnly && <MenuItem icon={<Redo2 size={14} />} disabled={!canRedo} onSelect={redo}>Redo</MenuItem>}

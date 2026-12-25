@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ChevronDown, FileCode2, FilePlus2, Lock, PanelLeftClose, Plus, Puzzle, Rows3, Table2 } from "lucide-react";
+import { ArrowRight, ChevronDown, FileCode2, FilePlus2, Lock, Puzzle, Rows3, Table2 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { physicalName } from "../../lib/fieldTypes";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
-import { Button, IconButton } from "../../ui/Button";
+import { Button } from "../../ui/Button";
 import { Field, Input, SearchInput, Select, Switch } from "../../ui/Inputs";
 import { Dialog } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
@@ -29,17 +29,21 @@ export const STATUS_META: Record<FileStatus, { label: string; dot: string }> = {
   new: { label: "New — not on disk yet", dot: "bg-success" },
 };
 
-export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFocus }: { entries: FileEntry[]; active: string; onSelect: (key: string) => void; onNew: () => void; onHide?: () => void; autoFocus?: boolean }) {
+export const matchesFile = (e: FileEntry, q: string) => {
+  const t = q.trim().toLowerCase();
+  return !t || e.file.name.toLowerCase().includes(t) || e.file.plugin.includes(t) || physicalName(e.file.name).includes(t);
+};
+
+export function FileExplorer({ entries, active, onSelect, onNew, onAll, autoFocus }: { entries: FileEntry[]; active: string; onSelect: (key: string) => void; onNew: () => void; /** To the full list. */ onAll: () => void; autoFocus?: boolean }) {
   const activeKind = entries.find((e) => e.key === active)?.file.kind ?? "schemas";
   const [kind, setKind] = useState<"schemas" | "patches">(activeKind);
   const [q, setQ] = useState("");
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const groups = useMemo(() => {
-    const t = q.trim().toLowerCase();
     const m = new Map<string, FileEntry[]>();
     for (const e of entries) {
       if (e.file.kind !== kind) continue;
-      if (t && !e.file.name.toLowerCase().includes(t) && !e.file.plugin.includes(t) && !physicalName(e.file.name).includes(t)) continue;
+      if (!matchesFile(e, q)) continue;
       if (!m.has(e.file.plugin)) m.set(e.file.plugin, []);
       m.get(e.file.plugin)!.push(e);
     }
@@ -52,8 +56,6 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 px-3 pt-3 pb-2">
         <p className="flex-1 text-[13px] font-semibold">Schema files {pending > 0 && <span className="ml-1 rounded-full bg-warning-bg px-1.5 py-px text-[11.5px] font-medium text-warning">{pending} pending</span>}</p>
-        <Button size="xs" variant="primary" icon={<Plus size={14} />} onClick={onNew} aria-label="New file" title="New schema or patch">New</Button>
-        {onHide && <IconButton size="xs" label="Hide files ( [ )" icon={<PanelLeftClose size={15} />} onClick={onHide} />}
       </div>
       <div className="flex flex-col gap-2 px-3">
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-sunken p-0.5" role="tablist">
@@ -63,7 +65,7 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
             </button>
           ))}
         </div>
-        <SearchInput value={q} onChange={setQ} placeholder="Find a file…" autoFocus={autoFocus} />
+        <SearchInput value={q} onChange={setQ} placeholder="Find a file…" autoFocus={autoFocus} onKeyDown={(e) => { const hit = groups[0]?.[1][0]; if (e.key === "Enter" && q && hit) onSelect(hit.key); }} />
       </div>
       <div className="scrollbar-thin mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {groups.map(([plugin, es]) => {
@@ -95,8 +97,9 @@ export function FileExplorer({ entries, active, onSelect, onNew, onHide, autoFoc
         })}
         {groups.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-text-faint">{q ? "No file matches." : kind === "patches" ? "No patches. A patch adds fields to another plugin's table." : "No schemas."}</p>}
       </div>
-      <div className="border-t border-border p-2">
-        <Button variant="primary" className="w-full" icon={<FilePlus2 size={14} />} onClick={onNew}>New schema or patch</Button>
+      <div className="flex shrink-0 items-center gap-2 border-t border-border p-2">
+        <Button variant="primary" size="xs" icon={<FilePlus2 size={14} />} onClick={onNew}>New schema or patch</Button>
+        <Button size="xs" variant="ghost" className="ml-auto" onClick={onAll}>See all files <ArrowRight size={13} /></Button>
       </div>
     </div>
   );

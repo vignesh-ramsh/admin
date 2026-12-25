@@ -35,8 +35,10 @@ The current console works and is consistent. It reads as "average" for a few con
 - On a first visit from a dark-mode OS, the app starts on Ocean. After that, your own choice always wins.
 
 ### Data Browser
-- **Table explorer:** search, filter by kind (all, parent, child, system), pin tables, groups per plugin, and a *draft* tag for tables that aren't migrated yet. `[` shows or hides it. Below 1024px it moves into a popover. Row counts are not fetched per table (that costs the server a count on every table); the open table's count appears only in the footer ("Showing 50 of 248 rows").
-- **Saved views** per table, as tabs. Each table has built-in views, and you can save your own. A dot shows when the current query differs from the view, with Save and Reset.
+- **All tables:** the menu opens a list page like Users: search (`/`), kind pills, a plugin filter and pins. It keeps its search and filters for the browser tab.
+- **An open table** has a ← button back to the list, and its name is a drop-down (`[`) holding the table explorer, to jump straight to another table.
+- **Table explorer:** search, filter by kind (all, parent, child, system), pin tables, groups per plugin, and a *draft* tag for tables that aren't migrated yet. Row counts are not fetched per table (that costs the server a count on every table); the open table's count appears only in the footer ("Showing 50 of 248 rows").
+- **Saved views** per table, as pills beside the search (tabs below 1024px). Each table has built-in views, and you can save your own. A dot shows when the current query differs from the view, with Save and Reset.
 - **The query is always visible:** search (`/`), filter chips (`F`) with type-aware operators (the same ops as `list_rows`), a sort chip, and Clear all.
 - **Grid:**
   - Sticky header and sticky ID column; resizable columns (double-click a divider to reset).
@@ -59,6 +61,7 @@ The current console works and is consistent. It reads as "average" for a few con
 - **Phones:** rows become cards; filters and menus become bottom sheets.
 
 ### Schema Builder
+- **All schema files:** the menu opens a list page with Schemas, Patches and Pending pills; files with something waiting come first. An open file has the same ← button and name drop-down (`[`) as a table. Its change count, problems and Discard sit at the end of the tabs row, with Review & apply in the header (a bar at the bottom below 1024px).
 - **File explorer:** Schemas and Patches tabs, grouped by plugin, with status (*unsaved changes*, *not migrated*, *new*).
 - **Drafts persist in the browser.** A half-built schema survives a reload or a page switch. Nothing reaches disk until you **Review & apply**.
 - **Undo/redo** (⌘Z, ⇧⌘Z). Typing into one field is grouped into a single step.
@@ -115,7 +118,7 @@ Built for 360px phones up to wide desktops:
 | --- | --- |
 | Below 640px | Bottom sheets, a card list, a full-screen palette, 16px inputs (so iOS doesn't zoom) |
 | Below 768px | Sidebar becomes a drawer |
-| Below 1024px | Explorers move into popovers |
+| Below 1024px | Data Browser and Schema Builder use full-width rows instead of cards, with Review & apply in a bar at the bottom |
 | Below 1280px | Schema inspector becomes a pop-up |
 
 ## How the engine is reused
@@ -132,9 +135,10 @@ Tokens in `src/index.css` mirror the console's `@theme inline` block. The few ad
 src/
   shell/         AppShell, CommandPalette, ThemeMenu, ThemeStudio, Shortcuts, nav
   ui/            Button, Badge, Inputs, Popover (sheet on phones), Dialog/Sheet, Tabs, Toast, Code
-  pages/data/    DataBrowser, DataGrid, RowPanel, Filters, TableExplorer, Columns, DataDialogs, cells, model
-  pages/schema/  SchemaBuilder, FieldList, Inspector, Panels (indexes, relations, JSON, review), Files, logic, rows
+  pages/data/    DataBrowser, TableList, DataGrid, RowPanel, Filters, TableExplorer, Columns, DataDialogs, cells, model
+  pages/schema/  SchemaBuilder, FileList, FieldList, Inspector, Panels (indexes, relations, JSON, review), Files, logic, rows
   pages/kit.tsx  Shared list-page kit: PageFrame, Toolbar, FilterPills, DataTable, BulkBar, SheetFrame, Confirm…
+  pages/ItemHeader.tsx  Header of an open table or file: back button, name drop-down, actions
   pages/other/   Overview (Health)
   pages/datajobs/ Import / Export
   pages/trash/   Trash

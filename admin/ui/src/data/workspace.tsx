@@ -57,9 +57,9 @@ interface WorkspaceValue {
   dataRow: string | null;
   /** `filter` opens the table with one condition already set ("rows that point here"). */
   openTable: (table: string, rowId?: string | null, dialog?: TableDialog | null, filter?: TableFilterSeed | null) => void;
-  /** "plugin/kind/name" of the schema file in the address bar, if any. */
+  /** "plugin/kind/name" of the schema file in the address bar, if any; "new" asks for the "new schema" dialog. */
   schemaKey: string | null;
-  openSchema: (key: string | null) => void;
+  openSchema: (key: string | null, replace?: boolean) => void;
 }
 
 const Ctx = createContext<WorkspaceValue | null>(null);
@@ -74,7 +74,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const parts = location.pathname.split("/").filter(Boolean);
   const dataTable = page === "data" ? decode(parts[1]) : null;
   const dataRow = page === "data" ? decode(parts[2]) : null;
-  const schemaKey = page === "schema" && parts.length >= 4 ? parts.slice(1, 4).map(decodeURIComponent).join("/") : null;
+  const schemaKey = page === "schema" && parts.length >= 4 ? parts.slice(1, 4).map(decodeURIComponent).join("/") : page === "schema" && parts[1] === "new" ? "new" : null;
 
   const go = useCallback((p: Page) => navigate(PAGE_PATHS[p]), [navigate]);
 
@@ -87,7 +87,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const openSchema = useCallback(
-    (key: string | null) => navigate(key ? `/schema/${key.split("/").map(encodeURIComponent).join("/")}` : "/schema"),
+    (key: string | null, replace = false) => navigate(key ? `/schema/${key.split("/").map(encodeURIComponent).join("/")}` : "/schema", { replace }),
     [navigate],
   );
 

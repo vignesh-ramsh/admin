@@ -18,7 +18,9 @@ const KIND: Record<LayoutBreak["break"], { label: string; hint: string; icon: ty
 
 /** The bar at the foot of the Fields tab. Normally it adds: a field, or a tab, section or column break (below the
  *  selected row). While fields are ticked it turns into their bulk actions. It scrolls sideways when it does not fit. */
-export function FieldDock({ onAddField, onAddBreak, bulk }: {
+export function FieldDock({ onAddField, onAddBreak, bulk, card }: {
+  /** At the foot of the desktop's fields card, where Review & apply is the page's one main button. */
+  card?: boolean;
   onAddField: () => void;
   onAddBreak: (kind: LayoutBreak["break"]) => void;
   bulk: null | {
@@ -44,7 +46,7 @@ export function FieldDock({ onAddField, onAddBreak, bulk }: {
   const small = "max-sm:h-8! max-sm:px-2.5! max-sm:text-[12.5px]!";
   return (
     <div className="shrink-0 border-t border-border bg-surface">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3 py-2 sm:px-5">
+      <div className={cn("flex w-full flex-col gap-2 px-3 py-2", !card && "mx-auto max-w-3xl sm:px-5")}>
         {bulk ? (
           <div role="toolbar" aria-label="Actions for the selected fields" className="scrollbar-none flex items-center gap-1.5 overflow-x-auto sm:gap-2">
             <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={15} />} onClick={bulk.onClear} className="max-sm:h-8 max-sm:w-8 sm:h-8 sm:w-8" />
@@ -59,7 +61,7 @@ export function FieldDock({ onAddField, onAddBreak, bulk }: {
         ) : (
           <>
             <div role="toolbar" aria-label="Add to the table" className="scrollbar-none flex items-center gap-2 overflow-x-auto">
-              <Button variant="primary" icon={<Plus size={14} />} onClick={onAddField} title="Add a field below the selected one (N)">Add field</Button>
+              <Button variant={card ? "secondary" : "primary"} icon={<Plus size={14} />} onClick={onAddField} title="Add a field below the selected one (N)">Add field</Button>
               <span className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
               {(["section", "column", "tab"] as const).map((k) => {
                 const K = KIND[k];

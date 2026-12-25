@@ -89,6 +89,30 @@ export function useLocalState<T>(key: string, initial: T): [T, (v: T | ((p: T) =
   return [v, set];
 }
 
+/** Like useState, but kept for the browser tab: leaving the page and coming back finds the value again. */
+export function useSessionState<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : initial;
+    } catch {
+      return initial;
+    }
+  });
+  const set = useCallback(
+    (next: T) => {
+      setV(next);
+      try {
+        sessionStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        /* storage unavailable: keep in memory */
+      }
+    },
+    [key],
+  );
+  return [v, set];
+}
+
 export function useOutside(refs: React.RefObject<HTMLElement | null>[], onOutside: () => void, active: boolean) {
   const cb = useRef(onOutside);
   cb.current = onOutside;
