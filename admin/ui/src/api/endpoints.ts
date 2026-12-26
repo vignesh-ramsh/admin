@@ -172,6 +172,9 @@ export const trash = {
     ),
 };
 
+/** How a request names a user: by username, or by email when that is what it was given (a username has no `@`). */
+const person = (login: string) => (login.includes("@") ? { email: login } : { username: login });
+
 export const users = {
   list: (p: { q?: string; status?: string; role?: string; notRole?: string; noRole?: boolean; after?: string | null; limit?: number }) =>
     call<UserPage>(
@@ -181,16 +184,14 @@ export const users = {
     ),
   get: (id: string) => call<User>("get_user", { user_id: id }, { method: "GET" }),
   counts: () => call<{ counts: Record<UserStatus, number> }>("count_users_by_status", {}, { method: "GET" }),
-  /** Every user's id and email: the lookup that names the owner of a session or key. */
-  emails: () => call<{ id: string; email: string }[]>("list_user_emails", {}, { method: "GET" }),
-  create: (p: { email: string; password: string; roles: string[]; full_name?: string }) =>
-    call<CreatedUser>("create_user", { email: p.email, password: p.password, roles: p.roles, full_name: p.full_name?.trim() || null }),
-  updateProfile: (email: string, p: { full_name: string; username: string; max_sessions: number | null; allowed_ips: string[] }) =>
+  /** Every user's id, username and email: the lookup that names the owner of a session or key. */
+  emails: () => call<{ id: string; username: string | null; email: string }[]>("list_user_emails", {}, { method: "GET" }),
+  create: (p: { username: string; email: string; password: string; roles: string[]; full_name?: string }) =>
+    call<CreatedUser>("create_user", { username: p.username, email: p.email, password: p.password, roles: p.roles, full_name: p.full_name?.trim() || null }),
+  updateProfile: (login: string, p: { full_name: string; max_sessions: number | null; allowed_ips: string[] }) =>
     call<{ ok: true }>("update_profile", {
-      email,
+      ...person(login),
       full_name: p.full_name,
-      username: p.username || null,
-      clear_username: !p.username,
       allowed_ips: p.allowed_ips,
       max_sessions: p.max_sessions,
       clear_max_sessions: p.max_sessions === null,
@@ -201,13 +202,13 @@ export const users = {
       "bulk_users_by_filter",
       { action: p.action, q: p.q?.trim() || null, status: p.status || null, role: p.role || null, no_role: !!p.noRole, after: p.after ?? null, limit: p.limit ?? 100 },
     ),
-  setStatus: (email: string, status: UserStatus) => call<{ ok: true; sessions_revoked: number }>("set_status", { email, status }),
-  addRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("add_role", { email, role }),
-  removeRole: (email: string, role: string) => call<{ ok: true; has_roles: string[] }>("remove_role", { email, role }),
-  setPassword: (email: string, password: string) => call<{ ok: true; sessions_revoked: number }>("set_password", { email, password }),
-  setMfaRequired: (email: string, enableMfa: boolean) => call<{ ok: true; enable_mfa: boolean }>("set_user_mfa_required", { email, enable_mfa: enableMfa }),
+  setStatus: (login: string, status: UserStatus) => call<{ ok: true; sessions_revoked: number }>("set_status", { ...person(login), status }),
+  addRole: (login: string, role: string) => call<{ ok: true; has_roles: string[] }>("add_role", { ...person(login), role }),
+  removeRole: (login: string, role: string) => call<{ ok: true; has_roles: string[] }>("remove_role", { ...person(login), role }),
+  setPassword: (login: string, password: string) => call<{ ok: true; sessions_revoked: number }>("set_password", { ...person(login), password }),
+  setMfaRequired: (login: string, enableMfa: boolean) => call<{ ok: true; enable_mfa: boolean }>("set_user_mfa_required", { ...person(login), enable_mfa: enableMfa }),
   /** Clears their signing key — their next login must enroll a fresh one. `terminateSessions` is a separate choice: rotation alone leaves existing sessions running. */
-  rotateSigningKey: (email: string, terminateSessions: boolean) => call<{ ok: true; sessions_revoked: number }>("rotate_signing_key", { email, terminate_sessions: terminateSessions }),
+  rotateSigningKey: (login: string, terminateSessions: boolean) => call<{ ok: true; sessions_revoked: number }>("rotate_signing_key", { ...person(login), terminate_sessions: terminateSessions }),
 };
 
 export const roles = {
@@ -224,10 +225,10 @@ export const roles = {
 };
 
 export const sessions = {
-  list: (p: { email?: string; q?: string; state?: string; sessionType?: string; after?: string | null; limit?: number }) =>
+  list: (p: { login?: string; q?: string; state?: string; sessionType?: string; after?: string | null; limit?: number }) =>
     call<SessionPage>(
       "list_sessions",
-      { email: p.email ?? null, q: p.q?.trim() || null, state: p.state ?? null, session_type: p.sessionType || null, after: p.after ?? null, limit: p.limit ?? 50 },
+      { ...(p.login ? person(p.login) : {}), q: p.q?.trim() || null, state: p.state ?? null, session_type: p.sessionType || null, after: p.after ?? null, limit: p.limit ?? 50 },
       { method: "GET" },
     ),
   counts: () => call<{ counts: SessionCounts }>("count_sessions_by_state", {}, { method: "GET" }),
@@ -238,21 +239,21 @@ export const sessions = {
       "end_sessions_by_filter",
       { q: p.q?.trim() || null, state: p.state || null, session_type: p.sessionType || null, after: p.after ?? null, limit: p.limit ?? 100 },
     ),
-  clearFor: (email: string) => call<{ ok: true; revoked: number }>("clear_sessions", { email }),
+  clearFor: (login: string) => call<{ ok: true; revoked: number }>("clear_sessions", person(login)),
   /** Deletes the records of sessions that ended more than this many days ago (0: every ended one). */
   prune: (olderThanDays: number) => call<{ ok: true; deleted: number }>("prune_sessions", { older_than_days: olderThanDays }),
 };
 
 export const accessKeys = {
-  list: (p: { email?: string; q?: string; scope?: string; state?: string; after?: string | null; limit?: number }) =>
+  list: (p: { login?: string; q?: string; scope?: string; state?: string; after?: string | null; limit?: number }) =>
     call<AccessKeyPage>(
       "list_access_keys",
-      { email: p.email ?? null, q: p.q?.trim() || null, scope: p.scope ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 },
+      { ...(p.login ? person(p.login) : {}), q: p.q?.trim() || null, scope: p.scope ?? null, state: p.state ?? null, after: p.after ?? null, limit: p.limit ?? 50 },
       { method: "GET" },
     ),
   counts: () => call<{ counts: KeyCounts }>("count_keys_by_state", {}, { method: "GET" }),
-  create: (p: { email: string; scopes: string[]; label: string; expiresInDays: number | null; allowedIps: string[] }) =>
-    call<CreatedKey>("create_access_key", { email: p.email, scopes: p.scopes, label: p.label, expires_in_days: p.expiresInDays, allowed_ips: p.allowedIps }),
+  create: (p: { login: string; scopes: string[]; label: string; expiresInDays: number | null; allowedIps: string[] }) =>
+    call<CreatedKey>("create_access_key", { ...person(p.login), scopes: p.scopes, label: p.label, expires_in_days: p.expiresInDays, allowed_ips: p.allowedIps }),
   setAllowedIps: (keyPrefix: string, allowedIps: string[]) =>
     call<{ ok: true; allowed_ips: string[] | null }>("update_access_key_ips", { key_prefix: keyPrefix, allowed_ips: allowedIps }),
   revoke: (keyPrefix: string) => call<{ ok: true }>("revoke_access_key", { key_prefix: keyPrefix }),

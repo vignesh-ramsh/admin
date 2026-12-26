@@ -7,7 +7,7 @@ delete of already-inactive rows, mirroring the CLI exactly."""
 
 import arc
 
-from admin._owners import owners_of
+from admin._owners import OWNER_SEARCH_SQL, find_user, owners_of
 from admin._pagination import all_of, cursor_page, one_of
 
 #: rows deleted per statement by prune_sessions
@@ -67,15 +67,15 @@ async def count_sessions_by_state() -> dict:
     return {"counts": {key: row[key] for key in ("active", "online", "expired", "revoked")}}
 
 
-async def _session_filter(email: str | None, q: str | None, state: str | None, session_type: str | None) -> tuple[dict | None, str, list]:
+async def _session_filter(
+    username: str | None, email: str | None, q: str | None, state: str | None, session_type: str | None
+) -> tuple[dict | None, str, list]:
     """(filters, extra_where, extra_params) for the list's own filter arguments. list_sessions and the bulk
     end-by-filter chunks build their query from this, so the sessions the list shows and the sessions a bulk
     action reaches are one definition."""
     filters = None
-    if email:
-        user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
-        if user is None:
-            arc.relay.throw("User not found.", status=404, code="not_found")
+    if username or email:
+        user = await find_user(username, email, ["id"])
         filters = {"user": user["id"]}
     if session_type:
         if session_type not in _TYPES:
@@ -85,10 +85,7 @@ async def _session_filter(email: str | None, q: str | None, state: str | None, s
     extra_where, extra_params = "", []
     if q:
         pattern = f"%{_escape_like(q)}%"
-        extra_where = (
-            "(ip_address ILIKE $1 ESCAPE '\\' OR "
-            "\"user\" IN (SELECT id FROM \"_users\" WHERE email ILIKE $1 ESCAPE '\\'))"
-        )
+        extra_where = f"(ip_address ILIKE $1 ESCAPE '\\' OR {OWNER_SEARCH_SQL})"
         extra_params = [pattern]
     extra_where, extra_params = all_of((extra_where, extra_params), _states_clause(state))
     return filters, extra_where, extra_params
@@ -96,6 +93,7 @@ async def _session_filter(email: str | None, q: str | None, state: str | None, s
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_sessions(
+    username: str | None = None,
     email: str | None = None,
     q: str | None = None,
     after: str | None = None,
@@ -104,14 +102,14 @@ async def list_sessions(
     session_type: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
-    other list endpoint now returns. `email` is an exact scope (a specific
+    other list endpoint now returns. `username` (or `email`) is an exact scope (a specific
     user's own sessions); `q` is the admin screen's free-text search — IP
-    address, or the owning user's email — via the extra_where hook, since
+    address, or the owning user's username or email — via the extra_where hook, since
     matching against another table's column has no Query Engine filter
     operator (docs/arc.MD §3.4). `state` narrows to one of active, expired, revoked,
     or online (active and seen in the last ONLINE_MINUTES), or several of them comma-separated.
-    `session_type` is Fixed or Extended. Each row also carries its owner's `user_email` and `user_name`."""
-    filters, extra_where, extra_params = await _session_filter(email, q, state, session_type)
+    `session_type` is Fixed or Extended. Each row also carries its owner's `user_username`, `user_email` and `user_name`."""
+    filters, extra_where, extra_params = await _session_filter(username, email, q, state, session_type)
 
     rows, next_cursor, total = await cursor_page(
         "_sessions",
@@ -129,6 +127,7 @@ async def list_sessions(
         {
             "id": str(r["id"]),
             "user": str(r["user"]),
+            "user_username": owners.get(str(r["user"]), {}).get("username"),
             "user_email": owners.get(str(r["user"]), {}).get("email"),
             "user_name": owners.get(str(r["user"]), {}).get("full_name"),
             "session_type": r["session_type"],
@@ -162,6 +161,7 @@ _BULK_CHUNK_MAX = 200
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def end_sessions_by_filter(
+    username: str | None = None,
     email: str | None = None,
     q: str | None = None,
     state: str | None = None,
@@ -178,7 +178,7 @@ async def end_sessions_by_filter(
     live are ended, whatever `state` says; the caller's own sessions are left alone, so a bulk run never signs
     you out of the console you are running it from."""
     limit = max(1, min(int(limit), _BULK_CHUNK_MAX))
-    filters, extra_where, extra_params = await _session_filter(email, q, state, session_type)
+    filters, extra_where, extra_params = await _session_filter(username, email, q, state, session_type)
     extra_where, extra_params = all_of((extra_where, extra_params), _state_clause("active"))
     rows, next_cursor, _ = await cursor_page(
         "_sessions",
@@ -192,13 +192,12 @@ async def end_sessions_by_filter(
         extra_params=extra_params,
         with_total=False,
     )
-    owners = await owners_of([r["user"] for r in rows])
-    me = (getattr(identity, "email", None) or "").lower()
+    me = getattr(identity, "user_id", None)
     changed = 0
     skipped = {"yourself": 0, "failed": 0}
     first_error: str | None = None
     for r in rows:
-        if me and (owners.get(str(r["user"]), {}).get("email") or "").lower() == me:
+        if str(r["user"]) == me:
             skipped["yourself"] += 1
             continue
         try:
@@ -213,17 +212,17 @@ async def end_sessions_by_filter(
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def clear_sessions(email: str | None = None, all_users: bool = False, identity=None) -> dict:
+async def clear_sessions(
+    username: str | None = None, email: str | None = None, all_users: bool = False, identity=None
+) -> dict:
     """Never runs unscoped — same rule `arc pgdb clear` and the CLI's own
     clear-sessions already enforce."""
-    if not email and not all_users:
-        arc.relay.throw("Must specify either email or all_users=true.", code="scope_required")
+    if not (username or email) and not all_users:
+        arc.relay.throw("Must specify a username, an email or all_users=true.", code="scope_required")
     # One UPDATE either way (not one save per session): "all_users=True" means EVERY active session,
     # and `revoked` is how many of them were still live.
-    if email:
-        user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
-        if user is None:
-            arc.relay.throw("User not found.", status=404, code="not_found")
+    if username or email:
+        user = await find_user(username, email, ["id"])
         revoked = await arc.authn.revoke_user_sessions(user["id"])
     else:
         revoked = await arc.authn.revoke_all_sessions()

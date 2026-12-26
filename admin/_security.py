@@ -89,7 +89,7 @@ def has_roles_subset(candidate: list[str] | None, allowed: list[str] | None) -> 
 
 
 def by_of(identity: Any) -> str | None:
-    """identity.email (authn/authn/__init__.py's Identity), or None. Who did a write is no longer
+    """The caller's username (their email if they have none yet), or None. Who did a write is no longer
     passed to relay (it records arc.relay.actor() itself); this is only for code that needs the
-    caller's e-mail for its own purposes, such as owning a saved view."""
-    return identity.email if identity is not None else None
+    caller's name for its own purposes, such as owning a saved view."""
+    return (identity.username or identity.email) if identity is not None else None

@@ -10,7 +10,7 @@ import arc
 from pgdb.validation import ValidationError
 
 from admin._security import has_roles_subset, new_access_key
-from admin._owners import owners_of
+from admin._owners import OWNER_SEARCH_SQL, find_user, owners_of
 from admin._pagination import all_of, cursor_page, one_of
 
 
@@ -82,6 +82,7 @@ async def count_keys_by_scope() -> dict:
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_access_keys(
+    username: str | None = None,
     email: str | None = None,
     q: str | None = None,
     after: str | None = None,
@@ -90,27 +91,22 @@ async def list_access_keys(
     scope: str | None = None,
 ) -> dict:
     """Cursor-paginated — {rows, next_cursor, total}, same shape every
-    other list endpoint now returns. `email` is an exact scope (a specific
+    other list endpoint now returns. `username` (or `email`) is an exact scope (a specific
     user's own keys); `scope` keeps keys whose scopes include that role; `q` is the admin screen's free-text search — label,
-    key prefix, or the owning user's email — via the extra_where hook,
+    key prefix, or the owning user's username or email — via the extra_where hook,
     since matching against another table's column has no Query Engine
     filter operator (docs/arc.MD §3.4). `state` narrows to one of active, expiring (active and
     ending within EXPIRING_DAYS), expired or revoked, or several comma-separated. Each row also carries
-    its owner's `user_email` and `user_name`."""
+    its owner's `user_username`, `user_email` and `user_name`."""
     filters = None
-    if email:
-        user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
-        if user is None:
-            arc.relay.throw("User not found.", status=404, code="not_found")
+    if username or email:
+        user = await find_user(username, email, ["id"])
         filters = {"user": user["id"]}
 
     extra_where, extra_params = "", []
     if q:
         pattern = f"%{_escape_like(q)}%"
-        extra_where = (
-            "(label ILIKE $1 ESCAPE '\\' OR key_prefix ILIKE $1 ESCAPE '\\' OR "
-            "\"user\" IN (SELECT id FROM \"_users\" WHERE email ILIKE $1 ESCAPE '\\'))"
-        )
+        extra_where = f"(label ILIKE $1 ESCAPE '\\' OR key_prefix ILIKE $1 ESCAPE '\\' OR {OWNER_SEARCH_SQL})"
         extra_params = [pattern]
     extra_where, extra_params = all_of((extra_where, extra_params), _states_clause(state))
     if scope:
@@ -132,6 +128,7 @@ async def list_access_keys(
         {
             "id": str(r["id"]),
             "user": str(r["user"]),
+            "user_username": owners.get(str(r["user"]), {}).get("username"),
             "user_email": owners.get(str(r["user"]), {}).get("email"),
             "user_name": owners.get(str(r["user"]), {}).get("full_name"),
             "created_by": r["created_by"],
@@ -150,16 +147,15 @@ async def list_access_keys(
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def create_access_key(
-    email: str,
+    username: str | None = None,
+    email: str | None = None,
     scopes: list[str] | None = None,
     label: str | None = None,
     expires_in_days: int | None = None,
     allowed_ips: list[str] | None = None,
     identity=None,
 ) -> dict:
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "has_roles"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+    user = await find_user(username, email, ["id", "has_roles"])
     scopes = list(scopes or [])
 
     if "Superuser" in scopes or "*" in scopes:
@@ -227,15 +223,13 @@ async def revoke_access_key(key_prefix: str, identity=None) -> dict:
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def clear_access_keys(
-    email: str | None = None, all_users: bool = False, identity=None
+    username: str | None = None, email: str | None = None, all_users: bool = False, identity=None
 ) -> dict:
-    if not email and not all_users:
-        arc.relay.throw("Must specify either email or all_users=true.", code="scope_required")
+    if not (username or email) and not all_users:
+        arc.relay.throw("Must specify a username, an email or all_users=true.", code="scope_required")
     filters = {"revoked_at": {"is_null": True}}
-    if email:
-        user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
-        if user is None:
-            arc.relay.throw("User not found.", status=404, code="not_found")
+    if username or email:
+        user = await find_user(username, email, ["id"])
         filters["user"] = user["id"]
     # Correctness-critical: "all_users=True" means revoke EVERY active key —
     # under-fetching here would silently leave some keys still valid.

@@ -168,6 +168,7 @@ export type RolePage = CursorPage<Role>;
 export interface Session {
   id: string;
   user: string;
+  user_username: string | null;
   user_email: string | null;
   user_name: string | null;
   /** "Fixed" or "Extended", as chosen at sign-in. */
@@ -183,6 +184,7 @@ export type SessionPage = CursorPage<Session>;
 export interface AccessKey {
   id: string;
   user: string;
+  user_username: string | null;
   user_email: string | null;
   user_name: string | null;
   created_by: string | null;

@@ -65,7 +65,7 @@ def test_list_views_never_asks_relay_for_more_than_it_allows(api, monkeypatch):
     monkeypatch.setattr(views, "schema_or_throw", lambda table: SimpleNamespace(table=table))
     monkeypatch.setattr(views, "builtin_views", lambda schema: [])
 
-    result = asyncio.run(views.list_views("employee", identity=SimpleNamespace(email="a@b.c")))
+    result = asyncio.run(views.list_views("employee", identity=SimpleNamespace(username="a")))
 
     assert result["views"] == []
     assert asked, "list_views should have read the table's saved views"

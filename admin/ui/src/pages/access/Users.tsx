@@ -8,7 +8,7 @@ import type { User, UserStatus } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatNumber, plural } from "../../lib/format";
 import { copyText, isEditableTarget, modalAbove, useDebounced } from "../../lib/hooks";
-import { KEY_TONE, keyState, nameOf, rolesOf, sessionState, useInvalidateAccess, useRoleList } from "../../data/users";
+import { KEY_TONE, keyState, loginOf, nameOf, rolesOf, sessionState, useInvalidateAccess, useRoleList, usernameProblem } from "../../data/users";
 import { focusStore } from "../../data/admin";
 import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -105,7 +105,7 @@ export function UsersPage() {
   const bulkStatus = async (status: UserStatus) => {
     const targets = picked.filter((u) => u.status !== status && !(status !== "Active" && isMe(u)));
     setBusy(true);
-    const results = await Promise.allSettled(targets.map((u) => usersApi.setStatus(u.email, status)));
+    const results = await Promise.allSettled(targets.map((u) => usersApi.setStatus(loginOf(u), status)));
     setBusy(false);
     invalidate();
     setSelected(new Set());
@@ -116,13 +116,13 @@ export function UsersPage() {
     if (!done.length) return toast.error("Nothing changed", detail);
     toast.success(`${plural(done.length, "user")} ${status === "Active" ? "activated" : "deactivated"}`, detail, {
       label: "Undo",
-      run: () => void Promise.allSettled(done.map((u) => usersApi.setStatus(u.email, u.status))).then(invalidate),
+      run: () => void Promise.allSettled(done.map((u) => usersApi.setStatus(loginOf(u), u.status))).then(invalidate),
     });
   };
   const bulkSignOut = async () => {
     const targets = picked.filter((u) => !isMe(u) && u.active_sessions > 0);
     setBusy(true);
-    const results = await Promise.allSettled(targets.map((u) => sessionsApi.clearFor(u.email)));
+    const results = await Promise.allSettled(targets.map((u) => sessionsApi.clearFor(loginOf(u))));
     setBusy(false);
     invalidate();
     setSelected(new Set());
@@ -248,16 +248,15 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
   const [saving, setSaving] = useState(false);
   const [mfaBusy, setMfaBusy] = useState(false);
   const menuBtn = useRef<HTMLButtonElement>(null);
-  const baseline = { full_name: u.full_name ?? "", username: u.username ?? "", max_sessions: u.max_sessions?.toString() ?? "", allowed_ips: u.allowed_ips ?? [] };
+  const baseline = { full_name: u.full_name ?? "", max_sessions: u.max_sessions?.toString() ?? "", allowed_ips: u.allowed_ips ?? [] };
   const [form, setForm] = useState(baseline);
-  const dirty = form.full_name !== baseline.full_name || form.username !== baseline.username || form.max_sessions !== baseline.max_sessions || form.allowed_ips.join() !== baseline.allowed_ips.join();
+  const dirty = form.full_name !== baseline.full_name || form.max_sessions !== baseline.max_sessions || form.allowed_ips.join() !== baseline.allowed_ips.join();
   const me = isMe(u);
   const mine = rolesOf(u);
-  const usernameErr = /\s/.test(form.username) ? "No spaces." : null;
   const maxErr = form.max_sessions && !(Number(form.max_sessions) >= 1 && Number.isInteger(Number(form.max_sessions))) ? "A whole number, 1 or more." : null;
 
-  const sessions = useQuery({ queryKey: keys.userSessions(u.email), queryFn: () => sessionsApi.list({ email: u.email, limit: 50 }), enabled: tab === "sessions" });
-  const userKeys = useQuery({ queryKey: keys.userKeys(u.email), queryFn: () => keysApi.list({ email: u.email, limit: 50 }), enabled: tab === "keys" });
+  const sessions = useQuery({ queryKey: keys.userSessions(loginOf(u)), queryFn: () => sessionsApi.list({ login: loginOf(u), limit: 50 }), enabled: tab === "sessions" });
+  const userKeys = useQuery({ queryKey: keys.userKeys(loginOf(u)), queryFn: () => keysApi.list({ login: loginOf(u), limit: 50 }), enabled: tab === "keys" });
   const liveKeys = (userKeys.data?.rows ?? []).filter((k) => ["active", "expiring"].includes(keyState(k))).length;
 
   /** Runs a change; on failure says why (when the server explained) and leaves the sheet as it was. */
@@ -274,9 +273,9 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
   };
 
   const save = async () => {
-    if (!dirty || usernameErr || maxErr || saving) return;
+    if (!dirty || maxErr || saving) return;
     setSaving(true);
-    await act("Could not save the profile", () => usersApi.updateProfile(u.email, { full_name: form.full_name.trim(), username: form.username, max_sessions: form.max_sessions ? Number(form.max_sessions) : null, allowed_ips: form.allowed_ips }), () => toast.success("Profile saved"));
+    await act("Could not save the profile", () => usersApi.updateProfile(loginOf(u), { full_name: form.full_name.trim(), max_sessions: form.max_sessions ? Number(form.max_sessions) : null, allowed_ips: form.allowed_ips }), () => toast.success("Profile saved"));
     setSaving(false);
   };
   useEffect(() => {
@@ -293,28 +292,28 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
     let ended = 0;
     await act(
       status === "Active" ? "Could not activate" : "Could not deactivate",
-      async () => { ended = (await usersApi.setStatus(u.email, status)).sessions_revoked; },
-      () => toast.success(status === "Active" ? (before === "Locked" ? "Unlocked" : "Activated") : "Deactivated", ended ? `${plural(ended, "session")} ended.` : undefined, { label: "Undo", run: () => void usersApi.setStatus(u.email, before).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) }),
+      async () => { ended = (await usersApi.setStatus(loginOf(u), status)).sessions_revoked; },
+      () => toast.success(status === "Active" ? (before === "Locked" ? "Unlocked" : "Activated") : "Deactivated", ended ? `${plural(ended, "session")} ended.` : undefined, { label: "Undo", run: () => void usersApi.setStatus(loginOf(u), before).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) }),
     );
   };
   const toggleRole = async (name: string) => {
     const has = mine.includes(name);
     await act(
       has ? `Could not remove ${name}` : `Could not add ${name}`,
-      () => (has ? usersApi.removeRole(u.email, name) : usersApi.addRole(u.email, name)),
-      () => toast.success(has ? `Removed ${name}` : `Added ${name}`, nameOf(u), { label: "Undo", run: () => void (has ? usersApi.addRole(u.email, name) : usersApi.removeRole(u.email, name)).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) }),
+      () => (has ? usersApi.removeRole(loginOf(u), name) : usersApi.addRole(loginOf(u), name)),
+      () => toast.success(has ? `Removed ${name}` : `Added ${name}`, nameOf(u), { label: "Undo", run: () => void (has ? usersApi.addRole(loginOf(u), name) : usersApi.removeRole(loginOf(u), name)).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) }),
     );
   };
   const revokeOne = (sessionId: string) => act("Could not end the session", () => sessionsApi.revoke(sessionId), () => toast.success("Session ended"));
-  const signOutEverywhere = () => act("Could not sign them out", () => sessionsApi.clearFor(u.email), () => toast.success("Signed out everywhere"));
+  const signOutEverywhere = () => act("Could not sign them out", () => sessionsApi.clearFor(loginOf(u)), () => toast.success("Signed out everywhere"));
   const toggleMfa = async (enable: boolean) => {
     setMfaBusy(true);
     await act(
       enable ? "Could not require two-factor sign-in" : "Could not turn off two-factor sign-in",
-      () => usersApi.setMfaRequired(u.email, enable),
+      () => usersApi.setMfaRequired(loginOf(u), enable),
       () => toast.success(enable ? "Two-factor sign-in required" : "Two-factor sign-in no longer required", undefined, {
         label: "Undo",
-        run: () => void usersApi.setMfaRequired(u.email, !enable).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))),
+        run: () => void usersApi.setMfaRequired(loginOf(u), !enable).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))),
       }),
     );
     setMfaBusy(false);
@@ -330,7 +329,7 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
       actions={<IconButton ref={menuBtn} label="User actions" icon={<MoreVertical size={16} />} onClick={() => setMenu((v) => !v)} />}
       onClose={onClose}
       tabs={<Tabs value={tab} onChange={setTab} items={[{ value: "profile", label: "Profile" }, { value: "roles", label: "Roles", count: mine.length }, { value: "sessions", label: "Sessions", count: u.active_sessions }, { value: "keys", label: "Access keys", count: userKeys.isSuccess ? liveKeys : undefined }]} />}
-      footer={tab === "profile" && (dirty || usernameErr || maxErr) ? <><span className="mr-auto text-[12.5px] text-text-faint">Unsaved changes</span><Button variant="ghost" onClick={reset}>Discard</Button><Button variant="primary" kbd="⌘S" disabled={!!usernameErr || !!maxErr || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button></> : undefined}
+      footer={tab === "profile" && (dirty || maxErr) ? <><span className="mr-auto text-[12.5px] text-text-faint">Unsaved changes</span><Button variant="ghost" onClick={reset}>Discard</Button><Button variant="primary" kbd="⌘S" disabled={!!maxErr || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button></> : undefined}
     >
       {u.status === "Locked" && (
         <div className="flex items-center gap-3 border-b border-border bg-danger-bg px-5 py-2.5 text-[13px] text-danger">
@@ -351,8 +350,8 @@ function UserDetails({ user: u, onClose }: { user: User; onClose: () => void }) 
           <>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Full name" htmlFor="u-name"><Input id="u-name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
-              <Field label="Username" htmlFor="u-username" hint="Optional. Can be used to sign in." error={usernameErr}><Input id="u-username" mono value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value.toLowerCase() })} invalid={!!usernameErr} spellCheck={false} /></Field>
-              <Field label="Email" htmlFor="u-email" hint="Their sign-in identity. To change it, add a new user."><Input id="u-email" value={u.email} readOnly className="text-text-muted" /></Field>
+              <Field label="Username" htmlFor="u-username" hint="What they do is recorded under this name. It can't be changed."><Input id="u-username" mono value={u.username ?? ""} readOnly placeholder="Not set yet" className="text-text-muted" /></Field>
+              <Field label="Email" htmlFor="u-email" hint="For password resets, and to sign in with. It can't be changed."><Input id="u-email" value={u.email} readOnly className="text-text-muted" /></Field>
               <Field label="Max sessions" htmlFor="u-max" error={maxErr} hint="New users start at 3. Empty means unlimited."><Input id="u-max" inputMode="numeric" value={form.max_sessions} onChange={(e) => setForm({ ...form, max_sessions: e.target.value.replace(/[^\d]/g, "") })} placeholder="Default" invalid={!!maxErr} /></Field>
             </div>
             <Field label="Allowed IPs" hint="Sign-ins and access keys from anywhere else are refused, except keys with their own list. Empty allows any address. Press Enter after each.">
@@ -495,7 +494,7 @@ function RotateKeyDialog({ user, onClose }: { user: User; onClose: () => void })
   const rotate = async () => {
     setBusy(true);
     try {
-      const r = await usersApi.rotateSigningKey(user.email, terminate);
+      const r = await usersApi.rotateSigningKey(loginOf(user), terminate);
       invalidate();
       toast.success("Signing key rotated", r.sessions_revoked ? `${plural(r.sessions_revoked, "session")} ended. They must enroll a new key next time they sign in.` : "They must enroll a new key next time they sign in.");
       onClose();
@@ -527,7 +526,7 @@ function ResetPasswordDialog({ user, isMe, onClose }: { user: User; isMe: boolea
     setBusy(true);
     setError(null);
     try {
-      const r = await usersApi.setPassword(user.email, pw);
+      const r = await usersApi.setPassword(loginOf(user), pw);
       invalidate();
       void copyText(pw);
       toast.success("Password reset — copied to clipboard", r.sessions_revoked ? `${plural(r.sessions_revoked, "session")} ended. Share it over a secure channel.` : "Share it over a secure channel.");
@@ -551,27 +550,29 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   const roles = useRoleList();
   const toast = useToast();
   const invalidate = useInvalidateAccess();
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [mode, setMode] = useState<"generate" | "type">("generate");
   const [pw, setPw] = useState(generatePassword);
-  const [created, setCreated] = useState<{ user: { id: string; email: string; full_name: string }; password: string } | null>(null);
+  const [created, setCreated] = useState<{ user: { id: string; username: string; email: string; full_name: string }; password: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const emailErr = email && !validEmail ? "Not a valid email address." : null;
-  const ok = validEmail && !!pw && !busy;
+  const usernameErr = usernameProblem(username.trim());
+  const ok = !!username.trim() && !usernameErr && validEmail && !!pw && !busy;
 
   const create = async () => {
     if (!ok) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await usersApi.create({ email: email.trim(), password: pw, roles: picked, full_name: name });
+      const r = await usersApi.create({ username: username.trim(), email: email.trim(), password: pw, roles: picked, full_name: name });
       invalidate();
-      // the server answers with the id only: the dialog shows what was typed, with the email as the server stores it
-      setCreated({ user: { id: r.id, email: email.trim().toLowerCase(), full_name: name.trim() }, password: pw });
+      // the server answers with the id only: the dialog shows what was typed, with the names as the server stores them
+      setCreated({ user: { id: r.id, username: username.trim().toLowerCase(), email: email.trim().toLowerCase(), full_name: name.trim() }, password: pw });
     } catch (e) {
       setError(actionError(e));
     } finally {
@@ -581,7 +582,7 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
 
   if (created) {
     const { user, password } = created;
-    const details = `Sign in at ${window.location.origin}/admin\nEmail: ${user.email}\nTemporary password: ${password}`;
+    const details = `Sign in at ${window.location.origin}/admin\nUsername: ${user.username}\nTemporary password: ${password}`;
     return (
       <Dialog title={`${nameOf(user)} can sign in now`} icon={<Check size={16} className="text-success" />} onClose={() => onCreated(user.id)} size="sm"
         footer={<><Button variant="ghost" icon={<Copy size={14} />} onClick={() => copyText(details).then(() => toast.success("Sign-in details copied"))}>Copy details</Button><Button variant="primary" onClick={() => onCreated(user.id)}>Done</Button></>}>
@@ -596,8 +597,9 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
     <Dialog title="Add a user" icon={<UserPlus size={16} />} onClose={onClose} size="md" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={() => void create()} icon={<Plus size={14} />}>{busy ? "Adding…" : "Add user"}</Button></>}>
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void create(); }}>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Email" htmlFor="i-email" error={emailErr}><Input id="i-email" type="email" autoFocus value={email} onChange={(e) => { setEmail(e.target.value); setError(null); }} leading={<Mail size={14} />} invalid={!!emailErr} placeholder="name@acme.example" /></Field>
-          <Field label="Full name" htmlFor="i-name"><Input id="i-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" /></Field>
+          <Field label="Username" htmlFor="i-username" error={usernameErr} hint="Can't be changed later."><Input id="i-username" mono autoFocus value={username} onChange={(e) => { setUsername(e.target.value.toLowerCase()); setError(null); }} invalid={!!usernameErr} autoComplete="off" spellCheck={false} aria-required /></Field>
+          <Field label="Email" htmlFor="i-email" error={emailErr}><Input id="i-email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setError(null); }} leading={<Mail size={14} />} invalid={!!emailErr} placeholder="name@acme.example" /></Field>
+          <Field label="Full name" htmlFor="i-name" className="sm:col-span-2"><Input id="i-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" /></Field>
         </div>
         <Field label="Roles" hint="You can change these any time.">
           {roles.isError ? <p className="text-[13px] text-text-muted">{loadError(roles.error)}</p> : (

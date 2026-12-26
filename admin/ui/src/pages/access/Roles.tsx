@@ -8,7 +8,7 @@ import type { Role } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import { useDebounced } from "../../lib/hooks";
-import { KEY_TONE, SUPERUSER, keyState, nameOf, useInvalidateAccess } from "../../data/users";
+import { KEY_TONE, SUPERUSER, keyState, loginOf, nameOf, useInvalidateAccess } from "../../data/users";
 import { focusStore } from "../../data/admin";
 import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -129,7 +129,7 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
 
   const roleKeys = useQuery({ queryKey: keys.roleKeys(role.name), queryFn: () => keysApi.list({ scope: role.name, limit: 50 }), enabled: !isBuiltIn });
   const owners = useQuery({ queryKey: keys.userEmails, queryFn: usersApi.emails, enabled: !isBuiltIn && !!roleKeys.data?.rows.length, staleTime: 60_000 });
-  const ownerEmail = useMemo(() => new Map((owners.data ?? []).map((u) => [u.id, u.email])), [owners.data]);
+  const ownerLogin = useMemo(() => new Map((owners.data ?? []).map((u) => [u.id, loginOf(u)])), [owners.data]);
 
   const saveDesc = async () => {
     setSaving(true);
@@ -159,11 +159,11 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
       setMfaBusy(false);
     }
   };
-  const remove = async (email: string, label: string) => {
+  const remove = async (login: string, label: string) => {
     try {
-      await usersApi.removeRole(email, role.name);
+      await usersApi.removeRole(login, role.name);
       invalidate();
-      toast.success(`Removed ${label}`, `No longer ${role.name}.`, { label: "Undo", run: () => void usersApi.addRole(email, role.name).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) });
+      toast.success(`Removed ${label}`, `No longer ${role.name}.`, { label: "Undo", run: () => void usersApi.addRole(login, role.name).then(invalidate).catch((e) => toast.error("Could not undo", actionError(e))) });
     } catch (e) {
       toast.error(`Could not remove ${label}`, actionError(e));
     }
@@ -203,7 +203,7 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
                   <li key={u.id} className="flex items-center gap-3 px-3 py-2">
                     <button type="button" className="min-w-0 flex-1 text-left" onClick={() => { focusStore.set({ kind: "user", id: u.id }); go("users"); }}><UserCell u={u} /></button>
                     <Status tone={STATUS_TONE[u.status]} className="max-sm:hidden">{u.status}</Status>
-                    <IconButton size="xs" label={`Remove ${nameOf(u)}`} icon={<UserMinus size={14} />} onClick={() => void remove(u.email, nameOf(u))} />
+                    <IconButton size="xs" label={`Remove ${nameOf(u)}`} icon={<UserMinus size={14} />} onClick={() => void remove(loginOf(u), nameOf(u))} />
                   </li>
                 ))}
               </ul>
@@ -228,7 +228,7 @@ function RoleSheet({ role, keyCount, onClose, onDelete }: { role: Role; keyCount
                       <button type="button" onClick={() => go("access-keys")} className="flex w-full items-center gap-3 px-3 py-2 text-left text-[13px] hover:bg-hover">
                         <KeyRound size={14} className="text-text-faint" />
                         <span className="flex-1 truncate font-medium">{k.label || "Unnamed key"}</span>
-                        <span className="truncate text-[12.5px] text-text-faint">{ownerEmail.get(k.user) ?? ""}</span>
+                        <span className="truncate text-[12.5px] text-text-faint">{ownerLogin.get(k.user) ?? ""}</span>
                         <Status tone={KEY_TONE[st]}>{st}</Status>
                       </button>
                     </li>
@@ -250,7 +250,7 @@ function AddMembers({ anchor, open, role, onClose }: { anchor: HTMLElement | nul
   const invalidate = useInvalidateAccess();
   const [q, setQ] = useState("");
   const search = useDebounced(q, 300);
-  const [picked, setPicked] = useState<Map<string, string>>(new Map()); // email -> shown name
+  const [picked, setPicked] = useState<Map<string, string>>(new Map()); // username -> shown name
   const [busy, setBusy] = useState(false);
   const cands = useInfiniteQuery({
     queryKey: keys.roleCandidates(role.name, search.trim()),
@@ -263,24 +263,24 @@ function AddMembers({ anchor, open, role, onClose }: { anchor: HTMLElement | nul
   const people = (cands.data?.pages ?? []).flatMap((p) => p.rows);
 
   const add = async () => {
-    const emails = [...picked.keys()];
+    const logins = [...picked.keys()];
     setBusy(true);
-    const results = await Promise.allSettled(emails.map((email) => usersApi.addRole(email, role.name)));
+    const results = await Promise.allSettled(logins.map((login) => usersApi.addRole(login, role.name)));
     setBusy(false);
     invalidate();
-    const done = emails.filter((_, i) => results[i].status === "fulfilled");
+    const done = logins.filter((_, i) => results[i].status === "fulfilled");
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (!done.length) return toast.error(`Could not add to ${role.name}`, failed ? actionError(failed.reason) : undefined);
     toast.success(`${plural(done.length, "person", "people")} added to ${role.name}`, failed ? `Some could not be added: ${actionError(failed.reason)}` : undefined, {
       label: "Undo",
-      run: () => void Promise.allSettled(done.map((email) => usersApi.removeRole(email, role.name))).then(invalidate),
+      run: () => void Promise.allSettled(done.map((login) => usersApi.removeRole(login, role.name))).then(invalidate),
     });
     setPicked(new Map());
     onClose();
   };
   return (
     <Popover anchor={anchor} open={open} onClose={onClose} placement="bottom-end" width={340} title={`Add to ${role.name}`} className="flex flex-col p-0">
-      <div className="p-2"><SearchInput value={q} onChange={setQ} placeholder="Name or email…" autoFocus /></div>
+      <div className="p-2"><SearchInput value={q} onChange={setQ} placeholder="Name, username or email…" autoFocus /></div>
       <ul className="scrollbar-thin max-h-[300px] overflow-y-auto px-1 max-sm:max-h-[50dvh]">
         {cands.isError ? (
           <li className="px-2 py-4 text-center text-[13px] text-text-faint">{loadError(cands.error)}</li>
@@ -291,7 +291,7 @@ function AddMembers({ anchor, open, role, onClose }: { anchor: HTMLElement | nul
             {people.map((u) => (
               <li key={u.id}>
                 <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-hover max-sm:py-2.5">
-                  <Checkbox checked={picked.has(u.email)} onChange={() => setPicked((m) => { const n = new Map(m); if (n.has(u.email)) n.delete(u.email); else n.set(u.email, nameOf(u)); return n; })} label={nameOf(u)} />
+                  <Checkbox checked={picked.has(loginOf(u))} onChange={() => setPicked((m) => { const n = new Map(m); if (n.has(loginOf(u))) n.delete(loginOf(u)); else n.set(loginOf(u), nameOf(u)); return n; })} label={nameOf(u)} />
                   <UserCell u={u} />
                 </label>
               </li>

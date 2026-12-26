@@ -15,7 +15,7 @@ import arc
 from pgdb.validation import ValidationError
 
 API = Path(__file__).resolve().parent.parent / "api"
-ME = SimpleNamespace(email="me@x.io")
+ME = SimpleNamespace(username="me")
 
 
 class Thrown(Exception):

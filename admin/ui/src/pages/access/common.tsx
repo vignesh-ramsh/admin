@@ -3,7 +3,7 @@ import { Copy, Eraser, Plus, RefreshCw, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/hooks";
 import { useAuth } from "../../auth/AuthContext";
-import { nameOf } from "../../data/users";
+import { loginOf, nameOf } from "../../data/users";
 import type { UserStatus } from "../../api/types";
 import type { Tone } from "../../ui/Badge";
 import { Badge } from "../../ui/Badge";
@@ -16,21 +16,22 @@ import { Avatar, Confirm, Meter } from "../kit";
 
 export const STATUS_TONE: Record<UserStatus, Tone> = { Active: "success", Inactive: "neutral", Locked: "danger", Flagged: "danger" };
 
-/** Whether this address is the signed-in administrator's own. */
+/** Whether this is the signed-in administrator. */
 export function useIsMe() {
-  const { email } = useAuth();
-  return (other: { email: string } | undefined) => !!email && !!other && other.email.toLowerCase() === email.toLowerCase();
+  const { username, email } = useAuth();
+  return (other: { username?: string | null; email: string } | undefined) => !!email && !!other && loginOf(other) === loginOf({ username, email });
 }
 
-export function UserCell({ u, sub }: { u: { email: string; full_name?: string | null } | undefined; sub?: React.ReactNode }) {
+export function UserCell({ u, sub }: { u: { username?: string | null; email: string; full_name?: string | null } | undefined; sub?: React.ReactNode }) {
   const isMe = useIsMe();
   const name = nameOf(u);
+  const under = [u?.username, u?.email].filter((v) => v && v !== name).join(" · ");
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <Avatar name={name} size={30} />
       <span className="min-w-0">
         <span className="flex items-center gap-1.5 truncate font-medium text-text">{name}{isMe(u) && <Badge tone="accent">you</Badge>}</span>
-        <span className="block truncate text-[12.5px] text-text-faint">{sub ?? u?.email}</span>
+        <span className="block truncate text-[12.5px] text-text-faint">{sub ?? under}</span>
       </span>
     </span>
   );

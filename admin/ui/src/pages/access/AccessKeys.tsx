@@ -9,7 +9,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { cn } from "../../lib/cn";
 import { formatDateTime, plural } from "../../lib/format";
 import { copyText, isEditableTarget, useDebounced } from "../../lib/hooks";
-import { KEY_TONE, SUPERUSER, keyState, nameOf, rolesOf, useInvalidateAccess, useRoleList, type KeyState } from "../../data/users";
+import { KEY_TONE, SUPERUSER, keyState, loginOf, nameOf, rolesOf, useInvalidateAccess, useRoleList, type KeyState } from "../../data/users";
 import { focusStore } from "../../data/admin";
 import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -25,7 +25,7 @@ const LABEL: Record<KeyState, string> = { active: "Active", expiring: "Expiring 
 type Filter = "live" | "expiring" | "ended" | "all";
 const STATE_OF: Record<Filter, string | undefined> = { live: "active", expiring: "expiring", ended: "expired,revoked", all: undefined };
 const DAY = 86_400_000;
-const ownerOf = (k: AccessKey) => ({ email: k.user_email ?? k.user, full_name: k.user_name });
+const ownerOf = (k: AccessKey) => ({ username: k.user_username, email: k.user_email ?? k.user, full_name: k.user_name });
 const titleOf = (k: Pick<AccessKey, "label" | "key_prefix">) => k.label || `${k.key_prefix}…`;
 
 export function AccessKeysPage() {
@@ -255,7 +255,7 @@ function OwnerPicker({ value, onChange, disabled }: { value: User | null; onChan
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or email…" />
+      <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, username or email…" />
       <ul className="max-h-48 overflow-y-auto rounded-lg border border-border">
         {found.isError ? <li className="px-3 py-2 text-[13px] text-text-faint">{loadError(found.error)}</li>
           : !search.trim() ? <li className="px-3 py-2 text-[13px] text-text-faint">Type to find someone.</li>
@@ -271,7 +271,8 @@ function OwnerPicker({ value, onChange, disabled }: { value: User | null; onChan
 function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; onClose: () => void; onCreated: (id: string) => void }) {
   const toast = useToast();
   const invalidate = useInvalidateAccess();
-  const { email: myEmail } = useAuth();
+  const auth = useAuth();
+  const me = auth.username || auth.email || "";
   const [label, setLabel] = useState(rotate?.label ?? "");
   const [picked, setPicked] = useState<User | null>(null);
   const [scopes, setScopes] = useState<string[] | null>(null); // null until the owner is known (a rotation starts from the old scopes)
@@ -287,8 +288,8 @@ function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; o
 
   // The starting owner: the key's own owner when rotating, otherwise whoever is signed in.
   const start = useQuery({
-    queryKey: rotate ? keys.keyOwner(rotate.user) : ["key-default-owner", myEmail],
-    queryFn: async () => (rotate ? usersApi.get(rotate.user) : (await usersApi.list({ q: myEmail ?? "", limit: 20 })).rows.find((u) => u.email.toLowerCase() === (myEmail ?? "").toLowerCase()) ?? null),
+    queryKey: rotate ? keys.keyOwner(rotate.user) : ["key-default-owner", me],
+    queryFn: async () => (rotate ? usersApi.get(rotate.user) : (await usersApi.list({ q: me, limit: 20 })).rows.find((u) => loginOf(u) === me) ?? null),
     staleTime: 15_000,
   });
   const owner = picked ?? start.data ?? null;
@@ -301,7 +302,7 @@ function CreateKeyDialog({ rotate, onClose, onCreated }: { rotate?: AccessKey; o
     setBusy(true);
     setError(null);
     try {
-      const r = await keysApi.create({ email: owner.email, scopes: chosen, label: label.trim(), expiresInDays: expiry === "never" ? null : Number(expiry), allowedIps: ips });
+      const r = await keysApi.create({ login: loginOf(owner), scopes: chosen, label: label.trim(), expiresInDays: expiry === "never" ? null : Number(expiry), allowedIps: ips });
       let oldRevoked: boolean | null = null;
       if (rotate && revokeOld) {
         try { await keysApi.revoke(rotate.key_prefix); oldRevoked = true; } catch (e) { oldRevoked = false; toast.error(`The new key exists, but ${rotate.key_prefix}… could not be revoked`, actionError(e)); }

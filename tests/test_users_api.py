@@ -38,8 +38,8 @@ def _load(name):
     return module
 
 
-def _identity(email):
-    return SimpleNamespace(email=email)
+def _identity(user_id):
+    return SimpleNamespace(user_id=user_id)
 
 
 @pytest.mark.skipif(not DSN, reason="ARC_TEST_PG_DSN not set")
@@ -178,41 +178,44 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
 
             # --- guards: nobody locks themselves out, and a Superuser always remains
             with pytest.raises(Thrown) as own:
-                await users.set_status("ann@x.io", "Inactive", identity=_identity("ann@x.io"))
+                await users.set_status(username="ann", status="Inactive", identity=_identity(ann))
             assert own.value.code == "cannot_lock_self"
             with pytest.raises(Thrown) as last:
-                await users.set_status("ann@x.io", "Inactive", identity=_identity("bob@x.io"))
+                await users.set_status(username="ann", status="Inactive", identity=_identity(bob))
             assert last.value.code == "last_superuser"
             with pytest.raises(Thrown) as last_role:
-                await users.remove_role("ann@x.io", "Superuser", identity=_identity("bob@x.io"))
+                await users.remove_role(username="ann", role="Superuser", identity=_identity(bob))
             assert last_role.value.code == "last_superuser"
             with pytest.raises(Thrown) as demote:
-                await users.remove_role("ann@x.io", "Superuser", identity=_identity("ann@x.io"))
+                await users.remove_role(username="ann", role="Superuser", identity=_identity(ann))
             assert demote.value.code == "cannot_demote_self"
             assert revoked == []
 
             # an ordinary user can be deactivated; their sessions end with it; activating again ends nothing
-            assert (await users.set_status("bob@x.io", "Inactive", identity=_identity("ann@x.io")))["sessions_revoked"] == 1
+            assert (await users.set_status(username="bob", status="Inactive", identity=_identity(ann)))["sessions_revoked"] == 1
             assert revoked == [bob]
             assert await conn.fetchval('SELECT status FROM "_users" WHERE id = $1::uuid', bob) == "Inactive"
-            assert (await users.set_status("bob@x.io", "Active", identity=_identity("ann@x.io")))["sessions_revoked"] == 0
+            assert (await users.set_status(username="bob", status="Active", identity=_identity(ann)))["sessions_revoked"] == 0
 
             # a second active Superuser makes the first one removable
             eve = await user("eve@x.io", roles=["Superuser"])
-            await users.remove_role("ann@x.io", "Superuser", identity=_identity("eve@x.io"))
+            await users.remove_role(username="ann", role="Superuser", identity=_identity(eve))
             assert await conn.fetchval('SELECT has_roles FROM "_users" WHERE id = $1::uuid', ann) == []
 
-            # a username someone has is refused with a reason, in any case; one's own is fine
-            with pytest.raises(Thrown) as same_name:
-                await users.update_profile("bob@x.io", username="ANN", identity=_identity("eve@x.io"))
-            assert same_name.value.status == 409 and same_name.value.code == "username_taken"
-            await users.update_profile("bob@x.io", username="bob", full_name="Bob S", max_sessions=3, identity=_identity("eve@x.io"))
-            assert await conn.fetchval('SELECT max_sessions FROM "_users" WHERE id = $1::uuid', bob) == 3
+            # a user is named by username or by email, one of the two; the username itself is not something to change
+            await users.update_profile(username="BOB", full_name="Bob S", max_sessions=3, identity=_identity(eve))
+            await users.update_profile(email="bob@x.io", full_name="Bob T", identity=_identity(eve))
+            assert tuple(await conn.fetchrow('SELECT username, full_name, max_sessions FROM "_users" WHERE id = $1::uuid', bob)) == ("bob", "Bob T", 3)
+            for who, code in (({}, "user_required"), ({"username": "bob", "email": "bob@x.io"}, "user_required"), ({"username": "bob@x.io"}, "not_found")):
+                with pytest.raises(Thrown) as refused:
+                    await users.update_profile(**who, full_name="x")
+                assert refused.value.code == code
 
-            # create_user refuses an email that is taken before touching anything else
-            with pytest.raises(Thrown) as taken:
-                await users.create_user("BOB@x.io")
-            assert taken.value.status == 409 and taken.value.code == "email_taken"
+            # create_user refuses a name or an email that is taken before touching anything else
+            for who, code in ((("new", "BOB@x.io"), "email_taken"), (("BOB", "new@x.io"), "username_taken")):
+                with pytest.raises(Thrown) as taken:
+                    await users.create_user(*who)
+                assert taken.value.status == 409 and taken.value.code == code
 
             # --- bulk by filter: every user the list's filter matches, in chunks, with the single-change guards
             z1 = await user("zed1@x.io", roles=[])
@@ -239,32 +242,32 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
 
             revoked.clear()
             # three chunks of two over five matches: Inactive reaches zed1-3, passes zed4 (already) and zed5 (Superuser)
-            done = await bulk(action="Inactive", q="zed", limit=2, identity=_identity("eve@x.io"))
+            done = await bulk(action="Inactive", q="zed", limit=2, identity=_identity(eve))
             assert done["changed"] == 3 and done["chunks"] == 3
             assert done["skipped"]["already"] == 1 and done["skipped"]["superuser"] == 1
             assert await status_of(z1, z2, z3, z4, z5) == ["Inactive", "Inactive", "Inactive", "Inactive", "Active"]
             assert sorted(revoked) == sorted([z1, z2, z3])  # deactivating ends the sessions
 
             # Active again over the same filter: the four inactive ones, the Superuser is already active
-            done = await bulk(action="Active", q="zed", limit=2, identity=_identity("eve@x.io"))
+            done = await bulk(action="Active", q="zed", limit=2, identity=_identity(eve))
             assert done["changed"] == 4 and done["skipped"]["already"] == 1
             assert await status_of(z1, z2, z3, z4, z5) == ["Active"] * 5
 
             # the filter is the list's: only Locked users, and the caller is never touched by their own action
-            assert (await bulk(action="Inactive", status="Locked", identity=_identity("eve@x.io")))["changed"] == 1  # cy
+            assert (await bulk(action="Inactive", status="Locked", identity=_identity(eve)))["changed"] == 1  # cy
             assert await status_of(cy) == ["Inactive"]
-            own = await bulk(action="Inactive", q="zed1", identity=_identity("zed1@x.io"))
+            own = await bulk(action="Inactive", q="zed1", identity=_identity(z1))
             assert own["changed"] == 0 and own["skipped"]["yourself"] == 1
             assert await status_of(z1) == ["Active"]
 
             # sign out: everyone matched except yourself and Superusers
             revoked.clear()
-            out = await bulk(action="sign_out", q="zed", identity=_identity("zed2@x.io"))
+            out = await bulk(action="sign_out", q="zed", identity=_identity(z2))
             assert sorted(revoked) == sorted([z1, z3, z4])
             assert out["skipped"]["yourself"] == 1 and out["skipped"]["superuser"] == 1
 
             # a chunk never exceeds its cap, and an unknown action or status is refused before anything is read
-            assert (await users.bulk_users_by_filter(action="Active", q="zed", limit=10_000, identity=_identity("eve@x.io")))["next_cursor"] is None
+            assert (await users.bulk_users_by_filter(action="Active", q="zed", limit=10_000, identity=_identity(eve)))["next_cursor"] is None
             with pytest.raises(Thrown) as bad_action:
                 await users.bulk_users_by_filter(action="Delete", q="zed")
             assert bad_action.value.code == "bad_action"

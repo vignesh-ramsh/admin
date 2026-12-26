@@ -225,7 +225,7 @@ function Sidebar({ mode, onToggle, onTheme, onHelp, closeLabel }: { mode: "rail"
   const [menu, setMenu] = useState(false);
   const auth = useAuth();
   const { companyName, logoUrl } = useBranding();
-  const me = { name: auth.fullName || auth.username || auth.email || "Signed in", email: auth.email ?? "" };
+  const me = { name: auth.fullName || auth.username || auth.email || "Signed in", login: auth.username || auth.email || "" };
   const userBtn = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -298,7 +298,7 @@ function Sidebar({ mode, onToggle, onTheme, onHelp, closeLabel }: { mode: "rail"
         <Popover anchor={userBtn.current} open={menu} onClose={() => setMenu(false)} placement={rail ? "right-start" : "top-start"} width={232} title="Account" className="p-1">
           <div className="px-2 py-1.5">
             <p className="truncate text-[13px] font-medium">{me.name}</p>
-            <p className="truncate text-[12px] text-text-faint">{me.email}</p>
+            <p className="truncate text-[12px] text-text-faint">{me.login}</p>
           </div>
           <MenuSep />
           <MenuItem icon={<Palette size={14} />} kbd="T" onSelect={() => { setMenu(false); onTheme(); }}>Theme studio</MenuItem>

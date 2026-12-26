@@ -17,10 +17,10 @@ async def superusers(check):
         left = []
         for i in range(8):
             await arc.pgdb.execute("UPDATE _users SET status = 'Inactive'")
-            emails = [f"{function}-{i}-{name}@example.com" for name in "ab"]
-            for email in emails:
-                await arc.relay.save("_users", {"email": email, "password_hash": "x", "status": "Active", "has_roles": ["Superuser"]})
-            await asyncio.gather(*(change(function, email=email, **argument) for email in emails), return_exceptions=True)
+            names = [f"{function}-{i}-{name}" for name in "ab"]
+            for name in names:
+                await arc.relay.save("_users", {"username": name, "email": f"{name}@example.com", "password_hash": "x", "status": "Active", "has_roles": ["Superuser"]})
+            await asyncio.gather(*(change(function, username=name, **argument) for name in names), return_exceptions=True)
             left.append(await arc.pgdb.fetch_val("SELECT count(*) FROM _users WHERE status = 'Active' AND has_roles ? 'Superuser'"))
         check(f"{function}: two Superusers against each other, one is left", left == [1] * 8, left)
 
@@ -31,7 +31,7 @@ async def main(check):
         await arc.relay.save("_roles", {"name": "Superuser"})
     await arc.relay.save(
         "_users",
-        {"email": "boss@example.com", "password_hash": await arc.authn.hash_password(password), "status": "Active", "has_roles": ["Superuser"]},
+        {"username": "boss", "email": "boss@example.com", "password_hash": await arc.authn.hash_password(password), "status": "Active", "has_roles": ["Superuser"]},
     )
     async with http_client() as client:
         await client.post("/login", json={"email": "boss@example.com", "password": password})
@@ -41,7 +41,7 @@ async def main(check):
             return await client.post(f"/api/v1/admin.{function}", json=body, headers=headers)
 
         await call("create_role", name="Trial")
-        user = await arc.relay.save("_users", {"email": "member@example.com", "password_hash": "x", "has_roles": ["Trial"]})
+        user = await arc.relay.save("_users", {"username": "member", "email": "member@example.com", "password_hash": "x", "has_roles": ["Trial"]})
         response = await call("delete_role", name="Trial")
         roles = (await arc.relay.get("_users", user["id"], ["has_roles"]))["has_roles"]
         check("deleting a role takes it from its users", response.status_code == 200 and roles == [], (response.text, roles))
@@ -61,7 +61,7 @@ async def main(check):
         got.append((await call("run_failed_job", task_name="trial.jobs.two")).status_code)
         check("a scheduled job can be started only after it failed, and once", got == [409, 409, 200, 409, 409, 404], got)
         queued = await arc.pgdb.fetch("SELECT status, triggered_by FROM _job_log WHERE task_name = 'trial.nightly' AND job_type = 'Task'")
-        check("that run is recorded, with who started it", len(queued) == 1 and queued[0]["triggered_by"] not in (None, "", "guest"), queued)
+        check("that run is recorded, with who started it", len(queued) == 1 and queued[0]["triggered_by"] == "boss", queued)
 
         response = await call("clear_sessions", all_users=True)
         left = await arc.pgdb.fetch_val('SELECT count(*) FROM "_sessions" WHERE revoked_at IS NULL')

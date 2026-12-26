@@ -7,7 +7,7 @@ import { keys } from "@/api/query";
 import type { Session } from "@/api/types";
 import { formatDateTime, plural } from "../../lib/format";
 import { useDebounced } from "../../lib/hooks";
-import { clientOf, sessionState, useInvalidateAccess, type SessionState } from "../../data/users";
+import { clientOf, loginOf, nameOf, sessionState, useInvalidateAccess, type SessionState } from "../../data/users";
 import { focusStore } from "../../data/admin";
 import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -22,7 +22,7 @@ type Filter = "active" | "online" | "expired" | "revoked" | "all";
 const TONE: Record<SessionState, "success" | "neutral" | "danger"> = { active: "success", expired: "neutral", revoked: "danger" };
 const ONLINE_MS = 5 * 60_000;
 const online = (s: Session) => sessionState(s) === "active" && !!s.last_seen_at && Date.now() - new Date(s.last_seen_at).getTime() < ONLINE_MS;
-const personOf = (s: Session) => ({ email: s.user_email ?? s.user, full_name: s.user_name });
+const personOf = (s: Session) => ({ username: s.user_username, email: s.user_email ?? s.user, full_name: s.user_name });
 
 export function SessionsPage() {
   usePageCrumb(null, []);
@@ -36,7 +36,7 @@ export function SessionsPage() {
   const search = useDebounced(q, 300);
   const [group, setGroup] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [confirm, setConfirm] = useState<null | "prune" | { ids: string[]; who: string; email?: string; own?: boolean }>(null);
+  const [confirm, setConfirm] = useState<null | "prune" | { ids: string[]; who: string; login?: string; own?: boolean }>(null);
   const [busy, setBusy] = useState(false);
   const [askEnd, setAskEnd] = useState(false);
   const bulk = useBulkRun();
@@ -77,10 +77,10 @@ export function SessionsPage() {
     if (!done) return toast.error("Could not end the sessions", failed ? actionError(failed.reason) : undefined);
     toast.success(`${plural(done, "session")} ended`, failed ? `${ids.length - done} could not be ended: ${actionError(failed.reason)}` : who);
   };
-  const signOutEverywhere = async (email: string, who: string) => {
+  const signOutEverywhere = async (login: string, who: string) => {
     setBusy(true);
     try {
-      const r = await sessionsApi.clearFor(email);
+      const r = await sessionsApi.clearFor(login);
       invalidate();
       setConfirm(null);
       toast.success(`${who} signed out`, `${plural(r.revoked, "session")} ended.`);
@@ -114,7 +114,7 @@ export function SessionsPage() {
     { key: "seen", header: "Last seen", cell: (s) => online(s) ? <Status tone="success" pulse>Online now</Status> : <span className="text-text-muted" title={s.last_seen_at ? formatDateTime(s.last_seen_at) : undefined}>{rel(s.last_seen_at)}</span> },
     { key: "expires", header: "Ends", cell: (s) => { const st = sessionState(s); return <span className={st === "active" ? "text-text-muted" : "text-text-faint"} title={formatDateTime(s.revoked_at ?? s.expires_at)}>{st === "revoked" ? `revoked ${rel(s.revoked_at)}` : rel(s.expires_at)}</span>; }, hide: "lg" },
     { key: "state", header: "State", cell: (s) => <Status tone={TONE[sessionState(s)]}><span className="capitalize">{sessionState(s)}</span></Status>, hide: "md" },
-    { key: "act", header: <span className="sr-only">Actions</span>, align: "right", cell: (s) => sessionState(s) === "active" ? <Button size="xs" variant="ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => ask([s.id], s.user_email ?? "session", isMe({ email: s.user_email ?? "" }))}>End</Button> : null },
+    { key: "act", header: <span className="sr-only">Actions</span>, align: "right", cell: (s) => sessionState(s) === "active" ? <Button size="xs" variant="ghost" disabled={busy} icon={<LogOut size={13} />} onClick={() => ask([s.id], s.user_username ?? s.user_email ?? "session", isMe(personOf(s)))}>End</Button> : null },
   ];
 
   const emptyState = (
@@ -177,12 +177,12 @@ export function SessionsPage() {
               {groups.map(([userId, items]) => {
                 const live = items.filter((s) => sessionState(s) === "active");
                 const first = items[0];
-                const who = first.user_name || first.user_email || "this user";
+                const who = nameOf(personOf(first));
                 return (
                   <section key={userId} className="flex flex-col gap-2">
                     <div className="flex items-center gap-3">
                       <UserCell u={personOf(first)} sub={plural(items.length, "session")} />
-                      {live.length > 0 && first.user_email && <Button size="xs" variant="danger-ghost" className="ml-auto" icon={<LogOut size={13} />} onClick={() => setConfirm({ ids: live.map((s) => s.id), who, email: first.user_email!, own: isMe({ email: first.user_email! }) })}>Sign out everywhere</Button>}
+                      {live.length > 0 && first.user_email && <Button size="xs" variant="danger-ghost" className="ml-auto" icon={<LogOut size={13} />} onClick={() => setConfirm({ ids: live.map((s) => s.id), who, login: loginOf(personOf(first)), own: isMe(personOf(first)) })}>Sign out everywhere</Button>}
                     </div>
                     {table(items)}
                   </section>
@@ -210,7 +210,7 @@ export function SessionsPage() {
           onClose={() => setAskEnd(false)}
         >
           <p>Each session stops working on its next request. Passwords and access keys are untouched.</p>
-          {selectedRows.some((s) => isMe({ email: s.user_email ?? "" })) && <p className="font-medium text-warning">One of the sessions you selected may be the one you are using. If it is, you will be signed out. Ending all matching sessions leaves your own alone.</p>}
+          {selectedRows.some((s) => isMe(personOf(s))) && <p className="font-medium text-warning">One of the sessions you selected may be the one you are using. If it is, you will be signed out. Ending all matching sessions leaves your own alone.</p>}
         </BulkConfirm>
       )}
       {bulk.state && <BulkRunDialog state={bulk.state} unit="sessions" skipWords={{ yourself: "yours" }} onStop={bulk.stop} onClose={bulk.close} />}
@@ -220,7 +220,7 @@ export function SessionsPage() {
         </PruneDialog>
       )}
       {confirm && typeof confirm === "object" && (
-        <Confirm title={confirm.email ? `Sign ${confirm.who} out everywhere?` : `End ${plural(confirm.ids.length, "session")}?`} icon={<LogOut size={16} />} confirm={busy ? "Working…" : confirm.email ? `End ${plural(confirm.ids.length, "session")}` : "End sessions"} danger onConfirm={() => (confirm.email ? void signOutEverywhere(confirm.email, confirm.who) : void revoke(confirm.ids, confirm.who))} onClose={() => setConfirm(null)}>
+        <Confirm title={confirm.login ? `Sign ${confirm.who} out everywhere?` : `End ${plural(confirm.ids.length, "session")}?`} icon={<LogOut size={16} />} confirm={busy ? "Working…" : confirm.login ? `End ${plural(confirm.ids.length, "session")}` : "End sessions"} danger onConfirm={() => (confirm.login ? void signOutEverywhere(confirm.login, confirm.who) : void revoke(confirm.ids, confirm.who))} onClose={() => setConfirm(null)}>
           <p>Each session stops working on its next request. Their password and access keys are untouched — reset the password from Users if the account itself is at risk.</p>
           {confirm.own && <p className="font-medium text-warning">One of these may be the session you are using right now. If it is, you will be signed out.</p>}
         </Confirm>

@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 import arc
 from pgdb.validation import ValidationError
 
+from admin._owners import find_user
 from admin._security import PasswordTooLongError, check_password_strength
 from admin._pagination import cursor_page
 
@@ -35,8 +36,8 @@ SUPERUSER_ROLE_NAME = "Superuser"
 
 _USER_LIST_FIELDS = [
     "id",
-    "email",
     "username",
+    "email",
     "full_name",
     "status",
     "has_roles",
@@ -118,19 +119,19 @@ async def _guard_last_superuser(user_id, *, why: str) -> None:
 
 
 def _is_self(identity, user: dict) -> bool:
-    return identity is not None and (identity.email or "").lower() == (user.get("email") or "").lower()
+    return identity is not None and identity.user_id == str(user["id"])
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_user_emails() -> list[dict]:
-    """Genuinely every user's {id, email} — the id -> email lookup Sessions
+    """Genuinely every user's {id, username, email} — the id -> name lookup Sessions
     and Access Keys' own list pages need to show a human-readable owner
     instead of a raw UUID, now that list_users itself is cursor-paginated
     (a page-1-only fetch would silently mislabel any user past the first
-    page as its bare id). Only two narrow columns, unbounded — same
+    page as its bare id). Only three narrow columns, unbounded — same
     "genuinely need every row for a lookup, and it's cheap" reasoning
     list_roles's own docstring already gives for _roles."""
-    return await arc.relay.list("_users", fields=["id", "email"], order_by=["email"], limit=None)
+    return await arc.relay.list("_users", fields=["id", "username", "email"], order_by=["email"], limit=None)
 
 
 #: Every status the LIST/filter/count surfaces may show, including "Flagged" — a user never gets there
@@ -203,7 +204,7 @@ async def list_users(
     no_role: bool = False,
     not_role: str | None = None,
 ) -> dict:
-    """Cursor-paginated by email — {rows, next_cursor, total}, same shape every
+    """Cursor-paginated by username — {rows, next_cursor, total}, same shape every
     other cursor-paginated list endpoint returns (admin._pagination.cursor_page).
     Each row carries `active_sessions` (live sessions, counted for the page in one query).
 
@@ -222,7 +223,7 @@ async def list_users(
         arc.pgdb.schema("_users"),
         fields=_USER_LIST_FIELDS,
         filters=filters,
-        order_by=("email", False),
+        order_by=("username", False),
         after=after,
         limit=limit,
         extra_where=extra_where,
@@ -276,21 +277,26 @@ async def count_users_by_role() -> dict:
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def create_user(
+    username: str,
     email: str,
     password: str | None = None,
     roles: list[str] | None = None,
     superuser: bool = False,
     max_sessions: int | None = None,
-    username: str | None = None,
     full_name: str | None = None,
     allowed_ips: list[str] | None = None,
     identity=None,
 ) -> dict:
+    """`username` is what everything this person does is recorded under, and can't be changed later; authn's own
+    hook (hooks/_users.py) says which names are allowed."""
+    username = username.strip().lower()
     email = email.strip().lower()
     roles = list(roles or [])
     allowed_ips = _validate_allowed_ips(allowed_ips)
     if await arc.relay.get("_users", {"email": email}, ["id"]) is not None:
         arc.relay.throw("Someone already uses this email.", status=409, code="email_taken")
+    if username and await arc.relay.get("_users", {"username": username}, ["id"]) is not None:
+        arc.relay.throw("Someone already uses this username.", status=409, code="username_taken")
 
     if superuser:
         if await arc.relay.get("_roles", {"name": SUPERUSER_ROLE_NAME}, ["id"]) is None:
@@ -333,7 +339,7 @@ async def create_user(
             check_password_strength,
             raw_password,
             min_score=arc.authn.min_password_score(),
-            user_inputs=[email],
+            user_inputs=[username, email],
         )
     except PasswordTooLongError as exc:
         arc.relay.throw(str(exc), status=400, code="password_too_long")
@@ -347,7 +353,7 @@ async def create_user(
             "password_hash": password_hash,
             "status": "Active",
             "has_roles": roles,
-            "username": username or None,
+            "username": username,
             "full_name": full_name or None,
             "allowed_ips": allowed_ips,
         }
@@ -367,47 +373,30 @@ async def create_user(
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def update_profile(
-    email: str,
-    full_name: str | None = None,
     username: str | None = None,
+    email: str | None = None,
+    full_name: str | None = None,
     allowed_ips: list[str] | None = None,
-    clear_username: bool = False,
     max_sessions: int | None = None,
     clear_max_sessions: bool = False,
     identity=None,
 ) -> dict:
-    """full_name/username/allowed_ips/max_sessions only — a separate, narrow endpoint
+    """full_name/allowed_ips/max_sessions only — a separate, narrow endpoint
     from set_status/add_role/remove_role/set_password on purpose, same
     reasoning as those already being split apart: each has its own shape
     of change and its own reason to exist independently.
 
-    `clear_username=True` is how a caller actually sets username back to
-    NULL — plain absence of the `username` kwarg here means "leave it
-    unchanged" (the same convention save_row's partial-update semantics
-    already use elsewhere), so there has to be an explicit way to say
-    "clear it" rather than "didn't mention it"."""
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
-
-    if username and not clear_username:
-        # The same normalising authn's own username hook applies (strip, lowercase), so a clash is found here
-        # and answered with a reason instead of surfacing as a unique-index error.
-        owner = await arc.relay.get("_users", {"username": username.strip().lower()}, ["id"])
-        if owner is not None and owner["id"] != user["id"]:
-            arc.relay.throw("Someone already uses this username.", status=409, code="username_taken")
+    `username` (or `email`) says whose profile it is; neither can be changed.
+    Leaving an argument out means "leave it unchanged"."""
+    user = await find_user(username, email, ["id"])
 
     update: dict = {"id": user["id"]}
     if full_name is not None:
         update["full_name"] = full_name.strip() or None
-    if clear_username:
-        update["username"] = None
-    elif username is not None:
-        update["username"] = username
     if allowed_ips is not None:
         update["allowed_ips"] = _validate_allowed_ips(allowed_ips)
-    # Same convention as `username`: `clear_max_sessions` is how a caller removes the
-    # per-user limit (NULL means unlimited); absence means unchanged.
+    # `clear_max_sessions` is how a caller removes the per-user limit (NULL means
+    # unlimited): absence means unchanged, so removing it has to be said.
     if clear_max_sessions:
         update["max_sessions"] = None
     elif max_sessions is not None:
@@ -425,7 +414,7 @@ async def update_profile(
 async def _apply_status(user: dict, status: str, locked_until: str | None, identity) -> int:
     """Set one user's status the way every caller must: the guards (not yourself, not the last Superuser), a lifted
     brute-force lock when activating, and the sessions of an account that may no longer sign in ended. Returns how
-    many sessions it ended. `user` carries id, email, has_roles and status."""
+    many sessions it ended. `user` carries id, has_roles and status."""
     if status != "Active":
         if _is_self(identity, user):
             arc.relay.throw("You can't deactivate or lock your own account.", status=400, code="cannot_lock_self")
@@ -464,13 +453,11 @@ async def _apply_status(user: dict, status: str, locked_until: str | None, ident
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def set_status(
-    email: str, status: str, locked_until: str | None = None, identity=None
+    *, status: str, username: str | None = None, email: str | None = None, locked_until: str | None = None, identity=None
 ) -> dict:
     if status not in ("Active", "Inactive", "Locked"):
         arc.relay.throw("Status must be Active, Inactive, or Locked.", code="bad_status")
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+    user = await find_user(username, email, ["id", "has_roles", "status"])
     return {"ok": True, "sessions_revoked": await _apply_status(user, status, locked_until, identity)}
 
 
@@ -497,7 +484,7 @@ async def bulk_users_by_filter(
     again with `next_cursor` until that is null, and shows the progress.
 
     The filter is evaluated here, on every chunk, so a user added after the page showed its count is included
-    and one who stopped matching is not. The cursor (email order) only moves forward, so users the action itself
+    and one who stopped matching is not. The cursor (username order) only moves forward, so users the action itself
     changes are never visited twice.
 
     Actions: "Active" and "Inactive" set the status, "sign_out" ends every live session. Each user goes through the
@@ -511,9 +498,9 @@ async def bulk_users_by_filter(
     rows, next_cursor, _ = await cursor_page(
         "_users",
         arc.pgdb.schema("_users"),
-        fields=["id", "email", "has_roles", "status"],
+        fields=["id", "username", "has_roles", "status"],
         filters=filters,
-        order_by=("email", False),
+        order_by=("username", False),
         after=after,
         limit=limit,
         extra_where=extra_where,
@@ -559,10 +546,8 @@ async def bulk_users_by_filter(
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def add_role(email: str, role: str, identity=None) -> dict:
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "has_roles"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+async def add_role(*, role: str, username: str | None = None, email: str | None = None, identity=None) -> dict:
+    user = await find_user(username, email, ["id", "has_roles"])
     current = list(user.get("has_roles") or [])
     if role not in current:  # idempotent, same as the CLI
         current.append(role)
@@ -571,10 +556,8 @@ async def add_role(email: str, role: str, identity=None) -> dict:
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def remove_role(email: str, role: str, identity=None) -> dict:
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "has_roles", "status"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+async def remove_role(*, role: str, username: str | None = None, email: str | None = None, identity=None) -> dict:
+    user = await find_user(username, email, ["id", "has_roles", "status"])
     before = list(user.get("has_roles") or [])
     if role == SUPERUSER_ROLE_NAME and role in before:
         if _is_self(identity, user):
@@ -588,16 +571,14 @@ async def remove_role(email: str, role: str, identity=None) -> dict:
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def set_password(email: str, password: str, identity=None) -> dict:
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id", "email", "username"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+async def set_password(*, password: str, username: str | None = None, email: str | None = None, identity=None) -> dict:
+    user = await find_user(username, email, ["id", "email", "username"])
     try:
         await asyncio.to_thread(
             check_password_strength,
             password,
             min_score=arc.authn.min_password_score(),
-            user_inputs=[email],
+            user_inputs=[user["email"], user["username"] or ""],
         )
     except PasswordTooLongError as exc:
         arc.relay.throw(str(exc), status=400, code="password_too_long")
@@ -624,7 +605,9 @@ async def set_password(email: str, password: str, identity=None) -> dict:
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def set_user_mfa_required(email: str, enable_mfa: bool, identity=None) -> dict:
+async def set_user_mfa_required(
+    *, enable_mfa: bool, username: str | None = None, email: str | None = None, identity=None
+) -> dict:
     """Separate from update_profile on purpose, same reasoning set_status/
     add_role/set_password already are each their own endpoint: this is
     its own concern (authn's mfa_required_for reads it as
@@ -634,15 +617,15 @@ async def set_user_mfa_required(email: str, enable_mfa: bool, identity=None) -> 
     guard needed, unlike deactivating: turning this off never signs
     anyone out or weakens an existing session, it only changes what the
     NEXT login requires."""
-    user = await arc.relay.get("_users", {"email": email.strip().lower()}, ["id"])
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+    user = await find_user(username, email, ["id"])
     await arc.relay.save("_users", {"id": user["id"], "enable_mfa": enable_mfa})
     return {"ok": True, "enable_mfa": enable_mfa}
 
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
-async def rotate_signing_key(email: str, terminate_sessions: bool = False, identity=None) -> dict:
+async def rotate_signing_key(
+    username: str | None = None, email: str | None = None, terminate_sessions: bool = False, identity=None
+) -> dict:
     """Clears signing_public_key. authn's own write-once rule
     (auth_api.verify_mfa: a key is only ever accepted while the column
     is still null, and resubmitting one once it isn't is treated as a
@@ -657,11 +640,7 @@ async def rotate_signing_key(email: str, terminate_sessions: bool = False, ident
     different judgment calls, same reasoning the design discussion
     settled on for keeping them apart rather than ending every session
     automatically."""
-    user = await arc.relay.get(
-        "_users", {"email": email.strip().lower()}, ["id", "signing_public_key"]
-    )
-    if user is None:
-        arc.relay.throw("User not found.", status=404, code="not_found")
+    user = await find_user(username, email, ["id", "signing_public_key"])
     if user["signing_public_key"] is None:
         arc.relay.throw("This user has no signing key to rotate.", status=400, code="no_signing_key")
 
