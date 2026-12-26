@@ -38,12 +38,26 @@ export interface Condition {
   op: string;
   value: unknown;
 }
+/** One sort column. A query holds them in order of importance: rows that tie on the first are sorted by the second. */
+export interface Sort {
+  field: string;
+  desc: boolean;
+}
+/** The most list_rows takes (admin/_pagination.py). */
+export const MAX_SORTS = 5;
 export interface Query {
   search: string;
   conditions: Condition[];
-  sort: { field: string; desc: boolean } | null;
+  sort: Sort[];
 }
-export const EMPTY_QUERY: Query = { search: "", conditions: [], sort: null };
+export const EMPTY_QUERY: Query = { search: "", conditions: [], sort: [] };
+
+/** The sort after a column header or its menu is used: a column already in the sort changes direction, or leaves it
+ *  (`desc` null), in place; any other column replaces the whole sort. */
+export function sortBy(sort: Sort[], field: string, desc: boolean | null): Sort[] {
+  if (desc === null) return sort.filter((s) => s.field !== field);
+  return sort.some((s) => s.field === field) ? sort.map((s) => (s.field === field ? { field, desc } : s)) : [{ field, desc }];
+}
 
 export interface OpDef {
   op: string;
@@ -104,7 +118,7 @@ export function requestOf(q: Query): { filters: Record<string, unknown> | null; 
   return {
     filters: toApiFilters(q.conditions),
     search: search ? [search] : [],
-    order_by: q.sort ? [`${q.sort.desc ? "-" : ""}${q.sort.field}`] : [],
+    order_by: q.sort.map((s) => `${s.desc ? "-" : ""}${s.field}`),
   };
 }
 
@@ -117,11 +131,10 @@ export function queryOfView(v: ViewQuery): Query {
       for (const [op, value] of Object.entries(spec as Record<string, unknown>)) conditions.push({ id: id++, field, op, value: op === "is_null" ? true : value });
     } else conditions.push({ id: id++, field, op: "eq", value: spec });
   }
-  const first = v.order_by[0];
   return {
     search: v.search.join(" "),
     conditions,
-    sort: first ? { field: first.replace(/^-/, ""), desc: first.startsWith("-") } : null,
+    sort: v.order_by.map((c) => ({ field: c.replace(/^-/, ""), desc: c.startsWith("-") })),
   };
 }
 

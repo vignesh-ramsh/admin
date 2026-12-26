@@ -33,6 +33,7 @@ import arc
 from relay import query as relay_query
 
 from admin._coerce import CoercionError, coerce_filters
+from admin._pagination import PaginationError, parse_order_by
 from admin._paths import plugin_dir
 
 _logger = logging.getLogger("admin.views")
@@ -55,7 +56,7 @@ def normalize_query(schema: Any, query: Any) -> dict:
     Everything is checked with the same code `list_rows` runs (type coercion,
     the Query Engine's own filter parser), so a view that saves is a view that
     loads. A column that is not in the table, an operator the Query Engine does
-    not know, or more sort columns than keyset pagination supports raise ViewError.
+    not know, or a sort order list_rows would refuse raise ViewError.
     """
     if not isinstance(query, dict):
         raise ViewError("a view's query must be an object")
@@ -87,12 +88,14 @@ def normalize_query(schema: Any, query: Any) -> dict:
     order_by = query.get("order_by") or []
     if not isinstance(order_by, list) or not all(isinstance(col, str) for col in order_by):
         raise ViewError("order_by must be a list of column names")
-    if len(order_by) > 1:
-        raise ViewError("a view can sort by one column at a time")
     if order_by:
-        column = order_by[0].removeprefix("-")
-        if column not in schema.columns_by_name:
-            raise ViewError(f"order_by: unknown column '{column}'")
+        try:
+            sorts = parse_order_by(order_by)
+        except PaginationError as exc:
+            raise ViewError(exc.public_message) from exc
+        for column, _ in sorts:
+            if column not in schema.columns_by_name:
+                raise ViewError(f"order_by: unknown column '{column}'")
 
     return {"filters": filters, "search": search, "order_by": order_by}
 

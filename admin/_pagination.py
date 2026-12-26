@@ -21,10 +21,13 @@ type the column needs (a TIMESTAMPTZ column needs a real datetime, not a
 string — same reason coerce_row/coerce_filters exist at all).
 
 Known, documented trade-offs, not oversights:
-  * Changing the sort column resets the cursor to page 1 — there's no
-    cross-sort-column keyset. Matches how most real infinite-scroll UIs
-    already behave (Gmail, Notion) and avoids a much larger multi-column-
-    index cursor design for a case this app doesn't need.
+  * Changing the sort resets the cursor to page 1: a cursor belongs to the
+    exact list of sort columns it was made for. Matches how most real
+    infinite-scroll UIs already behave (Gmail, Notion).
+  * A page can be sorted by several columns (MAX_SORT_COLUMNS), each in its
+    own direction. No index is created for a combination, so on a big table
+    such a page sorts every matching row, as sorting by one unindexed column
+    already does.
 
 A NULLable sort column is handled: SQL's three-valued logic makes a plain
 `>`/`<` comparison against NULL neither true nor false, so a keyset built
@@ -55,6 +58,12 @@ _EXTRA_PARAM_RE = re.compile(r"\$(\d+)")
 #: settings key) since, unlike relay.list()'s own limit, nothing here is
 #: reachable with limit=None-style "fetch everything" semantics anyway.
 MAX_LIMIT = 500
+
+#: How many columns one list can be sorted by (relay's own list() has the same bound in MAX_ORDER_FIELDS).
+MAX_SORT_COLUMNS = 5
+
+#: One sort column: (name, descending).
+Sort = tuple[str, bool]
 
 
 class PaginationError(ValueError):
@@ -93,6 +102,25 @@ def decode_cursor(token: str) -> tuple[Any, str]:
         return payload["v"], payload["id"]
     except Exception as exc:
         raise PaginationError(f"invalid pagination cursor: {token!r}") from exc
+
+
+def parse_order_by(order_by: list[str] | None) -> list[Sort]:
+    """`["-joined_on", "full_name"]` as [(column, descending), ...], in order of importance; the id when there is none.
+
+    Checks the list itself (length, repeats). Whether each column exists is cursor_page's to say, or the caller's."""
+    sorts = [(raw[1:], True) if raw.startswith("-") else (raw, False) for raw in order_by or []]
+    if len(sorts) > MAX_SORT_COLUMNS:
+        raise PaginationError(
+            f"{len(sorts)} sort columns, more than {MAX_SORT_COLUMNS}",
+            public=f"A list can be sorted by at most {MAX_SORT_COLUMNS} columns.",
+            code="bad_order_by",
+        )
+    names = [name for name, _ in sorts]
+    if len(set(names)) != len(names):
+        raise PaginationError(
+            f"repeated sort column in {names}", public="A column can be in the sort order only once.", code="bad_order_by"
+        )
+    return sorts or [("id", False)]
 
 
 def _renumber(extra_where: str, offset: int) -> str:
@@ -152,42 +180,52 @@ def one_of(*parts: tuple[str, list[Any]]) -> tuple[str, list[Any]]:
 
 
 def keyset_predicate(
-    sort_col: str,
+    sorts: list[Sort],
     pk: str,
     *,
-    desc: bool,
-    cursor_value: Any,
+    cursor_values: list[Any],
     cursor_id: Any,
     first_param: int,
 ) -> tuple[str, list[Any]]:
     """The WHERE condition that selects the rows AFTER a cursor, for a list
-    ordered by `sort_col` then `pk` in one direction, with NULLs last when
-    ascending and first when descending (what `ORDER BY` below states).
-    `first_param` is the number of the first `$n` placeholder this may use;
-    the returned list holds the parameters in that order.
+    ordered by each of `sorts` in turn and then by `pk` (in the last column's
+    direction), with NULLs last when ascending and first when descending (what
+    `ORDER BY` below states). `first_param` is the number of the first `$n`
+    placeholder this may use; the returned list holds the parameters in that
+    order.
 
-    `cursor_value` is None when the cursor's own row had a NULL sort value.
+    `cursor_values` are the cursor row's own values of `sorts`, None for a NULL.
+    For one column ("tied" = the same value; the rows tied on it are ordered by
+    the next column, and after the last column by id):
 
         direction   cursor row's value   rows that follow
-        DESC        not NULL             smaller value, or same value and smaller id
+        DESC        not NULL             smaller value, or tied and after it
                                          (the NULL rows came first, already shown)
-        DESC        NULL                 the rest of the NULL rows (smaller id),
+        DESC        NULL                 the rest of the NULL rows,
                                          then every non-NULL row
-        ASC         not NULL             larger value, or same value and larger id,
+        ASC         not NULL             larger value, or tied and after it,
                                          then every NULL row
-        ASC         NULL                 the rest of the NULL rows (larger id)
+        ASC         NULL                 the rest of the NULL rows
     """
-    col, key = f'"{sort_col}"', f'"{pk}"'
-    n = first_param
-    if cursor_value is None:
-        if desc:
-            return f"(({col} IS NULL AND {key} < ${n}) OR {col} IS NOT NULL)", [cursor_id]
-        return f"({col} IS NULL AND {key} > ${n})", [cursor_id]
-    op = "<" if desc else ">"
-    clause = f"(({col} {op} ${n}) OR ({col} = ${n} AND {key} {op} ${n + 1})"
-    if not desc:
-        clause += f" OR {col} IS NULL"
-    return clause + ")", [cursor_value, cursor_id]
+    params: list[Any] = []
+
+    def param(value: Any) -> str:
+        params.append(value)
+        return f"${first_param + len(params) - 1}"
+
+    def after(i: int) -> str:
+        if i == len(sorts):
+            return f'"{pk}" {"<" if sorts[-1][1] else ">"} {param(cursor_id)}'
+        (name, desc), value = sorts[i], cursor_values[i]
+        col = f'"{name}"'
+        if value is None:
+            tied = f"{col} IS NULL AND {after(i + 1)}"
+            return f"(({tied}) OR {col} IS NOT NULL)" if desc else f"({tied})"
+        ref = param(value)
+        clause = f"(({col} {'<' if desc else '>'} {ref}) OR ({col} = {ref} AND {after(i + 1)})"
+        return clause + (")" if desc else f" OR {col} IS NULL)")
+
+    return after(0), params
 
 
 #: How many matching rows a capped count looks at before it stops (see cursor_page's `count_cap`).
@@ -208,7 +246,7 @@ async def cursor_page(
     *,
     fields: list[str],
     filters: dict[str, Any] | None = None,
-    order_by: tuple[str, bool] = ("id", False),
+    order_by: Sort | list[Sort] = ("id", False),
     after: str | None = None,
     limit: int = 50,
     extra_where: str = "",
@@ -218,8 +256,9 @@ async def cursor_page(
 ) -> tuple[list[dict], str | None, int | None]:
     """Returns (rows, next_cursor, total).
 
-    `order_by` is (column, is_desc) — a single column, validated against the
-    table's own schema. `after` is the opaque cursor string returned as
+    `order_by` is (column, is_desc), or a list of them in order of importance
+    (parse_order_by makes one from a request), validated against the table's
+    own schema. `after` is the opaque cursor string returned as
     `next_cursor` by the previous call, or None for the first page.
     `extra_where`/`extra_params` let a caller (Users/Roles/Sessions/Access
     Keys — Work Unit 4) bolt its own raw ILIKE-OR search condition onto the
@@ -247,14 +286,15 @@ async def cursor_page(
     430 ms at 300,000 rows against 22 ms for a plain count (measured), growing
     linearly. A selective search that matches few rows still scans everything,
     the cap only bounds broad ones."""
-    sort_col, desc = order_by
+    sorts = [order_by] if isinstance(order_by, tuple) else list(order_by)
     columns = schema.columns_by_name
-    if sort_col not in columns:
-        raise PaginationError(
-            f"unknown sort column '{sort_col}' on table '{table}'",
-            public=f"Unknown column {sort_col[:64]!r}.",
-            code="invalid_query",
-        )
+    for sort_col, _ in sorts:
+        if sort_col not in columns:
+            raise PaginationError(
+                f"unknown sort column '{sort_col}' on table '{table}'",
+                public=f"Unknown column {sort_col[:64]!r}.",
+                code="invalid_query",
+            )
     # `fields` is interpolated straight into the SELECT column list below
     # (quoted identifiers, never a parameter) — validated here for the
     # same reason relay.query.build_select validates its own `fields`:
@@ -295,20 +335,24 @@ async def cursor_page(
     page_clauses = list(clauses)
     page_params = list(params)
     if after is not None:
-        cursor_value, cursor_id = decode_cursor(after)
-        if cursor_value is not None:
-            # coerce_value reads "" as "cleared" (None); a real empty string
-            # sort value is not a NULL, so it is kept as it is.
-            coerced = coerce_value(columns[sort_col], cursor_value)
-            cursor_value = cursor_value if coerced is None else coerced
-        # Ties on sort_col are broken by pk, and NULLs have a defined place
+        raw_values, cursor_id = decode_cursor(after)
+        # One sort column keeps the plain value it always had in the cursor; several are a list.
+        cursor_values = [raw_values] if len(sorts) == 1 else raw_values
+        if not isinstance(cursor_values, list) or len(cursor_values) != len(sorts):
+            raise PaginationError("the cursor was made for another sort order")
+        for i, ((sort_col, _), value) in enumerate(zip(sorts, cursor_values, strict=True)):
+            if value is not None:
+                # coerce_value reads "" as "cleared" (None); a real empty string
+                # sort value is not a NULL, so it is kept as it is.
+                coerced = coerce_value(columns[sort_col], value)
+                cursor_values[i] = value if coerced is None else coerced
+        # Ties on the sort columns are broken by pk, and NULLs have a defined place
         # in the order — no row is skipped or repeated across a page
         # boundary, whether or not the page ends on, or before, a NULL.
         keyset_sql, keyset_params = keyset_predicate(
-            sort_col,
+            sorts,
             pk,
-            desc=desc,
-            cursor_value=cursor_value,
+            cursor_values=cursor_values,
             cursor_id=cursor_id,
             first_param=len(page_params) + 1,
         )
@@ -316,29 +360,30 @@ async def cursor_page(
         page_params.extend(keyset_params)
 
     page_where = f"WHERE {' AND '.join(page_clauses)}" if page_clauses else ""
-    # sort_col/pk are always fetched (the cursor needs both off the last
+    # The sort columns and pk are always fetched (the cursor needs them off the last
     # row) even if the caller's own `fields` didn't ask for them — stripped
     # back out of each returned row below, so a caller only ever sees
     # exactly the columns it named, same "no accidental extra column"
     # contract relay.list()'s own `fields` already guarantees.
-    query_fields = list(dict.fromkeys([*fields, sort_col, pk]))
+    query_fields = list(dict.fromkeys([*fields, *(name for name, _ in sorts), pk]))
     select_cols = ", ".join(f'"{c}"' for c in query_fields)
     # NULLS placement is spelled out (it is Postgres's default for each
     # direction, so a b-tree index on the column still serves the sort and the
     # visible order is unchanged) because keyset_predicate depends on it.
-    direction = "DESC NULLS FIRST" if desc else "ASC NULLS LAST"
-    pk_direction = "DESC" if desc else "ASC"
+    order = ", ".join(f'"{name}" {"DESC NULLS FIRST" if desc else "ASC NULLS LAST"}' for name, desc in sorts)
+    pk_direction = "DESC" if sorts[-1][1] else "ASC"
     sql = (
         f'SELECT {select_cols} FROM "{table}" {page_where} '
-        f'ORDER BY "{sort_col}" {direction}, "{pk}" {pk_direction} '
+        f'ORDER BY {order}, "{pk}" {pk_direction} '
         f"LIMIT {limit + 1}"
     )
     fetched = await arc.relay.sql(sql, *page_params)
 
     has_more = len(fetched) > limit
     page_rows = fetched[:limit]
-    next_cursor = (
-        encode_cursor(page_rows[-1][sort_col], page_rows[-1][pk]) if has_more and page_rows else None
-    )
+    next_cursor = None
+    if has_more and page_rows:
+        last = [page_rows[-1][name] for name, _ in sorts]
+        next_cursor = encode_cursor(last[0] if len(last) == 1 else last, page_rows[-1][pk])
     out_rows = [{k: r[k] for k in fields} for r in page_rows]
     return out_rows, next_cursor, total

@@ -23,7 +23,7 @@ from admin._dataops import require_not_protected as _require_not_protected
 from admin._dataops import schema_or_throw as _schema_or_throw
 from admin._dataops import trash_ids_for as _trash_ids_for
 from admin._security import redact_row
-from admin._pagination import COUNT_CAP, _renumber, all_of, clamp_total, cursor_page, split_id_sets
+from admin._pagination import COUNT_CAP, _renumber, all_of, clamp_total, cursor_page, parse_order_by, split_id_sets
 
 #: Data Browser's own list-view column cap (format.ts's listColumns(schema, max=6))
 #: — kept in sync by hand since the two are independent implementations of the
@@ -144,24 +144,6 @@ async def _resolve_filtered_ids(table: str, schema, filters: dict | None, search
     return [r["id"] for r in rows]
 
 
-def _single_order_by(order_by: list[str] | None) -> tuple[str, bool]:
-    """Cursor pagination's keyset clause only works against ONE sort
-    column (plus id as the tiebreak) — Data Browser's own sort control only
-    ever picks one at a time anyway, so this is never a real restriction,
-    just narrower than relay.query's own (unrelated, OFFSET-based)
-    multi-column order_by."""
-    if not order_by:
-        return ("id", False)
-    if len(order_by) > 1:
-        arc.relay.throw(
-            "Cursor pagination supports exactly one sort column at a time.",
-            code="bad_order_by",
-        )
-    raw = order_by[0]
-    desc = raw.startswith("-")
-    return (raw[1:] if desc else raw, desc)
-
-
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
 async def list_rows(
     table: str,
@@ -183,6 +165,10 @@ async def list_rows(
     AND'd, one condition per column), combined here as one more clause
     ANDed alongside the caller's own filters.
 
+    `order_by` is up to five columns in order of importance, "-" in front for
+    descending (`["department", "-joined_on"]`); rows that tie on all of them
+    are in id order. Default: by id.
+
     `with_total=false` skips the count (`total` comes back null): a count costs
     time proportional to the matching rows, a page does not. A client that
     already knows the total sends it on the first page only."""
@@ -194,7 +180,6 @@ async def list_rows(
         filters = coerce_filters(schema, filters)
     except CoercionError as exc:
         throw_coercion(exc)
-    sort_col, desc = _single_order_by(order_by)
     filters, id_set = split_id_sets(table, filters)
     search_where, search_params = all_of(id_set, _search_where(schema, search))
     try:
@@ -208,7 +193,7 @@ async def list_rows(
             schema,
             fields=arc.relay.all_columns(table),  # type: ignore  # dynamic table by design — module docstring
             filters=filters,
-            order_by=(sort_col, desc),
+            order_by=parse_order_by(order_by),
             after=after,
             limit=limit,
             extra_where=search_where,

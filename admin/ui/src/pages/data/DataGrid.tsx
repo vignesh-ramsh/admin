@@ -10,6 +10,7 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { useToast } from "../../ui/Toast";
 import { alignRight, CellView, TypeGlyph } from "./cells";
 import { useHeaderWheel } from "./headerWheel";
+import type { Sort } from "./model";
 import { ScrollBars } from "./ScrollBars";
 
 export type Density = "compact" | "comfortable";
@@ -26,7 +27,7 @@ interface Props {
   columns: SchemaField[];
   widths: Record<string, number>;
   onResize: (name: string, w: number) => void;
-  sort: { field: string; desc: boolean } | null;
+  sort: Sort[];
   onSort: (field: string, desc: boolean | null) => void;
   density: Density;
   selected: Set<string>;
@@ -200,7 +201,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
               </div>
             </th>
             {ordered.map((c) => (
-              <th key={c.name} {...holdBind(c.name)} className={cn(th, "group relative px-0", pinned.has(c.name) && "z-30", lastPinned === c.name && "shadow-[1px_0_0_var(--border)]", "select-none")} style={pinned.has(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined} aria-sort={p.sort?.field === c.name ? (p.sort.desc ? "descending" : "ascending") : "none"}>
+              <th key={c.name} {...holdBind(c.name)} className={cn(th, "group relative px-0", pinned.has(c.name) && "z-30", lastPinned === c.name && "shadow-[1px_0_0_var(--border)]", "select-none")} style={pinned.has(c.name) ? { position: "sticky", left: left.get(c.name) } : undefined} aria-sort={ariaSort(p.sort, c.name)}>
                 <div className={cn("flex h-full items-center gap-1 pl-3 pr-1", alignRight(c) && "flex-row-reverse pl-1 pr-3")}>
                   <SortButton label={c.name} field={c.name} type={c.type} sort={p.sort} onSort={p.onSort} right={alignRight(c)} required={c.required} />
                   {pinned.has(c.name) && <Pin size={11} className="shrink-0 text-accent-700 dark:text-accent-300" aria-label="Pinned" />}
@@ -278,19 +279,26 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
   );
 });
 
+const ariaSort = (sort: Sort[], field: string) => {
+  const s = sort.find((x) => x.field === field);
+  return s ? (s.desc ? "descending" : "ascending") : "none";
+};
+
 function SortButton({ label, field, type, sort, onSort, right, required }: { label: string; field: string; type?: string; sort: Props["sort"]; onSort: Props["onSort"]; right?: boolean; required?: boolean }) {
-  const on = sort?.field === field;
+  const at = sort.findIndex((s) => s.field === field);
+  const on = at >= 0 ? sort[at] : null;
   return (
     <button
       type="button"
-      onClick={() => onSort(field, !on ? false : sort!.desc ? null : true)}
+      onClick={() => onSort(field, !on ? false : on.desc ? null : true)}
       title={`Sort by ${label}`}
       className={cn("flex min-w-0 flex-1 items-center gap-1.5 py-2 hover:text-text", right && "flex-row-reverse", on && "text-text")}
     >
       {type && <TypeGlyph type={type} size={12} />}
       <span className="truncate font-mono text-[12px]">{label}</span>
       {required && <span className="text-danger" aria-label="required">*</span>}
-      {on && (sort!.desc ? <ArrowDown size={12} className="shrink-0 text-accent-700 dark:text-accent-300" /> : <ArrowUp size={12} className="shrink-0 text-accent-700 dark:text-accent-300" />)}
+      {on && (on.desc ? <ArrowDown size={12} className="shrink-0 text-accent-700 dark:text-accent-300" /> : <ArrowUp size={12} className="shrink-0 text-accent-700 dark:text-accent-300" />)}
+      {on && sort.length > 1 && <span className="shrink-0 text-[11px] text-accent-700 tnum dark:text-accent-300" title={`Sort column ${at + 1} of ${sort.length}`}>{at + 1}</span>}
     </button>
   );
 }

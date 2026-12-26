@@ -166,7 +166,7 @@ export function FilterChip({ field, cond, onChange, onRemove, autoOpen }: { fiel
 }
 
 /** "+ Filter": pick a column (searchable, with types), then edit its condition. */
-export function AddFilter({ fields, onAdd, btnRef, open, setOpen, compact }: { fields: SchemaField[]; onAdd: (c: Condition) => void; btnRef: React.RefObject<HTMLButtonElement | null>; open: boolean; setOpen: (v: boolean) => void; compact?: boolean }) {
+export function AddFilter({ fields, onAdd, btnRef, open, setOpen, compact, label }: { fields: SchemaField[]; onAdd: (c: Condition) => void; btnRef: React.RefObject<HTMLButtonElement | null>; open: boolean; setOpen: (v: boolean) => void; compact?: boolean; /** The button's text where the F key does not open it (a dialog). */ label?: string }) {
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState<Condition | null>(null);
   const [idx, setIdx] = useState(0);
@@ -180,8 +180,8 @@ export function AddFilter({ fields, onAdd, btnRef, open, setOpen, compact }: { f
   const df = draft ? fields.find((f) => f.name === draft.field) : undefined;
   return (
     <>
-      <Button ref={btnRef} size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setOpen(!open)} className="border border-dashed border-border-strong" kbd={compact ? undefined : "F"}>
-        {compact ? <ListFilter size={14} /> : "Filter"}
+      <Button ref={btnRef} size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setOpen(!open)} className="border border-dashed border-border-strong" kbd={compact || label ? undefined : "F"}>
+        {compact ? <ListFilter size={14} /> : label ?? "Filter"}
       </Button>
       <Popover anchor={btnRef.current} open={open} onClose={close} width={draft ? 340 : 280} title={draft ? `Filter ${draft.field}` : "Filter by"}>
         {draft && df ? (

@@ -4,7 +4,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { AlertCircle, Columns3, Download, FileCode2, Lock, MoreHorizontal, MoreVertical, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
 import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from "@/api/endpoints";
 import { keys } from "@/api/query";
-import type { Row, SchemaField, TableMeta } from "@/api/types";
+import type { Row, SavedView, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { isListable, isListed } from "../../lib/fieldTypes";
 import { formatNumber, plainValue, plural } from "../../lib/format";
@@ -27,12 +27,13 @@ import { ColumnsMenu, type ColumnState } from "./Columns";
 import { DataGrid, type Density, type GridHandle } from "./DataGrid";
 import { AddFilter, FilterChip, newCondition } from "./Filters";
 import { BulkEditDialog, DeleteDialog, ExportDialog, ImportDialog, UnsavedDialog, type ExportScope } from "./DataDialogs";
-import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, type Query } from "./model";
+import { EMPTY_QUERY, isKeyColumn, queryKey, queryOfView, requestOf, sortBy, type Query } from "./model";
 import { RowPanel } from "./RowPanel";
 import { ItemHeader } from "../ItemHeader";
 import { FilterPills } from "../kit";
 import { TableExplorer } from "./TableExplorer";
 import { TableList } from "./TableList";
+import { ViewDialog } from "./ViewDialog";
 import { actionError, loadError } from "@/api/errors";
 
 const ALL_ROWS = { id: "all", name: "All rows" } as const;
@@ -117,7 +118,9 @@ function Frame({ tables, active, children }: { tables: TableListItem[]; active: 
     <ItemHeader name={name} back={() => go("data")} backLabel="Back to all tables" picker={explorerEl} pickerLabel="Jump to another table" open={pop} setOpen={setPop} sub={sub} actions={actions} />
   );
 
-  return <section className="flex min-w-0 flex-1 flex-col">{children(header)}</section>;
+  // min-h-0 keeps the page as tall as the window, so the grid scrolls inside it. Without it the grid grows to fit its
+  // rows, its "Loading more…" row is always in view, and the whole table is fetched page after page.
+  return <section className="flex min-h-0 min-w-0 flex-1 flex-col">{children(header)}</section>;
 }
 
 type Dialogs = null | "export" | "import" | "bulk" | "delete";
@@ -151,6 +154,8 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
   const [viewName, setViewName] = useState("");
   const [viewShared, setViewShared] = useState(false);
   const [viewMenu, setViewMenu] = useState(false);
+  /** The view form: null when closed, else the view being edited ("new" for none yet). */
+  const [viewForm, setViewForm] = useState<SavedView | "new" | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seed, setSeed] = useState<Row | null>(null);
@@ -416,17 +421,22 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
     }
   };
 
-  const saveView = async (mode: "new" | "update") => {
-    const name = mode === "update" && view ? view.name : viewName.trim();
-    if (!name) return;
+  /** Saves a view and opens it: a new one, or `existing` with what changed. */
+  const saveView = async (v: { name: string; shared: boolean; query: Query; existing?: SavedView }) => {
+    if (!v.name) return;
     setBusy(true);
     try {
-      const saved = await viewsApi.save({ table: table.table, name, query: { filters: request.filters, search: requestOf(query).search, order_by: request.order_by }, scope: mode === "update" && view ? (view.scope === "shared" ? "shared" : "personal") : viewShared ? "shared" : "personal", view_id: mode === "update" ? view?.id : undefined });
+      const scope = v.shared ? "shared" : "personal";
+      // A save replaces the whole view, its default flag too. Kept only within the same scope: a personal default must
+      // not become everyone's by being shared.
+      const is_default = v.existing?.scope === scope && v.existing.is_default;
+      const saved = await viewsApi.save({ table: table.table, name: v.name, query: requestOf(v.query), scope, view_id: v.existing?.id, is_default });
       await qc.invalidateQueries({ queryKey: keys.views(table.table) });
       setActiveViewId(saved.id);
       setEdits(null);
       setViewName("");
       setSaveViewOpen(false);
+      setViewForm(null);
       toast.success(`View “${saved.name}” saved`);
     } catch (e) {
       toast.error("Could not save the view", errorText(e));
@@ -459,7 +469,7 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
 
   /* ---------- render ---------- */
   const readOnly = table.readOnly;
-  const sortLabel = query.sort ? `${query.sort.field} ${query.sort.desc ? "↓" : "↑"}` : null;
+  const sortLabel = query.sort.map((s) => `${s.field} ${s.desc ? "↓" : "↑"}`).join(", ");
   const matchingLabel = total === null ? "" : `${formatNumber(total)}${totalCapped ? "+" : ""}`;
   const toggleId = (id: string) => { setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
   // Rows the server can act on in all: only when the count is exact (a capped count is "more than", not a number).
@@ -489,7 +499,7 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
   );
   const saveButtons = (
     <>
-      {view?.editable && <Button size="xs" variant="ghost" icon={<Save size={13} />} disabled={busy} onClick={() => void saveView("update")}>Update view</Button>}
+      {view?.editable && <Button size="xs" variant="ghost" icon={<Save size={13} />} disabled={busy} onClick={() => void saveView({ name: view.name, shared: view.scope === "shared", query, existing: view })}>Update view</Button>}
       <Button ref={saveViewBtn} size="xs" variant="ghost" icon={<Save size={13} />} onClick={() => setSaveViewOpen(true)}>Save as new</Button>
       <Button size="xs" variant="ghost" onClick={resetEdits}>Reset</Button>
     </>
@@ -509,8 +519,8 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
   const addFilter = <AddFilter fields={filterFields} btnRef={filterBtn} open={filterOpen} setOpen={setFilterOpen} onAdd={(cd) => setQuery({ ...query, conditions: [...query.conditions, cd] })} />;
   const sortChip = sortLabel && (
     <span className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-strong pl-2 text-[12.5px] text-text-muted max-sm:h-10">
-      Sorted by <span className="font-mono text-text">{sortLabel}</span>
-      <button type="button" aria-label="Clear sort" onClick={() => setQuery({ ...query, sort: null })} className="flex h-full w-7 items-center justify-center text-text-faint hover:text-text"><X size={12} /></button>
+      Sorted by <span className="max-w-[340px] truncate font-mono text-text max-sm:max-w-[200px]" title={sortLabel}>{sortLabel}</span>
+      <button type="button" aria-label="Clear sort" onClick={() => setQuery({ ...query, sort: [] })} className="flex h-full w-7 items-center justify-center text-text-faint hover:text-text"><X size={12} /></button>
     </span>
   );
   const clearAll = (query.conditions.length > 0 || query.search) && (
@@ -558,7 +568,7 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
             widths={widths}
             onResize={(n, w) => setColState({ ...colState, widths: { ...colState.widths, [n]: w } })}
             sort={query.sort}
-            onSort={(field, desc) => setQuery({ ...query, sort: desc === null ? null : { field, desc } })}
+            onSort={(field, desc) => setQuery({ ...query, sort: sortBy(query.sort, field, desc) })}
             density={density}
             selected={selected}
             onToggle={toggleId}
@@ -780,6 +790,9 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
       </Popover>
 
       <Popover anchor={viewMenuBtn.current} open={viewMenu} onClose={() => setViewMenu(false)} placement="bottom-start" width={230} title="View actions" className="p-1">
+        <MenuItem icon={<Plus size={14} />} onSelect={() => { setViewMenu(false); setViewForm("new"); }}>New view…</MenuItem>
+        {view?.editable && <MenuItem icon={<Pencil size={14} />} onSelect={() => { setViewMenu(false); setViewForm(view); }}>Edit view…</MenuItem>}
+        {(activeTab !== ALL_ROWS.id || viewsQuery.data?.default_id) && <MenuSep />}
         {activeTab !== ALL_ROWS.id && (viewsQuery.data?.default_id === activeTab
           ? <MenuItem icon={<Star size={14} />} onSelect={() => void setDefaultView(null)}>Stop opening this view first</MenuItem>
           : <MenuItem icon={<Star size={14} />} onSelect={() => void setDefaultView(activeTab)}>Open this view first</MenuItem>)}
@@ -790,11 +803,10 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
             <MenuItem icon={<Trash2 size={14} />} danger onSelect={() => void deleteView()}>Delete view</MenuItem>
           </>
         )}
-        {activeTab === ALL_ROWS.id && !viewsQuery.data?.default_id && <p className="px-3 py-2 text-[12.5px] text-text-faint">Save a view to give it a name and keep these filters.</p>}
       </Popover>
 
       <Popover anchor={saveViewBtn.current} open={saveViewOpen} onClose={() => setSaveViewOpen(false)} width={290} title="Save view">
-        <form className="flex flex-col gap-2 p-3" onSubmit={(e) => { e.preventDefault(); void saveView("new"); }}>
+        <form className="flex flex-col gap-2 p-3" onSubmit={(e) => { e.preventDefault(); void saveView({ name: viewName.trim(), shared: viewShared, query }); }}>
           <label htmlFor="view-name" className="text-[13px] font-medium">Name this view</label>
           <input id="view-name" autoFocus value={viewName} onChange={(e) => setViewName(e.target.value)} placeholder="e.g. Pune engineering" maxLength={80} className="h-8 rounded-md border border-border-strong bg-surface px-2.5 text-base outline-none focus:border-accent-500 sm:text-[13px]" />
           <label className="flex items-center gap-2 text-[13px]">
@@ -806,6 +818,19 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
         </form>
       </Popover>
 
+      {viewForm && (
+        <ViewDialog
+          table={table.table}
+          fields={filterFields}
+          // A new view starts from what All rows shows now (filters already set in the toolbar), and empty from any other view.
+          initial={viewForm === "new"
+            ? { name: "", shared: false, query: activeTab === ALL_ROWS.id ? query : EMPTY_QUERY, editing: false }
+            : { name: viewForm.name, shared: viewForm.scope === "shared", query, editing: true }}
+          busy={busy}
+          onClose={() => setViewForm(null)}
+          onSave={(v) => void saveView({ ...v, existing: viewForm === "new" ? undefined : viewForm })}
+        />
+      )}
       {dialog === "export" && <ExportDialog table={table.table} matching={total} matchingCapped={totalCapped} selected={selected.size} visibleCols={columns.length} allCols={allCols.length} busy={busy} onClose={() => setDialog(null)} onStart={(o) => void startExport(o)} />}
       {dialog === "import" && <ImportDialog table={table} fields={table.fields} onClose={() => setDialog(null)} onStarted={() => { setDialog(null); toast.info("Import queued", "Review and commit it under Import / Export.", { label: "View job", run: () => go("data-jobs") }); }} />}
       {dialog === "bulk" && <BulkEditDialog fields={table.fields} count={selected.size} matching={matchingAll} onClose={() => setDialog(null)} onApply={(f, v, every) => void bulkEdit(f, v, every)} />}

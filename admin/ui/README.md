@@ -39,7 +39,7 @@ The current console works and is consistent. It reads as "average" for a few con
 - **An open table** has a ← button back to the list, and its name is a drop-down (`[`) holding the table explorer, to jump straight to another table.
 - **Table explorer:** search, filter by kind (all, parent, child, system), pin tables, groups per plugin, and a *draft* tag for tables that aren't migrated yet. Row counts are not fetched per table (that costs the server a count on every table); the open table's count appears only in the footer ("Showing 50 of 248 rows").
 - **Saved views** per table, as pills beside the search (tabs below 1024px). Each table has built-in views, and you can save your own. A dot shows when the current query differs from the view, with Save and Reset.
-- **The query is always visible:** search (`/`), filter chips (`F`) with type-aware operators (the same ops as `list_rows`), a sort chip, and Clear all.
+- **The query is always visible:** search (`/`), filter chips (`F`) with type-aware operators (the same ops as `list_rows`), a sort chip, and Clear all. The ⋮ beside the view chips makes a new view, or edits your own: a name, filters, and up to five sort columns in order.
 - **Grid:**
   - Sticky header and sticky ID column; resizable columns (double-click a divider to reset).
   - Header menu: sort, filter by this column, hide.
