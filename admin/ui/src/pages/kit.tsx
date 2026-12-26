@@ -324,7 +324,7 @@ export function DataTable<T>({
         <thead>
           <tr className="border-b border-border">
             {sel && (
-              <th className="sticky top-0 z-10 w-10 bg-surface pl-3.5">
+              <th className="sticky top-0 z-10 w-10 bg-surface pl-3.5 text-left">
                 {tickable.length > 0 && <Checkbox checked={!!all} indeterminate={!all && !!some} onChange={() => onSelected!(all ? new Set() : new Set(tickable.map(rowKey)))} label="Select all" />}
               </th>
             )}
