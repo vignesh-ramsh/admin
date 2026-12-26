@@ -65,8 +65,9 @@ export function FileList({ entries, missing, onSelect, onNew }: { entries: FileE
       },
     },
     { key: "plugin", header: "Plugin", sort: by((e) => e.file.plugin), cell: (e) => <span className="text-text-muted">{e.file.plugin}</span> },
-    { key: "kind", header: "Kind", hide: "md", sort: by(kindOf), cell: (e) => { const k = kindOf(e); return <Badge tone={k === "Parent" ? "accent" : k === "System" ? "neutral" : "info"}>{k}</Badge>; } },
+    { key: "type", header: "Type", hide: "md", sort: by(kindOf), cell: (e) => { const k = kindOf(e); return <Badge tone={k === "Parent" ? "accent" : k === "System" ? "neutral" : "info"}>{k}</Badge>; } },
     { key: "fields", header: "Fields", hide: "lg", sort: (a, b) => a.file.content.fields.length - b.file.content.fields.length, cell: (e) => <span className="tnum text-text-muted">{e.file.content.fields.length}</span> },
+    { key: "audit", header: "Audit Trail", hide: "md", sort: by((e) => String(!!e.file.content.audit)), cell: (e) => (e.file.kind === "patches" ? <span className="text-text-faint">—</span> : e.file.content.audit ? <Badge tone="accent">True</Badge> : <span className="text-text-faint">False</span>) },
     { key: "status", header: "Status", cell: (e) => <StatusCell e={e} /> },
   ];
   const filtered = !!f.q || !!plugin;

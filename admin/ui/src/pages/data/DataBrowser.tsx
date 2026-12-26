@@ -90,7 +90,6 @@ type TableHeader = (name: string, sub: ReactNode, actions: ReactNode) => ReactNo
 
 function Frame({ tables, active, children }: { tables: TableListItem[]; active: string | null; children: (header: TableHeader) => ReactNode }) {
   const { openTable, go } = useWorkspace();
-  const [pinned, setPinned] = useLocalState<string[]>("arc-admin-pins", []);
   const [pop, setPop] = useState(false);
 
   useEffect(() => {
@@ -108,8 +107,6 @@ function Frame({ tables, active, children }: { tables: TableListItem[]; active: 
       tables={tables}
       active={active}
       onSelect={(t) => { openTable(t); setPop(false); }}
-      pinned={pinned}
-      onTogglePin={(t) => setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]))}
       onAll={() => go("data")}
       autoFocus
     />

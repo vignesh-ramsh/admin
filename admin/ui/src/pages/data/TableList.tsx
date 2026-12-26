@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef } from "react";
-import { CircleAlert, FileCode2, Loader2, Lock, Pin, PinOff, Rows3, SearchX, Table2 } from "lucide-react";
+import { CircleAlert, FileCode2, Loader2, Lock, Rows3, SearchX, Table2 } from "lucide-react";
 import { loadError } from "@/api/errors";
 import { formatNumber } from "../../lib/format";
-import { isEditableTarget, useLocalState, useSessionState } from "../../lib/hooks";
-import { cn } from "../../lib/cn";
+import { isEditableTarget, useSessionState } from "../../lib/hooks";
 import { useWorkspace } from "../../data/workspace";
 import { useTableList, type TableListItem } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
-import { Button, IconButton } from "../../ui/Button";
+import { Button } from "../../ui/Button";
 import { SearchInput, Select } from "../../ui/Inputs";
 import { DataTable, EmptyState, FilterPills, PageFrame, Toolbar, type Col } from "../kit";
 
@@ -20,13 +19,10 @@ export const matchesTable = (t: TableListItem, q: string) => {
   return !s || t.table.includes(s) || t.stem.toLowerCase().includes(s) || t.plugin.includes(s);
 };
 
-const dash = <span className="text-text-faint">—</span>;
-
-/** What the Data Browser opens on: every table, pinned ones first. */
+/** What the Data Browser opens on: every table. */
 export function TableList() {
   const { openTable, go } = useWorkspace();
   const list = useTableList();
-  const [pinned, setPinned] = useLocalState<string[]>("arc-admin-pins", []);
   // Kept for the browser tab, so coming back from a table finds the list as it was left.
   const [f, setF] = useSessionState<{ q: string; scope: Scope; plugin: string }>("arc-admin-table-list", { q: "", scope: "all", plugin: "" });
   const searchRef = useRef<HTMLInputElement>(null);
@@ -45,10 +41,8 @@ export function TableList() {
   // A remembered plugin that is gone would leave an empty list with no visible reason.
   const plugin = plugins.includes(f.plugin) ? f.plugin : "";
   const found = list.items.filter((t) => matchesTable(t, f.q) && (!plugin || t.plugin === plugin));
-  const shown = found.filter((t) => inScope(t, f.scope));
-  const rows = [...shown.filter((t) => pinned.includes(t.table)), ...shown.filter((t) => !pinned.includes(t.table))];
+  const rows = found.filter((t) => inScope(t, f.scope));
   const count = (s: Scope) => found.filter((t) => inScope(t, s)).length;
-  const togglePin = (t: string) => setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
 
   const by = (get: (t: TableListItem) => string) => (a: TableListItem, b: TableListItem) => get(a).localeCompare(get(b));
   const cols: Col<TableListItem>[] = [
@@ -59,29 +53,13 @@ export function TableList() {
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-active text-text-muted">{t.child ? <Rows3 size={14} /> : t.system ? <Lock size={13} /> : <Table2 size={14} />}</span>
           <span className="truncate font-medium">{t.stem}</span>
           {t.table !== t.stem && <span className="truncate font-mono text-[12px] text-text-faint max-xl:hidden">{t.table}</span>}
+          {!t.applied && <Badge tone="warning" dot>not migrated</Badge>}
         </span>
       ),
     },
     { key: "plugin", header: "Plugin", sort: by((t) => t.plugin), cell: (t) => <span className="text-text-muted">{t.plugin}</span> },
-    { key: "kind", header: "Kind", hide: "md", sort: by((t) => (t.child ? "child" : t.system ? "system" : "parent")), cell: (t) => (t.child ? <Badge tone="info">Child</Badge> : t.system ? <Badge>System</Badge> : <Badge tone="accent">Parent</Badge>) },
-    { key: "used", header: "Used in", hide: "xl", cell: (t) => (t.parentTables.length ? <span className="text-text-muted">{t.parentTables.map((p) => list.items.find((x) => x.table === p)?.stem ?? p).join(", ")}</span> : dash) },
-    {
-      key: "notes", header: "Notes",
-      cell: (t) => (t.audit || t.readOnly || !t.applied ? (
-        <span className="flex flex-wrap gap-1">
-          {t.audit && <Badge tone="accent">audited</Badge>}
-          {t.readOnly && <Badge><Lock size={10} /> read-only</Badge>}
-          {!t.applied && <Badge tone="warning" dot>not migrated</Badge>}
-        </span>
-      ) : dash),
-    },
-    {
-      key: "pin", header: "Pin", className: "w-16",
-      cell: (t) => {
-        const on = pinned.includes(t.table);
-        return <IconButton size="xs" label={on ? `Unpin ${t.stem}` : `Pin ${t.stem}`} icon={on ? <PinOff size={13} /> : <Pin size={13} />} pressed={on} aria-pressed={on} onClick={() => togglePin(t.table)} className={cn(!on && "text-text-faint")} />;
-      },
-    },
+    { key: "type", header: "Type", hide: "md", sort: by((t) => (t.child ? "child" : t.system ? "system" : "parent")), cell: (t) => (t.child ? <Badge tone="info">Child</Badge> : t.system ? <Badge>System</Badge> : <Badge tone="accent">Parent</Badge>) },
+    { key: "audit", header: "Audit Trail", sort: by((t) => String(t.audit)), cell: (t) => (t.audit ? <Badge tone="accent">True</Badge> : <span className="text-text-faint">False</span>) },
   ];
 
   return (
@@ -98,7 +76,7 @@ export function TableList() {
             active={plugin ? 1 : 0}
             onClear={() => setF({ ...f, plugin: "" })}
             search={<SearchInput inputRef={searchRef} value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Find a table…" kbd="/" className="w-72" />}
-            pills={<FilterPills label="Table kind" value={f.scope} onChange={(scope) => setF({ ...f, scope })} items={[
+            pills={<FilterPills label="Table type" value={f.scope} onChange={(scope) => setF({ ...f, scope })} items={[
               { value: "all", label: "All", count: count("all") },
               { value: "parent", label: "Parent", count: count("parent") },
               { value: "child", label: "Child", count: count("child") },
@@ -120,13 +98,13 @@ export function TableList() {
               <span className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-active text-text-muted">{t.child ? <Rows3 size={16} /> : t.system ? <Lock size={15} /> : <Table2 size={16} />}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-[14px] font-medium"><span className="truncate">{t.stem}</span>{pinned.includes(t.table) && <Pin size={12} className="shrink-0 text-text-faint" aria-label="Pinned" />}</span>
+                  <span className="block truncate text-[14px] font-medium">{t.stem}</span>
                   <span className="block truncate text-[12.5px] text-text-faint">{t.plugin} · <span className="font-mono">{t.table}</span></span>
                 </span>
                 {!t.applied ? <Badge tone="warning" dot>not migrated</Badge> : t.readOnly ? <Badge><Lock size={10} /> read-only</Badge> : t.child ? <Badge tone="info">Child</Badge> : t.system ? <Badge>System</Badge> : null}
               </span>
             )}
-            empty={<EmptyState icon={<SearchX size={20} />} title="No tables match" action={<Button onClick={() => setF({ q: "", scope: "all", plugin: "" })}>Clear filters</Button>}>Try another name, or clear the kind and plugin filters.</EmptyState>}
+            empty={<EmptyState icon={<SearchX size={20} />} title="No tables match" action={<Button onClick={() => setF({ q: "", scope: "all", plugin: "" })}>Clear filters</Button>}>Try another name, or clear the type and plugin filters.</EmptyState>}
           />
         </>
       )}
