@@ -18,7 +18,7 @@ import { Checkbox, Field, Input, SearchInput } from "../../ui/Inputs";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { Confirm, DataTable, EmptyState, StatFilter, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
+import { Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
 import { ChipsInput, PruneDialog, RolePills, UserCell } from "./common";
 
 const LABEL: Record<KeyState, string> = { active: "Active", expiring: "Expiring soon", expired: "Expired", revoked: "Revoked" };
@@ -81,7 +81,7 @@ export function AccessKeysPage() {
         <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={() => setDialog("create")}>Create key</Button>
       </>}
     >
-      <Toolbar right={total === null ? undefined : plural(total, "key")} search={<SearchInput value={q} onChange={setQ} placeholder="Label, prefix or owner…" className="w-44 sm:w-72" />} cards={<StatFilter label="Status" value={filter} onChange={setFilter} items={[
+      <Toolbar right={total === null ? undefined : plural(total, "key")} search={<SearchInput value={q} onChange={setQ} placeholder="Label, prefix or owner…" className="w-44 sm:w-72" />} pills={<FilterPills label="Status" value={filter} onChange={setFilter} items={[
           { value: "live", label: "In use", count: c?.active, tone: "success" },
           { value: "expiring", label: "Expiring soon", count: c?.expiring, tone: "warning" },
           { value: "ended", label: "Expired or revoked", count: c ? ended : undefined },

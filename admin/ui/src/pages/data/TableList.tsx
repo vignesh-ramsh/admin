@@ -8,7 +8,7 @@ import { useTableList, type TableListItem } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select } from "../../ui/Inputs";
-import { DataTable, EmptyState, StatFilter, PageFrame, Toolbar, type Col } from "../kit";
+import { DataTable, EmptyState, FilterPills, PageFrame, Toolbar, type Col } from "../kit";
 
 export type Scope = "all" | "parent" | "child" | "system";
 
@@ -76,7 +76,7 @@ export function TableList() {
             active={plugin ? 1 : 0}
             onClear={() => setF({ ...f, plugin: "" })}
             search={<SearchInput inputRef={searchRef} value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Find a table…" kbd="/" className="w-72" />}
-            cards={<StatFilter label="Table type" value={f.scope} onChange={(scope) => setF({ ...f, scope })} items={[
+            pills={<FilterPills label="Table type" value={f.scope} onChange={(scope) => setF({ ...f, scope })} items={[
               { value: "all", label: "All", count: count("all") },
               { value: "parent", label: "Parent", count: count("parent") },
               { value: "child", label: "Child", count: count("child") },

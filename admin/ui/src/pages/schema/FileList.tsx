@@ -6,7 +6,7 @@ import { tableName } from "../../data/schemaFiles";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select } from "../../ui/Inputs";
-import { DataTable, EmptyState, StatFilter, PageFrame, Toolbar, type Col } from "../kit";
+import { DataTable, EmptyState, FilterPills, PageFrame, Toolbar, type Col } from "../kit";
 import { matchesFile, STATUS_META, type FileEntry } from "./Files";
 
 type Show = "schemas" | "patches" | "pending";
@@ -83,7 +83,7 @@ export function FileList({ entries, missing, onSelect, onNew }: { entries: FileE
         active={plugin ? 1 : 0}
         onClear={() => setF({ ...f, plugin: "" })}
         search={<SearchInput inputRef={searchRef} value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Find a file…" kbd="/" className="w-72" />}
-        cards={<StatFilter label="Show" value={f.show} onChange={(show) => setF({ ...f, show })} items={[
+        pills={<FilterPills label="Show" value={f.show} onChange={(show) => setF({ ...f, show })} items={[
           { value: "schemas", label: "Schemas", count: count("schemas") },
           { value: "patches", label: "Patches", count: count("patches") },
           { value: "pending", label: "Pending", count: count("pending"), tone: "warning" },

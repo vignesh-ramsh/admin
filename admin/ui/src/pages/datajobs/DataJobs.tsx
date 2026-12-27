@@ -22,7 +22,7 @@ import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { Confirm, DataTable, EmptyState, StatFilter, KV, Meter, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
+import { Confirm, DataTable, EmptyState, FilterPills, KV, Meter, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
 
 const TONE: Record<JobStatus, Tone> = { Queued: "neutral", PendingReview: "warning", Running: "accent", Completed: "success", CompletedWithErrors: "warning", Failed: "danger" };
 const LABEL: Record<JobStatus, string> = { Queued: "Queued", PendingReview: "Needs review", Running: "Running", Completed: "Completed", CompletedWithErrors: "Completed with errors", Failed: "Failed" };
@@ -134,7 +134,7 @@ export function DataJobsPage() {
           })}
         </div>
       )}
-      <Toolbar right={total === null ? undefined : plural(total, "job")} search={<SearchInput value={q} onChange={setQ} placeholder="Table or person…" className="w-44 sm:w-64" />} cards={<StatFilter label="Status" value={filter} onChange={setFilter} items={[
+      <Toolbar right={total === null ? undefined : plural(total, "job")} search={<SearchInput value={q} onChange={setQ} placeholder="Table or person…" className="w-44 sm:w-64" />} pills={<FilterPills label="Status" value={filter} onChange={setFilter} items={[
           { value: "all", label: "All", count: countOf("all") },
           { value: "live", label: "Running", count: countOf("live"), tone: "accent" },
           { value: "attention", label: "Needs attention", count: countOf("attention"), tone: "warning" },

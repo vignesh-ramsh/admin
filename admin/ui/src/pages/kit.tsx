@@ -11,7 +11,7 @@ import type { Tone } from "../ui/Badge";
 import { Popover } from "../ui/Popover";
 
 /* The building blocks every list screen shares, so Users, Sessions,
-   Trash and the rest read as one product: a page header, filter cards
+   Trash and the rest read as one product: a page header, filter chips
    with counts, a table that turns into cards on phones, a floating bulk
    bar and a typed confirm. */
 
@@ -67,14 +67,14 @@ export function PageFrame({ title, description, actions, children, tabs, lead, w
   );
 }
 
-/** A list page's search and filters, with its filter cards (`StatFilter`) in a row of their own under them. On a phone
+/** A list page's search and filters, with its filter chips (`FilterPills`) in a row of their own under them. On a phone
  *  a Filter button sits beside the search: it opens a sheet with `filters` and shows how many are set, and `right` is
  *  dropped unless `rightOnPhone` puts it into that sheet. */
-export function Toolbar({ children, right, search, cards, filters, active = 0, onClear, rightOnPhone }: {
+export function Toolbar({ children, right, search, pills, filters, active = 0, onClear, rightOnPhone }: {
   children?: ReactNode;
   right?: ReactNode;
   search?: ReactNode;
-  cards?: ReactNode;
+  pills?: ReactNode;
   /** Extra filters (dropdowns, switches): inline on a wide screen, in the Filter sheet on a phone. */
   filters?: ReactNode;
   /** How many of `filters` are set, for the Filter button's badge. */
@@ -94,7 +94,7 @@ export function Toolbar({ children, right, search, cards, filters, active = 0, o
           {children}
           {right && <div className="ml-auto flex items-center gap-2 text-[12.5px] text-text-faint">{right}</div>}
         </div>
-        {cards}
+        {pills}
       </div>
     );
   }
@@ -108,7 +108,7 @@ export function Toolbar({ children, right, search, cards, filters, active = 0, o
         )}
         {children}
       </div>
-      {cards}
+      {pills && <div className="-mx-4 [&>*]:mx-0! [&>*]:px-4!">{pills}</div>}
       {sheet && (
         <Popover anchor={btn} open={open} onClose={() => setOpen(false)} title="Filters" className="p-4" sheetClassName="px-4 pb-5 pt-1">
           <div className="flex flex-col gap-3 [&_select]:w-full!">
@@ -193,39 +193,18 @@ export function InfiniteFooter({ query, count, total, as: Tag = "div", className
   );
 }
 
-/** One row of small cards that scrolls sideways, by touch, trackpad or mouse wheel, when they do not all fit. */
-function CardRow({ children, ...props }: { children: ReactNode; role?: string; "aria-label"?: string }) {
-  // The padding leaves room for the cards' shadow and focus ring; on a phone the row runs to the screen's edges.
-  return <div ref={sideWheel} {...props} className="scrollbar-none -mx-1 -my-1 flex gap-2 overflow-x-auto p-1 max-sm:-mx-4 max-sm:px-4">{children}</div>;
-}
-
 const CARD = "flex min-w-[104px] max-w-[240px] shrink-0 flex-col rounded-lg border bg-surface px-3 py-1.5 text-left shadow-card transition-colors";
 const CARD_LABEL = "flex items-center gap-1.5 whitespace-nowrap text-[12px] text-text-muted";
 const CARD_VALUE = "tnum text-[16px] font-semibold leading-6";
 
-/** A list's filter as small cards: how many rows are in each state, and a click shows only those. */
-export function StatFilter<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; tone?: Tone }[]; label: string }) {
-  return (
-    <CardRow role="radiogroup" aria-label={label}>
-      {items.map((it) => {
-        const on = it.value === value;
-        return (
-          <button key={it.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(it.value)} className={cn(CARD, on ? "border-accent-500 bg-selected" : "border-border hover:border-border-strong")}>
-            <span className={cn(CARD_LABEL, on && "text-text")}>{it.tone && <span className={cn("h-1.5 w-1.5 rounded-full", DOT[it.tone])} />}{it.label}</span>
-            <span className={CARD_VALUE}>{it.count === undefined ? "—" : formatNumber(it.count)}</span>
-          </button>
-        );
-      })}
-    </CardRow>
-  );
-}
-
 export interface StatTile { label: string; value: ReactNode; sub?: ReactNode; icon: ReactNode; tone?: Tone; onClick?: () => void }
 
-/** A page's key figures, in the same small cards. One with `onClick` opens what it is about. */
+/** A page's key figures as one row of small cards. One with `onClick` opens what it is about. The row scrolls
+ *  sideways, by touch, trackpad or mouse wheel, when they do not all fit. */
 export function StatTiles({ items }: { items: StatTile[] }) {
   return (
-    <CardRow>
+    // The padding leaves room for the cards' shadow and focus ring; on a phone the row runs to the screen's edges.
+    <div ref={sideWheel} className="scrollbar-none -mx-1 -my-1 flex gap-2 overflow-x-auto p-1 max-sm:-mx-4 max-sm:px-4">
       {items.map((t) => {
         const body = (
           <>
@@ -240,10 +219,11 @@ export function StatTiles({ items }: { items: StatTile[] }) {
           ? <button key={t.label} type="button" onClick={t.onClick} className={cn(CARD, "border-border hover:border-border-strong")}>{body}</button>
           : <div key={t.label} className={cn(CARD, "border-border")}>{body}</div>;
       })}
-    </CardRow>
+    </div>
   );
 }
 
+/** A list's filter as chips: how many rows are in each state, and a click shows only those. Scrolls like `StatTiles`. */
 export function FilterPills<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; tone?: Tone }[]; label: string }) {
   return (
     <div ref={sideWheel} role="radiogroup" aria-label={label} className="scrollbar-none -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1">
@@ -253,7 +233,7 @@ export function FilterPills<T extends string>({ value, onChange, items, label }:
           <button key={it.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(it.value)} className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors max-sm:h-9", on ? "border-accent-500 bg-selected text-text" : "border-border text-text-muted hover:bg-hover hover:text-text")}>
             {it.tone && <span className={cn("h-1.5 w-1.5 rounded-full", DOT[it.tone])} />}
             {it.label}
-            {it.count !== undefined && <span className={cn("tnum text-[12px]", on ? "text-text-muted" : "text-text-faint")}>{it.count}</span>}
+            {it.count !== undefined && <span className={cn("tnum text-[12px]", on ? "text-text-muted" : "text-text-faint")}>{formatNumber(it.count)}</span>}
           </button>
         );
       })}

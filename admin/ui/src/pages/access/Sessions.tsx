@@ -15,7 +15,7 @@ import { Button } from "../../ui/Button";
 import { SearchInput, Select, Switch } from "../../ui/Inputs";
 import { useToast } from "../../ui/Toast";
 import { BulkRunDialog, useBulkRun } from "./BulkRun";
-import { BulkBar, BulkConfirm, Confirm, DataTable, EmptyState, StatFilter, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
+import { BulkBar, BulkConfirm, Confirm, DataTable, EmptyState, FilterPills, Mono, PageFrame, Status, Toolbar, rel, type Col, PurgeButton, InfiniteFooter } from "../kit";
 import { PruneDialog, UserCell, useIsMe } from "./common";
 
 type Filter = "active" | "online" | "expired" | "revoked" | "all";
@@ -156,7 +156,7 @@ export function SessionsPage() {
       description="Every signed-in browser and API client. End one when a laptop goes missing; it stops working on its next request."
       actions={<PurgeButton label="Clear ended" count={ended} disabled={!ended} onClick={() => setConfirm("prune")} />}
     >
-      <Toolbar right={<label className="flex items-center gap-2 text-[13px] text-text-muted">Group by user <Switch size="sm" checked={group} onChange={setGroup} label="Group by user" /></label>} search={<SearchInput value={q} onChange={setQ} placeholder="User or IP address…" className="w-44 sm:w-64" />} cards={<StatFilter label="State" value={state} onChange={(v) => { setState(v); setSelected(new Set()); }} items={[
+      <Toolbar right={<label className="flex items-center gap-2 text-[13px] text-text-muted">Group by user <Switch size="sm" checked={group} onChange={setGroup} label="Group by user" /></label>} search={<SearchInput value={q} onChange={setQ} placeholder="User or IP address…" className="w-44 sm:w-64" />} pills={<FilterPills label="State" value={state} onChange={(v) => { setState(v); setSelected(new Set()); }} items={[
           { value: "active", label: "Active", count: c?.active, tone: "success" },
           { value: "online", label: "Online now", count: c?.online, tone: "success" },
           { value: "expired", label: "Expired", count: c?.expired },

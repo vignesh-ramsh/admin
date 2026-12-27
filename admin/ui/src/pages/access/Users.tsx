@@ -19,7 +19,7 @@ import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { Avatar, BulkBar, BulkConfirm, Confirm, DataTable, EmptyState, StatFilter, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
+import { Avatar, BulkBar, BulkConfirm, Confirm, DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
 import { BulkRunDialog, useBulkRun } from "./BulkRun";
 import { ChipsInput, PasswordField, RolePills, STATUS_TONE, UserCell, generatePassword, useIsMe } from "./common";
 
@@ -138,7 +138,7 @@ export function UsersPage() {
       description="Everyone who can sign in to this console or call the API, the roles they hold and where they're signed in."
       actions={<Button variant="primary" icon={<UserPlus size={15} />} kbd="N" onClick={() => setInvite(true)}>Add user</Button>}
     >
-      <Toolbar right={total === null ? undefined : <span className="tnum">{formatNumber(total)}{filtered && everyone !== undefined ? ` of ${formatNumber(everyone)}` : ""}</span>} search={<SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Search name, email, username…" kbd="/" className="w-44 sm:w-72" />} cards={<StatFilter
+      <Toolbar right={total === null ? undefined : <span className="tnum">{formatNumber(total)}{filtered && everyone !== undefined ? ` of ${formatNumber(everyone)}` : ""}</span>} search={<SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Search name, email, username…" kbd="/" className="w-44 sm:w-72" />} pills={<FilterPills
           label="Status"
           value={filter}
           onChange={(f) => { setFilter(f); setSelected(new Set()); }}
