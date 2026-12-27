@@ -228,6 +228,33 @@ def keyset_predicate(
     return after(0), params
 
 
+def _order_sql(sorts: list[Sort], pk: str) -> str:
+    """The ORDER BY list of a page: each sort column, then `pk` in the last one's direction."""
+    # NULLS placement is spelled out (it is Postgres's default for each
+    # direction, so a b-tree index on the column still serves the sort and the
+    # visible order is unchanged) because keyset_predicate depends on it.
+    order = ", ".join(f'"{name}" {"DESC NULLS FIRST" if desc else "ASC NULLS LAST"}' for name, desc in sorts)
+    return f'{order}, "{pk}" {"DESC" if sorts[-1][1] else "ASC"}'
+
+
+async def sorted_ids(
+    table: str, schema: Any, sorts: list[Sort], *, filters: dict[str, Any] | None = None, extra_where: str = "", extra_params: list[Any] = ()
+) -> list[Any]:
+    """The id of every row cursor_page would show for the same request, in the same order, from one query.
+
+    For a caller that reads the whole list (an export): page after page, an order no index serves is sorted again for
+    every page. `sorts` and `filters` are checked by the caller."""
+    pk = _pk_name(schema)
+    parsed, any_of = relay_query.parse_filters(schema, filters)
+    where_sql, params = relay_query.render_where(table, parsed, any_of, arc.pgdb.ref_columns(), start=1)
+    clauses = [where_sql] if where_sql else []
+    if extra_where:
+        clauses.append(_renumber(extra_where, len(params)))
+        params = [*params, *extra_params]
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return await arc.relay.sql_val(f'SELECT array_agg("{pk}" ORDER BY {_order_sql(sorts, pk)}) FROM "{table}" {where}', *params) or []
+
+
 #: How many matching rows a capped count looks at before it stops (see cursor_page's `count_cap`).
 COUNT_CAP = 10_000
 
@@ -367,14 +394,9 @@ async def cursor_page(
     # contract relay.list()'s own `fields` already guarantees.
     query_fields = list(dict.fromkeys([*fields, *(name for name, _ in sorts), pk]))
     select_cols = ", ".join(f'"{c}"' for c in query_fields)
-    # NULLS placement is spelled out (it is Postgres's default for each
-    # direction, so a b-tree index on the column still serves the sort and the
-    # visible order is unchanged) because keyset_predicate depends on it.
-    order = ", ".join(f'"{name}" {"DESC NULLS FIRST" if desc else "ASC NULLS LAST"}' for name, desc in sorts)
-    pk_direction = "DESC" if sorts[-1][1] else "ASC"
     sql = (
         f'SELECT {select_cols} FROM "{table}" {page_where} '
-        f'ORDER BY {order}, "{pk}" {pk_direction} '
+        f"ORDER BY {_order_sql(sorts, pk)} "
         f"LIMIT {limit + 1}"
     )
     fetched = await arc.relay.sql(sql, *page_params)

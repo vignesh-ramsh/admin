@@ -1,7 +1,10 @@
 """Import and export as a named user, with a real worker; and an import whose reading of the file is cut short."""
 
 import asyncio
+import csv
 import io
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import arc
 from arc.testing import lineup_worker, run_checks, until
@@ -97,6 +100,67 @@ async def exports(check):
     job = await arc.relay.call("admin.start_export", table="trialorder", fields=["number"], format="csv")
     state = await job_until(job["id"], "Completed", "Failed")
     check("export: finished, with its file", state["status"] == "Completed" and state["file"], state)
+
+
+async def exported(**options):
+    """The rows of a CSV export of trialline, without the heading, once the job has ended; or its error."""
+    job = await arc.relay.call("admin.start_export", table="trialline", format="csv", **options)
+    state = await job_until(job["id"], "Completed", "Failed")
+    if state["status"] == "Failed":
+        return state["error"]
+    file = await arc.relay.get("filerfile", state["file"], ["file_id"])
+    _, content = await arc.filer.read_file(file["file_id"])
+    return list(csv.reader(io.StringIO(content.decode())))[1:]
+
+
+async def listed(**options):
+    """The ids the Data Browser shows for the same request, scrolled to the end."""
+    ids, after = [], None
+    while True:
+        page = await arc.relay.call("admin.list_rows", table="trialline", limit=200, after=after, with_total=False, **options)
+        ids += [str(row["id"]) for row in page["rows"]]
+        if (after := page["next_cursor"]) is None:
+            return ids
+
+
+async def exports_in_order(check):
+    """An export has the rows of the list it was started from, in the list's order. 1,200 rows: more than two batches."""
+    await arc.pgdb.execute("DELETE FROM trialline")
+    noon = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    await arc.relay.save_many(
+        "trialline",
+        [
+            {
+                "item": (None, "b", "a", "c")[i % 4], "price": None if i % 7 == 0 else Decimal(i % 5),
+                "day": date(2026, 1, 1) + timedelta(days=i % 30), "due": noon + timedelta(hours=i % 50),
+            }
+            for i in range(1200)
+        ],
+    )  # fmt: skip
+    some = (await listed(order_by=["item"]))[100:900:80]
+    for name, options in (
+        ("no sort", {}),
+        ("one column", {"order_by": ["-price"]}),
+        ("by id, last first", {"order_by": ["-id"]}),
+        ("several columns, a search", {"order_by": ["item", "-price", "day"], "search": ["a"]}),
+        ("selected rows", {"order_by": ["-price"], "filters": {"id": {"in": some}}}),
+        ("a date filter", {"order_by": ["-day"], "filters": {"day": {"gte": "2026-01-10"}}}),
+        ("a time filter", {"order_by": ["due"], "filters": {"due": {"gte": "2026-01-02T00:00:00Z"}}}),
+        ("a number filter", {"order_by": ["item"], "filters": {"price": {"gt": "2"}}}),
+    ):
+        rows, ids = await exported(fields=["id", "item"], **options), await listed(**options)
+        got = rows if isinstance(rows, str) else (len(rows), [row[0] for row in rows] == ids)
+        check(f"export ({name}): the list's rows, in the list's order", got == (len(ids), True) and ids, (got, len(ids)))
+    rows = await exported(fields=["item"], order_by=["-item"])
+    check("export: sorted without the id among its columns", [row[0] for row in rows] == [""] * 300 + ["c"] * 300 + ["b"] * 300 + ["a"] * 300, rows[:3])
+    before = await arc.relay.count(JOBS)
+    for bad in (["nope"], ["item", "-item"]):
+        try:
+            await arc.relay.call("admin.start_export", table="trialline", fields=["id"], format="csv", order_by=bad)
+            refused = False
+        except Exception as exc:
+            refused = getattr(exc, "status", None) == 400
+        check(f"export: the sort order {bad} is refused, and no job is made", refused and await arc.relay.count(JOBS) == before)
 
 
 async def cut_short(check):
@@ -280,6 +344,7 @@ async def main(check):
         await imports(check)
         await imports_by_link(check)
         await exports(check)
+        await exports_in_order(check)
         await cut_short(check)
     await write_stage(check)
 

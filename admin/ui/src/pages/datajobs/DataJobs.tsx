@@ -12,6 +12,7 @@ import { formatDateTime, formatNumber, plural } from "../../lib/format";
 import { copyText, useDebounced } from "../../lib/hooks";
 import { importRetry } from "../../lib/importRetry";
 import { ATTENTION_STATUSES, LIVE_STATUSES, OPEN_STATUSES, POLL_MS, exportSettings, figures, importSettings, isLive, needsReview, progressOf, useJobCounts, type JobStatus } from "../../data/dataJobs";
+import { saveFile, useExport } from "../../data/exports";
 import { useTableList } from "../../data/tables";
 import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -225,6 +226,7 @@ const ERROR_CSV_CAP = 5000;
 function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void; onOpenJob: (id: string) => void }) {
   const toast = useToast();
   const refresh = useRefreshJobs();
+  const exportRows = useExport();
   const { openTable } = useWorkspace();
   const replaceInput = useRef<HTMLInputElement>(null);
   const [showRaw, setShowRaw] = useState<string | null>(null);
@@ -286,9 +288,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
     if (!ex) return;
     setBusy(true);
     try {
-      const next = await dataJobs.startExport({ table: j.table, fields: ex.fields, format: ex.format, filters: ex.filters, search: ex.search });
-      refresh();
-      toast.info("Export queued", `${j.table} as ${ex.format.toUpperCase()}`);
+      const next = await exportRows({ table: j.table, fields: ex.fields, format: ex.format, filters: ex.filters, search: ex.search, order_by: ex.order_by });
       onOpenJob(next.id);
     } catch (e) {
       toast.error("Could not start the export", actionError(e));
@@ -334,7 +334,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
         </>}
         {!imp && j.status === "Completed" && (
           j.download_url
-            ? <Button variant="primary" icon={<Download size={14} />} onClick={() => window.location.assign(j.download_url!)}>Download {(ex?.format ?? "csv").toUpperCase()}</Button>
+            ? <Button variant="primary" icon={<Download size={14} />} onClick={() => saveFile(j.download_url!)}>Download {(ex?.format ?? "csv").toUpperCase()}</Button>
             : <Button variant="secondary" icon={<Loader2 size={14} className={cn(j.scan_pending && "animate-spin")} />} disabled>{j.scan_pending ? "Waiting for the virus scan" : "File unavailable"}</Button>
         )}
         {!imp && j.status === "Failed" && <Button variant="primary" icon={<RotateCcw size={14} />} disabled={busy} onClick={() => void runAgain()}>Run again</Button>}
@@ -405,6 +405,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
             ["Format", (ex?.format ?? "csv").toUpperCase()],
             ["Columns", <span className="flex flex-wrap gap-1">{(ex?.fields ?? []).map((c) => <Mono key={c}>{c}</Mono>)}</span>],
             ["Rows", ex?.filters || ex?.search?.length ? "Matching the filters below" : "Every row"],
+            ...(ex?.order_by?.length ? [["Sorted by", <span className="flex flex-wrap gap-1">{ex.order_by.map((c) => <Mono key={c}>{c.replace(/^-/, "")} {c.startsWith("-") ? "↓" : "↑"}</Mono>)}</span>] as [React.ReactNode, React.ReactNode]] : []),
           ]} />
           {imp && im?.column_mapping && Object.keys(im.column_mapping).length > 0 && (
             <div className="overflow-hidden rounded-xl border border-border">

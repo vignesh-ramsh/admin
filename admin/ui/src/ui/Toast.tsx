@@ -1,17 +1,20 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
-import { CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
+import { CheckCircle2, AlertTriangle, Info, Loader2, X } from "lucide-react";
 import { cn } from "../lib/cn";
 
-type Kind = "success" | "error" | "info";
+type Kind = "success" | "error" | "info" | "busy";
 interface ToastItem {
   id: number;
   kind: Kind;
   title: string;
   detail?: string;
   action?: { label: string; run: () => void };
+  /** Shown until it is dismissed. */
+  stay?: boolean;
 }
 interface Ctx {
-  show: (t: Omit<ToastItem, "id">) => void;
+  /** `id` replaces that message, or shows it again if it was dismissed. Returns the message's id. */
+  show: (t: Omit<ToastItem, "id">, id?: number) => number;
 }
 const ToastCtx = createContext<Ctx | null>(null);
 
@@ -20,15 +23,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const seq = useRef(0);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
   const show = useCallback(
-    (t: Omit<ToastItem, "id">) => {
-      const id = ++seq.current;
-      setItems((xs) => [...xs.slice(-3), { ...t, id }]);
-      window.setTimeout(() => dismiss(id), t.action ? 7000 : 4200);
+    (t: Omit<ToastItem, "id">, replaces?: number) => {
+      const id = replaces ?? ++seq.current;
+      setItems((xs) => (xs.some((x) => x.id === id) ? xs.map((x) => (x.id === id ? { ...t, id } : x)) : [...xs.slice(-3), { ...t, id }]));
+      if (!t.stay && t.kind !== "busy") window.setTimeout(() => dismiss(id), t.action ? 7000 : 4200);
+      return id;
     },
     [dismiss],
   );
-  const Icon = { success: CheckCircle2, error: AlertTriangle, info: Info };
-  const tone = { success: "text-success", error: "text-danger", info: "text-info" };
+  const Icon = { success: CheckCircle2, error: AlertTriangle, info: Info, busy: Loader2 };
+  const tone = { success: "text-success", error: "text-danger", info: "text-info", busy: "animate-spin text-text-faint" };
   return (
     <ToastCtx.Provider value={{ show }}>
       {children}
@@ -72,5 +76,10 @@ export function useToast() {
     success: (title: string, detail?: string, action?: ToastItem["action"]) => c.show({ kind: "success", title, detail, action }),
     error: (title: string, detail?: string) => c.show({ kind: "error", title, detail }),
     info: (title: string, detail?: string, action?: ToastItem["action"]) => c.show({ kind: "info", title, detail, action }),
+    /** For something that takes a while: stays, with a spinner, until `done` puts the outcome in its place. */
+    busy: (title: string, detail?: string) => {
+      const id = c.show({ kind: "busy", title, detail });
+      return { done: (t: Omit<ToastItem, "id">) => void c.show(t, id) };
+    },
   };
 }

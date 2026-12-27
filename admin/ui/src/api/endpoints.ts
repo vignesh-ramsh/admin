@@ -143,8 +143,8 @@ export const dataJobs = {
   resume: (id: string) => call<{ id: string }>("resume_import", { job_id: id }),
   replaceFile: (id: string, file: string) => call<{ id: string }>("replace_import_file", { job_id: id, file }),
   prune: (olderThanDays = 30) => call<{ ok: boolean; deleted: number }>("prune_data_import_export_log", { older_than_days: olderThanDays }),
-  startExport: (p: { table: string; fields: string[]; format: "csv" | "xlsx"; filters?: Record<string, unknown> | null; search?: string[] | null }) =>
-    call<{ id: string }>("start_export", { table: p.table, fields: p.fields, format: p.format, filters: p.filters ?? null, search: p.search?.length ? p.search : null }),
+  startExport: (p: { table: string; fields: string[]; format: "csv" | "xlsx"; filters?: Record<string, unknown> | null; search?: string[] | null; order_by?: string[] }) =>
+    call<{ id: string }>("start_export", { table: p.table, fields: p.fields, format: p.format, filters: p.filters ?? null, search: p.search?.length ? p.search : null, order_by: p.order_by?.length ? p.order_by : null }),
   previewImport: (fileId: string) => call<ImportPreview>("preview_import_columns", { file: fileId }, { method: "GET" }),
   startImport: (p: { table: string; file: string; column_mapping: Record<string, string>; on_error: "abort" | "skip"; import_type: "insert" | "update" | "upsert"; match_on?: string[] | null; null_on_empty?: boolean }) =>
     call<{ id: string }>("start_import", { ...p, match_on: p.match_on?.length ? p.match_on : null }),

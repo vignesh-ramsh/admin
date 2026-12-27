@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { AlertCircle, Columns3, Download, FileCode2, Lock, MoreHorizontal, MoreVertical, Pencil, Plus, RefreshCw, Rows3, Save, SearchX, Star, Table2, Trash2, Upload, X } from "lucide-react";
-import { rows as rowsApi, trash as trashApi, views as viewsApi, dataJobs } from "@/api/endpoints";
+import { rows as rowsApi, trash as trashApi, views as viewsApi } from "@/api/endpoints";
 import { keys } from "@/api/query";
 import type { Row, SavedView, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
@@ -36,6 +36,7 @@ import { TableList } from "./TableList";
 import { ViewDialog } from "./ViewDialog";
 import { actionError, loadError } from "@/api/errors";
 import { sideWheel } from "../../lib/sideWheel";
+import { useExport } from "../../data/exports";
 
 const ALL_ROWS = { id: "all", name: "All rows" } as const;
 
@@ -403,15 +404,15 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
     }
   };
 
+  const exportRows = useExport();
   const startExport = async (o: { format: "csv" | "xlsx"; scope: ExportScope; allColumns: boolean }) => {
     setBusy(true);
     try {
       const scope = o.scope;
       const filters = scope === "selected" ? { id: { in: [...selected] } } : scope === "view" ? request.filters : null;
       const search = scope === "view" ? request.search : null;
-      await dataJobs.startExport({ table: table.table, fields: ["id", ...(o.allColumns ? allCols : columns).map((f) => f.name).filter((n) => n !== "id")], format: o.format, filters, search });
+      await exportRows({ table: table.table, fields: ["id", ...(o.allColumns ? allCols : columns).map((f) => f.name).filter((n) => n !== "id")], format: o.format, filters, search, order_by: request.order_by }, scope === "all" ? "every row" : scope === "selected" ? plural(selected.size, "row") : "this view");
       setDialog(null);
-      toast.info("Export queued", `${o.format.toUpperCase()} · ${scope === "all" ? "every row" : scope === "selected" ? plural(selected.size, "row") : "this view"}`, { label: "View job", run: () => go("data-jobs") });
     } catch (e) {
       toast.error("Could not start the export", errorText(e));
     } finally {

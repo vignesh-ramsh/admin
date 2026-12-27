@@ -26,7 +26,7 @@ export function ExportDialog({ table, matching, matchingCapped, selected, visibl
   return (
     <Dialog
       title={`Export ${table}`}
-      description="Runs as a background job. You'll find the file under Import / Export when it's ready."
+      description="The file has the rows in the order they have here. It downloads when it's ready, and stays under Import / Export."
       icon={<Download size={16} />}
       onClose={onClose}
       size="sm"

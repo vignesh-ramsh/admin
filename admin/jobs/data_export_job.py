@@ -5,12 +5,12 @@ function (arc.relay.enqueue()'s check_resolvable rejects closures, and it
 needs a real (module, qualname) any process can re-import).
 
 Reads through admin._pagination.cursor_page — the exact same primitive
-list_rows/data_api.py already uses, cursor-paginated so memory use stays
-bounded by one page at a time regardless of table size, never "fetch
-everything, then write." Writes the generated file in one shot at the end
-via arc.filer.upload() — there's no streaming-upload primitive in filer to
-write incrementally, so the output file itself (not the input table) is
-what has to fit in memory.
+list_rows/data_api.py already uses, one page of rows in memory at a time
+regardless of table size, never "fetch everything, then write." An export
+in another order than by id takes the ids in that order first (`_pages`).
+Writes the generated file in one shot at the end via arc.filer.upload() —
+there's no streaming-upload primitive in filer to write incrementally, so
+the output file itself (not the input table) is what has to fit in memory.
 """
 
 from __future__ import annotations
@@ -18,11 +18,13 @@ from __future__ import annotations
 import csv
 import io
 import logging
+from collections.abc import AsyncIterator
 from typing import Any, Final
 
 import arc
 
-from admin._pagination import cursor_page
+from admin._coerce import coerce_filters
+from admin._pagination import cursor_page, parse_order_by, sorted_ids
 
 logger = logging.getLogger("admin.jobs.data_export")
 
@@ -108,6 +110,40 @@ def _search_where(schema, search: list[str] | None) -> tuple[str, list]:
     return "(" + " OR ".join(clauses) + ")", params
 
 
+async def _pages(table: str, schema, settings: dict) -> AsyncIterator[tuple[list[dict], int | None]]:
+    """The rows to export, a page at a time, each with the total (None after the first page).
+
+    By id, a page starts where the last one ended, which the primary key makes cheap. Any other order is sorted once,
+    for the ids, and the rows are read by id: sorted page by page, a big table would be sorted again for each page. A
+    row deleted in between is left out."""
+    # The settings went through JSON since start_export converted the operands: a date is text again.
+    filters = coerce_filters(schema, settings.get("filters"))
+    where = _search_where(schema, settings.get("search"))
+    sorts = parse_order_by(settings.get("order_by"))  # an export queued before exports had an order has none
+    fields = list(dict.fromkeys(["id", *settings["fields"]]))
+    if [name for name, _ in sorts] == ["id"]:
+        cursor, total, first = None, None, True
+        while first or cursor is not None:
+            # with_total only on the FIRST page — a keyset page is
+            # O(limit), but count(*) is O(matching rows): 2000 full-table
+            # counts for a 1M-row export otherwise.
+            rows, cursor, total = await cursor_page(
+                table, schema, fields=fields, filters=filters, order_by=sorts, after=cursor, limit=_PAGE_SIZE,
+                extra_where=where[0], extra_params=where[1], with_total=first,
+            )  # fmt: skip
+            first = False
+            yield rows, total
+        return
+    ids = await sorted_ids(table, schema, sorts, filters=filters, extra_where=where[0], extra_params=where[1])
+    for start in range(0, max(len(ids), 1), _PAGE_SIZE):
+        page = ids[start : start + _PAGE_SIZE]
+        rows, _, _ = await cursor_page(
+            table, schema, fields=fields, limit=_PAGE_SIZE, extra_where='"id" = ANY($1)', extra_params=[page], with_total=False
+        )
+        by_id = {row["id"]: row for row in rows}
+        yield [by_id[id] for id in page if id in by_id], None if start else len(ids)
+
+
 async def _run_export_job(job_id: str) -> None:
     job = await arc.relay.get(JOB_TABLE, job_id, arc.relay.all_columns(JOB_TABLE))
     if job is None:
@@ -121,7 +157,6 @@ async def _run_export_job(job_id: str) -> None:
         fields: list[str] = settings["fields"]
         format_: str = settings["format"]
         schema = arc.pgdb.schema(job["table"])
-        search_where, search_params = _search_where(schema, settings.get("search"))
 
         rows_written = 0
         rows_total: int | None = None
@@ -139,26 +174,7 @@ async def _run_export_job(job_id: str) -> None:
             writer.writerow(fields)
 
         last_progress_at = arc.tz.utcnow().timestamp()
-        cursor: str | None = None
-        while True:
-            # with_total only on the FIRST page — a keyset page is
-            # O(limit), but count(*) is O(matching rows); every page after
-            # the first only ever discarded it anyway (`if rows_total is
-            # None` below), so a 1M-row export at _PAGE_SIZE=500 used to
-            # pay 2000 sequential full-table counts for exactly one that
-            # mattered.
-            page_rows, cursor, total = await cursor_page(
-                job["table"],
-                schema,
-                fields=fields,
-                filters=settings.get("filters"),
-                order_by=("id", False),
-                after=cursor,
-                limit=_PAGE_SIZE,
-                extra_where=search_where,
-                extra_params=search_params,
-                with_total=rows_total is None,
-            )
+        async for page_rows, total in _pages(job["table"], schema, settings):
             if rows_total is None:
                 rows_total = total
                 await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": 0}}, new_transaction=True)
@@ -174,9 +190,6 @@ async def _run_export_job(job_id: str) -> None:
             if rows_written % _PROGRESS_EVERY_ROWS == 0 or now_ts - last_progress_at >= _PROGRESS_EVERY_SECONDS:
                 await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": rows_written}}, new_transaction=True)
                 last_progress_at = now_ts
-
-            if cursor is None:
-                break
 
         await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": rows_written}}, new_transaction=True)
 

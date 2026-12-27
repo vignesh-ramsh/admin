@@ -511,6 +511,8 @@ export interface ImportJobSettings {
 export interface ExportJobSettings {
   filters: Record<string, unknown> | null;
   search: string[] | null;
+  /** Not there for an export made before exports had an order. */
+  order_by?: string[];
   fields: string[];
   format: "csv" | "xlsx";
 }
