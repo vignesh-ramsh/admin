@@ -153,7 +153,7 @@ async def set_filer_settings(values: dict) -> dict:
             )
         else:
             value = str(raw).strip()
-        # the signed-in user's e-mail, so the store says who changed it (and `updated_at` says when)
+        # the signed-in user's username, so the store says who changed it (and `updated_at` says when)
         arc.settings.set(key, value, updated_by=arc.relay.actor())
         updated.append(key)
     return {"updated": updated}

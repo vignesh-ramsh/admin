@@ -92,7 +92,7 @@ def test_file_list_counts_links_and_usage(monkeypatch):
             await conn.execute('CREATE TABLE "t_owner" (id uuid primary key default gen_random_uuid(), avatar text, docs jsonb, name text)')
             now = datetime.now(timezone.utc)
 
-            async def put(file_id, name, ctype, size, status="clean", private=True, path="ungrouped", by="ada@example.com", ago=0):
+            async def put(file_id, name, ctype, size, status="clean", private=True, path="ungrouped", by="ada", ago=0):
                 await conn.execute(
                     'INSERT INTO "filerfile" (file_id, storage, storage_key, original_filename, content_type, size_bytes, checksum, private, status, path, created_at, created_by) '
                     "VALUES ($1,'local',$2,$3,$4,$5,'sum',$6,$7,$8,$9,$10)",
@@ -101,7 +101,7 @@ def test_file_list_counts_links_and_usage(monkeypatch):
 
             await put("f1", "logo.png", "image/png", 100, ago=1)
             await put("f2", "contract.pdf", "application/pdf", 200, ago=2, path="hr/contracts")
-            await put("f3", "stock.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 300, ago=3, by="bob@example.com")
+            await put("f3", "stock.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 300, ago=3, by="bob")
             await put("f4", "prices.csv", "text/csv", 400, "pending", ago=4)
             await put("f5", "bad.exe.pdf", "application/pdf", 500, "infected", ago=5)
             await put("f6", "old.pdf", "application/pdf", 600, "deleted", ago=6)

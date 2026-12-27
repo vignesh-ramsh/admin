@@ -57,7 +57,7 @@ def test_trash_reads_and_restore(monkeypatch):
             if table not in ("t_dept", "t_emp"):
                 raise SchemaError(f"unknown table {table}")
 
-        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_one=sql_one, sql_val=sql_val, actor=lambda: "admin@x.io")
+        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_one=sql_one, sql_val=sql_val, actor=lambda: "boss")
         monkeypatch.setattr(arc, "relay", relay, raising=False)
         monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema, acquire=acquire), raising=False)
         monkeypatch.setattr(arc, "settings", SimpleNamespace(get=lambda key: 45), raising=False)
@@ -73,13 +73,13 @@ def test_trash_reads_and_restore(monkeypatch):
             await conn.execute("CREATE TABLE t_emp (id uuid primary key, email text unique, dept uuid references t_dept(id))")
             d1, d2, e1, e2, e3 = [await conn.fetchval("SELECT gen_random_uuid()::text") for _ in range(5)]
 
-            async def trashed(table, snap, drop="Row", by="ann@x.io"):
+            async def trashed(table, snap, drop="Row", by="ann.lee"):
                 return str(await conn.fetchval('INSERT INTO _trash ("table", drop_type, snapshot, deleted_by) VALUES ($1, $2, $3::jsonb, $4) RETURNING id', table, drop, json.dumps(snap), by))
 
             t_dept = await trashed("t_dept", {"id": d1, "code": "OPS", "name": "Operations"})
             t_taken = await trashed("t_emp", {"id": e1, "email": "taken@x.io", "dept": None})
             t_orphan = await trashed("t_emp", {"id": e2, "email": "orphan@x.io", "dept": d2})
-            t_ok = await trashed("t_emp", {"id": e3, "email": "50%_off@x.io", "dept": None}, by="bob@x.io")
+            t_ok = await trashed("t_emp", {"id": e3, "email": "50%_off@x.io", "dept": None}, by="bob")
             t_col = await trashed("t_emp", [{"_row_id": f"r{i}", "nickname": f"n{i}"} for i in range(150)], drop="Column", by=None)
             await conn.execute("INSERT INTO t_emp (id, email) VALUES (gen_random_uuid(), 'taken@x.io')")
 
@@ -103,7 +103,7 @@ def test_trash_reads_and_restore(monkeypatch):
             assert not_row.value.status == 409 and "arc pgdb trash recover" in str(not_row.value)
             assert {r["id"]: r["label"] for r in page["rows"]}[t_dept] == "Operations"  # named by its snapshot (email when it has no name)
             assert (await trash.list_trash_rows(q="t%"))["rows"] == []  # % is literal, not a wildcard
-            assert (await trash.list_trash_rows(q="ann_x"))["rows"] == []  # nor is _ ("ann@x.io" would match)
+            assert (await trash.list_trash_rows(q="ann_l"))["rows"] == []  # nor is _ ("ann.lee" would match)
             assert [r["id"] for r in (await trash.list_trash_rows(q="BOB"))["rows"]] == [t_ok]  # who deleted it, any case
             assert (await trash.list_trash_rows(q="t_dept"))["total"] == 1 and (await trash.list_trash_rows(q="T_EMP"))["total"] == 4  # the table
             assert [r["id"] for r in (await trash.list_trash_rows(q=t_orphan[:13]))["rows"]] == [t_orphan]  # the trash id

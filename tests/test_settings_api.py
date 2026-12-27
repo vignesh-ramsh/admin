@@ -110,8 +110,8 @@ def _with_set(monkeypatch):
     api = _load(monkeypatch)
     written = []
     arc.settings.set = lambda key, value, **kw: written.append((key, value, kw))
-    arc.relay.context = lambda: SimpleNamespace(user="admin@example.com")
-    arc.relay.actor = lambda: "admin@example.com"
+    arc.relay.context = lambda: SimpleNamespace(user="boss")
+    arc.relay.actor = lambda: "boss"
     return api, written
 
 

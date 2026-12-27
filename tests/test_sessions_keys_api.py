@@ -166,7 +166,7 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             # --- keys
             async def key(owner, label, scopes, ends=None, revoked=False):
                 await conn.execute(
-                    'INSERT INTO "_access_keys" ("user", key_prefix, key_hash, label, scopes, expires_at, revoked_at, created_by) VALUES ($1::uuid, $2, $2, $3, $4::jsonb, $5, $6, \'root@x.io\')',
+                    'INSERT INTO "_access_keys" ("user", key_prefix, key_hash, label, scopes, expires_at, revoked_at, created_by) VALUES ($1::uuid, $2, $2, $3, $4::jsonb, $5, $6, \'root\')',
                     owner, label[:6], label, scopes, None if ends is None else now + ends, now if revoked else None,
                 )
 
@@ -198,7 +198,7 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             first = (await keys.list_access_keys(limit=2))
             assert len(first["rows"]) == 2 and first["next_cursor"] and first["total"] == 5
             row = next(r for r in (await keys.list_access_keys(q="never"))["rows"])
-            assert (row["user_username"], row["user_email"], row["user_name"], row["created_by"]) == ("ann", "ann@x.io", "Ann Lee", "root@x.io")
+            assert (row["user_username"], row["user_email"], row["user_name"], row["created_by"]) == ("ann", "ann@x.io", "Ann Lee", "root")
         finally:
             await conn.execute('DROP TABLE IF EXISTS "_users", "_sessions", "_access_keys" CASCADE')
             await conn.close()
