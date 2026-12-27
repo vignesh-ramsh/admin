@@ -5,7 +5,6 @@ import { events as eventsApi } from "@/api/endpoints";
 import { loadError } from "@/api/errors";
 import { keys } from "@/api/query";
 import type { EventRegistry, EventRow, HookRow } from "@/api/types";
-import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import { useLocalState, usePhone } from "../../lib/hooks";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -14,7 +13,7 @@ import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { SearchInput, Select } from "../../ui/Inputs";
 import { Tabs } from "../../ui/Tabs";
-import { DataTable, EmptyState, KV, Mono, PageFrame, Section, TabsBar, Toolbar } from "../kit";
+import { DataTable, EmptyState, KV, Mono, PageFrame, Section, StatTiles, TabsBar, Toolbar, type StatTile } from "../kit";
 
 /* Everything registered that runs when something happens, in the process serving this page:
      table hooks   what runs when a row is saved or deleted (plugins' hooks/<Table>.py, via relay)
@@ -49,24 +48,14 @@ export function EventsPage() {
   );
 
   const undeclared = data?.events.filter((e) => !e.declared).length ?? 0;
-  const tiles = [
+  const tiles: StatTile[] = [
     { label: "Table hooks", value: data ? (data.hooks ? data.hooks.length : "—") : "—", sub: data?.hooks === null ? "relay is not enabled" : data ? plural(new Set(data.hooks?.map((h) => h.table)).size, "table") : "", icon: <Webhook size={15} /> },
     { label: "Events", value: data ? data.events.length : "—", sub: data ? `${data.events.filter((e) => e.declared).length} declared` : "", icon: <Radio size={15} /> },
     { label: "Subscribers", value: data ? data.events.reduce((n, e) => n + e.subscribers.length, 0) : "—", sub: "handlers on the event bus", icon: <Zap size={15} /> },
-    { label: "Undeclared", value: data ? undeclared : "—", sub: undeclared ? "listened to, emitter unknown" : data ? "Every event has an owner" : "", warn: undeclared > 0, icon: <CircleAlert size={15} /> },
+    { label: "Undeclared", value: data ? undeclared : "—", sub: undeclared ? "listened to, emitter unknown" : data ? "Every event has an owner" : "", tone: undeclared ? "warning" : undefined, icon: <CircleAlert size={15} /> },
   ];
 
-  const tilesEl = (
-    <div className={cn(phone ? "scrollbar-none -mx-4 flex gap-3 overflow-x-auto px-4" : "grid grid-cols-2 gap-3 lg:grid-cols-4")}>
-        {tiles.map((t) => (
-          <div key={t.label} className="flex min-w-0 flex-col gap-1 max-sm:w-40 max-sm:shrink-0 rounded-xl border border-border bg-surface p-3.5 shadow-card">
-            <span className="flex items-center gap-1.5 text-[12.5px] text-text-muted"><span className={cn(t.warn ? "text-warning" : "text-text-faint")}>{t.icon}</span>{t.label}</span>
-            <span className="tnum text-[22px] font-semibold leading-tight">{t.value}</span>
-            <span className="truncate text-[12px] text-text-faint">{t.sub}</span>
-          </div>
-        ))}
-      </div>
-  );
+  const tilesEl = <StatTiles items={tiles} />;
 
   return (
     <PageFrame

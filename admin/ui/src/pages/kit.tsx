@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronRight, Eraser, Info, ListFilter, Loader2, X 
 import { cn } from "../lib/cn";
 import { formatNumber, initials, plural, relativeTime } from "../lib/format";
 import { usePhone } from "../lib/hooks";
+import { sideWheel } from "../lib/sideWheel";
 import { Button, IconButton } from "../ui/Button";
 import { Checkbox, Input } from "../ui/Inputs";
 import { Dialog, MaximizeButton } from "../ui/Dialog";
@@ -10,7 +11,7 @@ import type { Tone } from "../ui/Badge";
 import { Popover } from "../ui/Popover";
 
 /* The building blocks every list screen shares, so Users, Sessions,
-   Trash and the rest read as one product: a page header, filter pills
+   Trash and the rest read as one product: a page header, filter cards
    with counts, a table that turns into cards on phones, a floating bulk
    bar and a typed confirm. */
 
@@ -66,15 +67,14 @@ export function PageFrame({ title, description, actions, children, tabs, lead, w
   );
 }
 
-/** A list page's search and filters. On a wider screen everything sits in one wrapping row, as given. On a phone:
- *  the search and a Filter button share the first row (the button opens a sheet with `filters`, and shows how many
- *  are set), the status pills get a row of their own under it and scroll sideways, and `right` is dropped unless
- *  `rightOnPhone` puts it into the Filter sheet. */
-export function Toolbar({ children, right, search, pills, filters, active = 0, onClear, rightOnPhone }: {
+/** A list page's search and filters, with its filter cards (`StatFilter`) in a row of their own under them. On a phone
+ *  a Filter button sits beside the search: it opens a sheet with `filters` and shows how many are set, and `right` is
+ *  dropped unless `rightOnPhone` puts it into that sheet. */
+export function Toolbar({ children, right, search, cards, filters, active = 0, onClear, rightOnPhone }: {
   children?: ReactNode;
   right?: ReactNode;
   search?: ReactNode;
-  pills?: ReactNode;
+  cards?: ReactNode;
   /** Extra filters (dropdowns, switches): inline on a wide screen, in the Filter sheet on a phone. */
   filters?: ReactNode;
   /** How many of `filters` are set, for the Filter button's badge. */
@@ -87,12 +87,14 @@ export function Toolbar({ children, right, search, pills, filters, active = 0, o
   const [open, setOpen] = useState(false);
   if (!phone) {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        {search}
-        {pills}
-        {filters}
-        {children}
-        {right && <div className="ml-auto flex items-center gap-2 text-[12.5px] text-text-faint">{right}</div>}
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {search}
+          {filters}
+          {children}
+          {right && <div className="ml-auto flex items-center gap-2 text-[12.5px] text-text-faint">{right}</div>}
+        </div>
+        {cards}
       </div>
     );
   }
@@ -106,7 +108,7 @@ export function Toolbar({ children, right, search, pills, filters, active = 0, o
         )}
         {children}
       </div>
-      {pills && <div className="-mx-4 [&>*]:mx-0! [&>*]:px-4!">{pills}</div>}
+      {cards}
       {sheet && (
         <Popover anchor={btn} open={open} onClose={() => setOpen(false)} title="Filters" className="p-4" sheetClassName="px-4 pb-5 pt-1">
           <div className="flex flex-col gap-3 [&_select]:w-full!">
@@ -191,9 +193,60 @@ export function InfiniteFooter({ query, count, total, as: Tag = "div", className
   );
 }
 
+/** One row of small cards that scrolls sideways, by touch, trackpad or mouse wheel, when they do not all fit. */
+function CardRow({ children, ...props }: { children: ReactNode; role?: string; "aria-label"?: string }) {
+  // The padding leaves room for the cards' shadow and focus ring; on a phone the row runs to the screen's edges.
+  return <div ref={sideWheel} {...props} className="scrollbar-none -mx-1 -my-1 flex gap-2 overflow-x-auto p-1 max-sm:-mx-4 max-sm:px-4">{children}</div>;
+}
+
+const CARD = "flex min-w-[104px] max-w-[240px] shrink-0 flex-col rounded-lg border bg-surface px-3 py-1.5 text-left shadow-card transition-colors";
+const CARD_LABEL = "flex items-center gap-1.5 whitespace-nowrap text-[12px] text-text-muted";
+const CARD_VALUE = "tnum text-[16px] font-semibold leading-6";
+
+/** A list's filter as small cards: how many rows are in each state, and a click shows only those. */
+export function StatFilter<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; tone?: Tone }[]; label: string }) {
+  return (
+    <CardRow role="radiogroup" aria-label={label}>
+      {items.map((it) => {
+        const on = it.value === value;
+        return (
+          <button key={it.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(it.value)} className={cn(CARD, on ? "border-accent-500 bg-selected" : "border-border hover:border-border-strong")}>
+            <span className={cn(CARD_LABEL, on && "text-text")}>{it.tone && <span className={cn("h-1.5 w-1.5 rounded-full", DOT[it.tone])} />}{it.label}</span>
+            <span className={CARD_VALUE}>{it.count === undefined ? "—" : formatNumber(it.count)}</span>
+          </button>
+        );
+      })}
+    </CardRow>
+  );
+}
+
+export interface StatTile { label: string; value: ReactNode; sub?: ReactNode; icon: ReactNode; tone?: Tone; onClick?: () => void }
+
+/** A page's key figures, in the same small cards. One with `onClick` opens what it is about. */
+export function StatTiles({ items }: { items: StatTile[] }) {
+  return (
+    <CardRow>
+      {items.map((t) => {
+        const body = (
+          <>
+            <span className={CARD_LABEL}><span className={t.tone ? TXT[t.tone] : "text-text-faint"}>{t.icon}</span>{t.label}</span>
+            <span className="flex items-baseline gap-2">
+              <span className={cn(CARD_VALUE, "shrink-0 whitespace-nowrap", t.tone === "danger" && "text-danger")}>{t.value}</span>
+              {t.sub && <span className="min-w-0 truncate text-[12px] text-text-faint">{t.sub}</span>}
+            </span>
+          </>
+        );
+        return t.onClick
+          ? <button key={t.label} type="button" onClick={t.onClick} className={cn(CARD, "border-border hover:border-border-strong")}>{body}</button>
+          : <div key={t.label} className={cn(CARD, "border-border")}>{body}</div>;
+      })}
+    </CardRow>
+  );
+}
+
 export function FilterPills<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; tone?: Tone }[]; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="scrollbar-none -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1">
+    <div ref={sideWheel} role="radiogroup" aria-label={label} className="scrollbar-none -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1">
       {items.map((it) => {
         const on = it.value === value;
         return (
@@ -250,7 +303,7 @@ export interface Col<T> {
 const HIDE = { md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" };
 
 export function DataTable<T>({
-  rows, cols, rowKey, onOpen, active, selected, onSelected, selectable, whyNot, card, empty, defaultSort, label, rowClassName,
+  rows, cols, rowKey, onOpen, active, selected, onSelected, selectable, whyNot, card, empty, defaultSort, label, rowClassName, compact,
 }: {
   rows: T[];
   cols: Col<T>[];
@@ -268,6 +321,8 @@ export function DataTable<T>({
   defaultSort?: { key: string; desc: boolean };
   label: string;
   rowClassName?: (r: T) => string | undefined;
+  /** Lower rows, for a long list of one-line rows. */
+  compact?: boolean;
 }) {
   const phone = usePhone();
   const [sort, setSort] = useState(defaultSort ?? null);
@@ -303,13 +358,13 @@ export function DataTable<T>({
           <span className="tnum text-text-faint">{selected!.size > 0 ? `${formatNumber(selected!.size)} of ${formatNumber(tickable.length)}` : `${formatNumber(tickable.length)} loaded`}</span>
         </div>
       )}
-      <ul aria-label={label} className="flex flex-col gap-2">
+      <ul aria-label={label} className={cn("flex flex-col", compact ? "gap-1.5" : "gap-2")}>
         {sorted.map((r) => {
           const k = rowKey(r);
           return (
             <li key={k} className={cn("flex items-stretch gap-1 rounded-xl border bg-surface shadow-card", active === k ? "border-accent-500" : "border-border")}>
               {sel && canTick(r) && <span className="flex items-start pl-3 pt-3.5"><Checkbox checked={selected!.has(k)} onChange={() => toggle(k)} label="Select" /></span>}
-              <button type="button" onClick={() => onOpen?.(r)} className="min-w-0 flex-1 p-3 text-left">{card(r)}</button>
+              <button type="button" onClick={() => onOpen?.(r)} className={cn("min-w-0 flex-1 text-left", compact ? "px-3 py-1.5" : "p-3")}>{card(r)}</button>
             </li>
           );
         })}
@@ -331,7 +386,7 @@ export function DataTable<T>({
             {cols.map((c) => {
               const on = sort?.key === c.key;
               return (
-                <th key={c.key} scope="col" aria-sort={on ? (sort!.desc ? "descending" : "ascending") : undefined} className={cn("sticky top-0 z-10 h-10 bg-surface px-3.5 text-left whitespace-nowrap text-[12.5px] font-medium text-text-faint", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>
+                <th key={c.key} scope="col" aria-sort={on ? (sort!.desc ? "descending" : "ascending") : undefined} className={cn("sticky top-0 z-10 bg-surface px-3.5 text-left whitespace-nowrap text-[12.5px] font-medium text-text-faint", compact ? "h-8" : "h-10", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>
                   {c.sort ? (
                     <button type="button" onClick={() => setSort(on ? (sort!.desc ? null : { key: c.key, desc: true }) : { key: c.key, desc: false })} className={cn("-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-text", on && "text-text")}>
                       {c.header}
@@ -364,7 +419,7 @@ export function DataTable<T>({
                   </td>
                 )}
                 {cols.map((c) => (
-                  <td key={c.key} className={cn("h-[52px] px-3.5 align-middle", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>{c.cell(r)}</td>
+                  <td key={c.key} className={cn("px-3.5 align-middle", compact ? "h-9" : "h-[52px]", c.hide && HIDE[c.hide], c.align === "right" && "text-right", c.className)}>{c.cell(r)}</td>
                 ))}
                 {onOpen && <td className="w-8 pr-2 text-text-faint"><ChevronRight size={15} className="opacity-0 transition-opacity group-hover:opacity-100" /></td>}
               </tr>

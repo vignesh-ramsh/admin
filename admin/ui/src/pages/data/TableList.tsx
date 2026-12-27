@@ -8,7 +8,7 @@ import { useTableList, type TableListItem } from "../../data/tables";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select } from "../../ui/Inputs";
-import { DataTable, EmptyState, FilterPills, PageFrame, Toolbar, type Col } from "../kit";
+import { DataTable, EmptyState, StatFilter, PageFrame, Toolbar, type Col } from "../kit";
 
 export type Scope = "all" | "parent" | "child" | "system";
 
@@ -50,7 +50,7 @@ export function TableList() {
       key: "table", header: "Table", sort: by((t) => t.stem),
       cell: (t) => (
         <span className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-active text-text-muted">{t.child ? <Rows3 size={14} /> : t.system ? <Lock size={13} /> : <Table2 size={14} />}</span>
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-active text-text-muted">{t.child ? <Rows3 size={14} /> : t.system ? <Lock size={13} /> : <Table2 size={14} />}</span>
           <span className="truncate font-medium">{t.stem}</span>
           {t.table !== t.stem && <span className="truncate font-mono text-[12px] text-text-faint max-xl:hidden">{t.table}</span>}
           {!t.applied && <Badge tone="warning" dot>not migrated</Badge>}
@@ -76,7 +76,7 @@ export function TableList() {
             active={plugin ? 1 : 0}
             onClear={() => setF({ ...f, plugin: "" })}
             search={<SearchInput inputRef={searchRef} value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Find a table…" kbd="/" className="w-72" />}
-            pills={<FilterPills label="Table type" value={f.scope} onChange={(scope) => setF({ ...f, scope })} items={[
+            cards={<StatFilter label="Table type" value={f.scope} onChange={(scope) => setF({ ...f, scope })} items={[
               { value: "all", label: "All", count: count("all") },
               { value: "parent", label: "Parent", count: count("parent") },
               { value: "child", label: "Child", count: count("child") },
@@ -89,6 +89,7 @@ export function TableList() {
             right={<span className="tnum">{formatNumber(rows.length)}{rows.length !== list.items.length ? ` of ${formatNumber(list.items.length)}` : ""}</span>}
           />
           <DataTable
+            compact
             label="Tables"
             rows={rows}
             cols={cols}
@@ -96,7 +97,7 @@ export function TableList() {
             onOpen={(t) => openTable(t.table)}
             card={(t) => (
               <span className="flex items-center gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-active text-text-muted">{t.child ? <Rows3 size={16} /> : t.system ? <Lock size={15} /> : <Table2 size={16} />}</span>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-active text-text-muted">{t.child ? <Rows3 size={16} /> : t.system ? <Lock size={15} /> : <Table2 size={16} />}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium">{t.stem}</span>
                   <span className="block truncate text-[12.5px] text-text-faint">{t.plugin} · <span className="font-mono">{t.table}</span></span>

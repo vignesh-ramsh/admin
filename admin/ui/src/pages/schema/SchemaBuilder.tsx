@@ -36,6 +36,7 @@ import { BreakInspector, FieldDock, LayoutPanel } from "./Layout";
 import { Confirm } from "../kit";
 import { PatchedFields, PatchesPanel, patchesOn } from "./Patches";
 import { actionError, loadError } from "@/api/errors";
+import { sideWheel } from "../../lib/sideWheel";
 
 /* Drafts live in localStorage per file, so a half-finished schema
    survives a reload, a page switch, or a closed laptop. Nothing is written to
@@ -792,7 +793,7 @@ function SchemaEditor({
           )}
 
           {/* ---- tabs ---- */}
-          <div className="scrollbar-none overflow-x-auto border-b border-border bg-surface px-3 sm:px-4">
+          <div ref={sideWheel} className="scrollbar-none overflow-x-auto border-b border-border bg-surface px-3 sm:px-4">
             {tabsEl}
           </div>
 
@@ -869,7 +870,7 @@ function SchemaEditor({
         </div>
       </Popover>
       <Popover anchor={moreBtn.current} open={moreOpen} onClose={() => setMoreOpen(false)} width={240} placement="bottom-end" className="p-1">
-        {phone && <MenuItem icon={<FilePlus2 size={14} />} onSelect={() => { setMoreOpen(false); onNew(); }}>New schema or patch</MenuItem>}
+        {phone && <MenuItem icon={<FilePlus2 size={14} />} onSelect={() => { setMoreOpen(false); onNew(); }}>New</MenuItem>}
         {phone && <MenuItem icon={<Database size={14} />} disabled={!saved?.applied} onSelect={() => { setMoreOpen(false); onBrowse(); }}>Browse data</MenuItem>}
         {phone && !readOnly && <MenuItem icon={<Undo2 size={14} />} disabled={!canUndo} onSelect={undo}>Undo</MenuItem>}
         {phone && !readOnly && <MenuItem icon={<Redo2 size={14} />} disabled={!canRedo} onSelect={redo}>Redo</MenuItem>}

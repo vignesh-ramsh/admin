@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
+import { sideWheel } from "../lib/sideWheel";
 
 export function Tabs<T extends string>({ value, onChange, items, className, size = "md" }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number | string; icon?: ReactNode }[]; className?: string; size?: "sm" | "md" }) {
   return (
-    <div role="tablist" className={cn("scrollbar-none flex items-center gap-1 overflow-x-auto", className)}>
+    <div ref={sideWheel} role="tablist" className={cn("scrollbar-none flex items-center gap-1 overflow-x-auto", className)}>
       {items.map((it) => {
         const active = it.value === value;
         return (

@@ -137,7 +137,7 @@ export function PatchesPanel({ owner, patches, open, onOpen, onEdit }: { owner: 
       <div className="mx-auto flex max-w-md flex-col items-center gap-2 px-6 py-14 text-center">
         <Puzzle size={22} className="text-text-faint" />
         <p className="text-[14px] font-medium">No plugin patches {owner.name}</p>
-        <p className="text-[13px] text-text-muted">A patch is a file in another plugin's patches folder that adds fields to this table. Create one from “New schema or patch”.</p>
+        <p className="text-[13px] text-text-muted">A patch is a file in another plugin's patches folder that adds fields to this table. Create one from “New”.</p>
       </div>
     );
   return (

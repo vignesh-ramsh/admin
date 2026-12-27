@@ -6,6 +6,7 @@ import { Button, IconButton } from "../../ui/Button";
 import { Field, Input, Switch } from "../../ui/Inputs";
 import type { Issue } from "./logic";
 import { rowId, type Row } from "./rows";
+import { sideWheel } from "../../lib/sideWheel";
 
 /* Layout breaks in the Schema Builder: the bar that adds them, the inspector for one, and the Layout
    tab's outline of what Row Details will show. The rules are lib/layout's. */
@@ -48,7 +49,7 @@ export function FieldDock({ onAddField, onAddBreak, bulk, card }: {
     <div className="shrink-0 border-t border-border bg-surface">
       <div className={cn("flex w-full flex-col gap-2 px-3 py-2", !card && "mx-auto max-w-3xl sm:px-5")}>
         {bulk ? (
-          <div role="toolbar" aria-label="Actions for the selected fields" className="scrollbar-none flex items-center gap-1.5 overflow-x-auto sm:gap-2">
+          <div ref={sideWheel} role="toolbar" aria-label="Actions for the selected fields" className="scrollbar-none flex items-center gap-1.5 overflow-x-auto sm:gap-2">
             <IconButton size="xs" label="Clear selection (Esc)" icon={<X size={15} />} onClick={bulk.onClear} className="max-sm:h-8 max-sm:w-8 sm:h-8 sm:w-8" />
             <span className="shrink-0 whitespace-nowrap text-[12.5px] font-semibold tnum sm:text-[13px]" role="status">{bulk.count} selected</span>
             {bulk.count < bulk.total && <Button variant="ghost" className={small} onClick={bulk.onAll}>All {bulk.total}</Button>}
@@ -60,7 +61,7 @@ export function FieldDock({ onAddField, onAddBreak, bulk, card }: {
           </div>
         ) : (
           <>
-            <div role="toolbar" aria-label="Add to the table" className="scrollbar-none flex items-center gap-2 overflow-x-auto">
+            <div ref={sideWheel} role="toolbar" aria-label="Add to the table" className="scrollbar-none flex items-center gap-2 overflow-x-auto">
               <Button variant={card ? "secondary" : "primary"} icon={<Plus size={14} />} onClick={onAddField} title="Add a field below the selected one (N)">Add field</Button>
               <span className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
               {(["section", "column", "tab"] as const).map((k) => {

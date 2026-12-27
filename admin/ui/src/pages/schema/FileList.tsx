@@ -6,7 +6,7 @@ import { tableName } from "../../data/schemaFiles";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { SearchInput, Select } from "../../ui/Inputs";
-import { DataTable, EmptyState, FilterPills, PageFrame, Toolbar, type Col } from "../kit";
+import { DataTable, EmptyState, StatFilter, PageFrame, Toolbar, type Col } from "../kit";
 import { matchesFile, STATUS_META, type FileEntry } from "./Files";
 
 type Show = "schemas" | "patches" | "pending";
@@ -55,7 +55,7 @@ export function FileList({ entries, missing, onSelect, onNew }: { entries: FileE
         const Icon = e.file.readOnly ? Lock : e.file.kind === "patches" ? Puzzle : e.file.content.child ? Rows3 : FileCode2;
         return (
           <span className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-active text-text-muted"><Icon size={14} /></span>
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-active text-text-muted"><Icon size={14} /></span>
             <span className="truncate font-medium">{e.file.name}</span>
             {e.file.kind === "patches"
               ? e.target ? <span className="truncate text-[12px] text-text-faint">→ {e.target}</span> : <Badge tone="warning" title="No schema file for this table is loaded">target missing</Badge>
@@ -76,14 +76,14 @@ export function FileList({ entries, missing, onSelect, onNew }: { entries: FileE
     <PageFrame
       title="Schema Builder"
       description="The files that declare each table. Open one to change its fields, indexes and layout."
-      actions={<Button variant="primary" icon={<FilePlus2 size={14} />} kbd="N" onClick={onNew}>New schema or patch</Button>}
+      actions={<Button variant="primary" icon={<FilePlus2 size={14} />} kbd="N" onClick={onNew}>New</Button>}
       lead={missing && <p role="status" className="rounded-lg bg-warning-bg px-3 py-2 text-[13px] text-warning">There is no schema file called “{missing}”. It may have been renamed or deleted.</p>}
     >
       <Toolbar
         active={plugin ? 1 : 0}
         onClear={() => setF({ ...f, plugin: "" })}
         search={<SearchInput inputRef={searchRef} value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Find a file…" kbd="/" className="w-72" />}
-        pills={<FilterPills label="Show" value={f.show} onChange={(show) => setF({ ...f, show })} items={[
+        cards={<StatFilter label="Show" value={f.show} onChange={(show) => setF({ ...f, show })} items={[
           { value: "schemas", label: "Schemas", count: count("schemas") },
           { value: "patches", label: "Patches", count: count("patches") },
           { value: "pending", label: "Pending", count: count("pending"), tone: "warning" },
@@ -95,6 +95,7 @@ export function FileList({ entries, missing, onSelect, onNew }: { entries: FileE
         right={<span className="tnum">{formatNumber(rows.length)}{rows.length !== total ? ` of ${formatNumber(total)}` : ""}</span>}
       />
       <DataTable
+        compact
         label="Schema files"
         rows={rows}
         cols={cols}
@@ -102,7 +103,7 @@ export function FileList({ entries, missing, onSelect, onNew }: { entries: FileE
         onOpen={(e) => onSelect(e.key)}
         card={(e) => (
           <span className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-active text-text-muted">{e.file.readOnly ? <Lock size={15} /> : e.file.kind === "patches" ? <Puzzle size={16} /> : e.file.content.child ? <Rows3 size={16} /> : <FileCode2 size={16} />}</span>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-active text-text-muted">{e.file.readOnly ? <Lock size={15} /> : e.file.kind === "patches" ? <Puzzle size={16} /> : e.file.content.child ? <Rows3 size={16} /> : <FileCode2 size={16} />}</span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-medium">{e.file.name}</span>
               <span className="block truncate text-[12.5px] text-text-faint">{e.file.plugin}{e.file.kind === "patches" ? ` → ${e.target ?? "target missing"}` : ""} · {plural(e.file.content.fields.length, "field")}</span>

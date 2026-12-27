@@ -10,14 +10,13 @@ import { formatDateTime, plural } from "../../lib/format";
 import { copyText, useDebounced, useLocalState, usePhone } from "../../lib/hooks";
 import { POLL_MS, RUN_LABEL, RUN_TONE, inFlight, runBar, lastLine, useJobStats, whenOf } from "../../data/jobs";
 import { usePageCrumb } from "../../shell/crumbs";
-import type { Tone } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
 import { Field, Input, SearchInput, Select } from "../../ui/Inputs";
 import { Dialog, Sheet } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { DataTable, EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Status, TabsBar, Toolbar, rel, type Col, InfiniteFooter } from "../kit";
+import { DataTable, EmptyState, StatFilter, StatTiles, KV, Mono, PageFrame, Section, SheetFrame, Status, TabsBar, Toolbar, rel, type Col, type StatTile, InfiniteFooter } from "../kit";
 import { describeCron, fmtDuration, fmtUtc, nextRuns, parseCron } from "./cron";
 
 type Tab = "scheduled" | "log";
@@ -64,29 +63,14 @@ export function JobsPage() {
   const next = scheduled.map((j) => ({ j, at: nextAt(j.cron) })).filter((x) => x.at).sort((a, b) => a.at!.getTime() - b.at!.getTime())[0];
   const logCount = s ? s.counts.Queued + s.counts.Running + s.counts.success + s.counts.failed : undefined;
   const task = openTask ? scheduled.find((x) => x.task_name === openTask) : undefined;
-  const tiles: { label: string; value: React.ReactNode; sub: React.ReactNode; tone?: Tone; icon: React.ReactNode; onClick?: () => void }[] = [
+  const tiles: StatTile[] = [
     { label: "Runs, last 24 h", value: s ? s.runs_24h : "—", sub: s ? plural(s.manual_24h, "manual run") : "", icon: <History size={15} /> },
     { label: "Failed, last 24 h", value: s ? s.failed_24h : "—", sub: !s ? "" : s.latest_failed ? `Latest: ${s.latest_failed.task_name}` : "All green", tone: s && s.failed_24h ? "danger" : s ? "success" : undefined, icon: s && s.failed_24h ? <CircleX size={15} /> : <CircleCheck size={15} />, onClick: s?.latest_failed ? () => setOpenRun({ id: s.latest_failed!.id }) : undefined },
     { label: "Running now", value: s ? s.counts.Running : "—", sub: !s ? "" : s.counts.Queued ? `${s.counts.Queued} waiting for a worker` : s.counts.Running ? "Workers busy" : "Workers idle", tone: s && s.counts.Running ? "accent" : undefined, icon: <Loader2 size={15} className={s && s.counts.Running ? "animate-spin" : ""} /> },
     { label: "Next up", value: next ? rel(next.at!.toISOString()).replace(/^in /, "") : "—", sub: next?.j.task_name ?? "", icon: <CalendarClock size={15} />, onClick: next ? () => { setTab("scheduled"); setOpenTask(next.j.task_name); } : undefined },
   ];
 
-  const tilesEl = (
-    <div className={cn(phone ? "scrollbar-none -mx-4 flex gap-3 overflow-x-auto px-4" : "grid grid-cols-2 gap-3 lg:grid-cols-4")}>
-        {tiles.map((t) => {
-          const body = (
-            <>
-              <span className="flex items-center gap-1.5 text-[12.5px] text-text-muted"><span className={cn(t.tone === "danger" ? "text-danger" : t.tone === "success" ? "text-success" : t.tone === "accent" ? "text-accent-text" : "text-text-faint")}>{t.icon}</span>{t.label}</span>
-              <span className={cn("tnum text-[22px] font-semibold leading-tight", t.tone === "danger" && "text-danger")}>{t.value}</span>
-              <span className="truncate text-[12px] text-text-faint">{t.sub}</span>
-            </>
-          );
-          return t.onClick
-            ? <button key={t.label} type="button" onClick={t.onClick} className="flex min-w-0 flex-col gap-1 max-sm:w-40 max-sm:shrink-0 rounded-xl border border-border bg-surface p-3.5 text-left shadow-card transition-colors hover:border-border-strong">{body}</button>
-            : <div key={t.label} className="flex min-w-0 flex-col gap-1 max-sm:w-40 max-sm:shrink-0 rounded-xl border border-border bg-surface p-3.5 shadow-card">{body}</div>;
-        })}
-      </div>
-  );
+  const tilesEl = <StatTiles items={tiles} />;
 
   return (
     <PageFrame
@@ -242,7 +226,7 @@ function LogTab({ stats, task, onTask, onOpen, active }: { stats: ReturnType<typ
   ];
   return (
     <>
-      <Toolbar right={total === null ? undefined : <span className="tnum">{plural(total, "run")}</span>} search={<SearchInput value={q} onChange={setQ} placeholder="Task or error text…" className="w-44 sm:w-64" />} pills={<FilterPills label="Result" value={st} onChange={setSt} items={[{ value: "all", label: "All" }, { value: "failed", label: "Failed", count: c?.failed, tone: "danger" }, { value: "Running", label: "Running", count: c?.Running }, { value: "Queued", label: "Queued", count: c?.Queued }, { value: "success", label: "Succeeded", count: c?.success }, ...(c?.cancelled || st === "cancelled" ? [{ value: "cancelled" as const, label: "Cancelled", count: c?.cancelled }] : [])]} />} filters={<><Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Started by" className="!w-auto"><option value="">Schedule or manual</option><option value="Scheduler">Schedule</option><option value="Task">Manual / queued</option></Select><Select value={exec} onChange={(e) => setExec(e.target.value)} aria-label="Worker" className="!w-auto"><option value="">Any worker</option><option value="lineup">lineup</option><option value="relay">relay</option></Select>{(stats?.queues.length ?? 0) > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">Any queue</option>{stats!.queues.map((x) => <option key={x}>{x}</option>)}</Select>}{task && <button type="button" onClick={() => onTask("")} className="flex h-8 items-center gap-1.5 rounded-full border border-accent-500 bg-selected px-3 font-mono text-[12.5px]">{task}<X size={12} /></button>}</>} active={(type ? 1 : 0) + (exec ? 1 : 0) + (queue ? 1 : 0) + (task ? 1 : 0)} onClear={() => { setType(""); setExec(""); setQueue(""); onTask(""); }} />
+      <Toolbar right={total === null ? undefined : <span className="tnum">{plural(total, "run")}</span>} search={<SearchInput value={q} onChange={setQ} placeholder="Task or error text…" className="w-44 sm:w-64" />} cards={<StatFilter label="Result" value={st} onChange={setSt} items={[{ value: "all", label: "All", count: c && c.Queued + c.Running + c.success + c.failed + (c.cancelled ?? 0) }, { value: "failed", label: "Failed", count: c?.failed, tone: "danger" }, { value: "Running", label: "Running", count: c?.Running }, { value: "Queued", label: "Queued", count: c?.Queued }, { value: "success", label: "Succeeded", count: c?.success }, ...(c?.cancelled || st === "cancelled" ? [{ value: "cancelled" as const, label: "Cancelled", count: c?.cancelled }] : [])]} />} filters={<><Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Started by" className="!w-auto"><option value="">Schedule or manual</option><option value="Scheduler">Schedule</option><option value="Task">Manual / queued</option></Select><Select value={exec} onChange={(e) => setExec(e.target.value)} aria-label="Worker" className="!w-auto"><option value="">Any worker</option><option value="lineup">lineup</option><option value="relay">relay</option></Select>{(stats?.queues.length ?? 0) > 1 && <Select value={queue} onChange={(e) => setQueue(e.target.value)} aria-label="Queue" className="!w-auto"><option value="">Any queue</option>{stats!.queues.map((x) => <option key={x}>{x}</option>)}</Select>}{task && <button type="button" onClick={() => onTask("")} className="flex h-8 items-center gap-1.5 rounded-full border border-accent-500 bg-selected px-3 font-mono text-[12.5px]">{task}<X size={12} /></button>}</>} active={(type ? 1 : 0) + (exec ? 1 : 0) + (queue ? 1 : 0) + (task ? 1 : 0)} onClear={() => { setType(""); setExec(""); setQueue(""); onTask(""); }} />
       {list.isError ? (
         <EmptyState icon={<CircleAlert size={20} />} title="Could not load the execution log" action={<Button onClick={() => void list.refetch()}>Try again</Button>}>{loadError(list.error)}</EmptyState>
       ) : list.isPending ? (

@@ -98,7 +98,7 @@ export function FileExplorer({ entries, active, onSelect, onNew, onAll, autoFocu
         {groups.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-text-faint">{q ? "No file matches." : kind === "patches" ? "No patches. A patch adds fields to another plugin's table." : "No schemas."}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2 border-t border-border p-2">
-        <Button variant="primary" size="xs" icon={<FilePlus2 size={14} />} onClick={onNew}>New schema or patch</Button>
+        <Button variant="primary" size="xs" icon={<FilePlus2 size={14} />} onClick={onNew}>New</Button>
         <Button size="xs" variant="ghost" className="ml-auto" onClick={onAll}>See all files <ArrowRight size={13} /></Button>
       </div>
     </div>

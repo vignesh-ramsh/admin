@@ -35,6 +35,7 @@ import { TableExplorer } from "./TableExplorer";
 import { TableList } from "./TableList";
 import { ViewDialog } from "./ViewDialog";
 import { actionError, loadError } from "@/api/errors";
+import { sideWheel } from "../../lib/sideWheel";
 
 const ALL_ROWS = { id: "all", name: "All rows" } as const;
 
@@ -683,7 +684,7 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
           ) : (
             <>
               {/* Views */}
-              <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 pt-1.5 sm:px-4">
+              <div ref={sideWheel} className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 pt-1.5 sm:px-4">
                 {tabs.map((v) => {
                   const on = v.id === activeTab;
                   const isDefault = (viewsQuery.data?.default_id ?? ALL_ROWS.id) === v.id;
@@ -722,7 +723,7 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
                     <ColumnsMenu all={allCols} state={colState} onChange={setColState} onReset={() => setColStates((m) => { const n = { ...m }; delete n[table.table]; return n; })} openState={colsOpen} />
                   </>
                 )}
-                <div className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap", phone && !query.conditions.length && !sortLabel && !query.search && "hidden")}>
+                <div ref={sideWheel} className={cn("flex min-w-0 items-center gap-1.5", phone ? "scrollbar-none w-full flex-nowrap overflow-x-auto" : "flex-1 flex-wrap", phone && !query.conditions.length && !sortLabel && !query.search && "hidden")}>
                   {chips}
                   {!phone && addFilter}
                   {sortChip}

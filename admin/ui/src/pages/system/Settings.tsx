@@ -17,7 +17,8 @@ import { Dialog, Sheet } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Tabs";
 import { CodeBlock } from "../../ui/Code";
 import { useToast } from "../../ui/Toast";
-import { EmptyState, FilterPills, KV, Mono, PageFrame, Section, SheetFrame, Toolbar, rel } from "../kit";
+import { EmptyState, StatFilter, KV, Mono, PageFrame, Section, SheetFrame, Toolbar, rel } from "../kit";
+import { sideWheel } from "../../lib/sideWheel";
 
 export const OPEN_THEME_STUDIO = "proto:open-theme-studio";
 const GROUPS: Record<string, { label: string; hint: string }> = {
@@ -81,7 +82,7 @@ export function SettingsPage() {
   else body = (
     <>
       {waiting.length > 0 && <RestartBanner waiting={waiting} onOpen={setOpen} onShow={() => { setFilter("waiting"); setGroup("all"); setQ(""); }} />}
-      <Toolbar right={<span className="tnum">{plural(rows.length, "setting")}</span>} search={<SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Key, description or value…" kbd="/" className="w-44 sm:w-72" />} pills={<FilterPills label="Show" value={filter} onChange={setFilter} items={[{ value: "all", label: "All", count: settings.length }, { value: "changed", label: "Changed", count: settings.filter(isChanged).length, tone: "accent" }, { value: "server", label: "Server-only", count: settings.filter((s) => s.operator_only).length }, ...(restartCount > 0 ? [{ value: "restart" as const, label: "Requires Restart", count: restartCount }] : []), ...(waiting.length > 0 || filter === "waiting" ? [{ value: "waiting" as const, label: "Waiting for restart", count: waiting.length, tone: "warning" as const }] : [])]} />} filters={<Select className="md:hidden" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group"><option value="all">All groups</option>{groups.map((g) => <option key={g} value={g}>{groupLabel(g)}</option>)}</Select>} active={group !== "all" ? 1 : 0} onClear={() => setGroup("all")} />
+      <Toolbar right={<span className="tnum">{plural(rows.length, "setting")}</span>} search={<SearchInput inputRef={searchRef} value={q} onChange={setQ} placeholder="Key, description or value…" kbd="/" className="w-44 sm:w-72" />} cards={<StatFilter label="Show" value={filter} onChange={setFilter} items={[{ value: "all", label: "All", count: settings.length }, { value: "changed", label: "Changed", count: settings.filter(isChanged).length, tone: "accent" }, { value: "server", label: "Server-only", count: settings.filter((s) => s.operator_only).length }, ...(restartCount > 0 ? [{ value: "restart" as const, label: "Requires Restart", count: restartCount }] : []), ...(waiting.length > 0 || filter === "waiting" ? [{ value: "waiting" as const, label: "Waiting for restart", count: waiting.length, tone: "warning" as const }] : [])]} />} filters={<Select className="md:hidden" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group"><option value="all">All groups</option>{groups.map((g) => <option key={g} value={g}>{groupLabel(g)}</option>)}</Select>} active={group !== "all" ? 1 : 0} onClear={() => setGroup("all")} />
       <div className="flex gap-6">
         <nav aria-label="Setting groups" className="sticky top-0 hidden w-44 shrink-0 self-start md:block lg:w-48">
           {[["all", "All settings", settings.length] as const, ...groups.map((g) => [g, groupLabel(g), settings.filter((s) => groupOf(s.key) === g).length] as const)].map(([g, label, n]) => (
@@ -127,7 +128,7 @@ function Appearance() {
         </div>
         <Button size="sm" icon={<SlidersHorizontal size={14} />} onClick={() => window.dispatchEvent(new Event(OPEN_THEME_STUDIO))}>Theme studio</Button>
       </div>
-      <div role="radiogroup" aria-label="Theme" className="scrollbar-none -mx-4 flex snap-x gap-2 overflow-x-auto px-4 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 lg:grid-cols-5">
+      <div ref={sideWheel} role="radiogroup" aria-label="Theme" className="scrollbar-none -mx-4 flex snap-x gap-2 overflow-x-auto px-4 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 lg:grid-cols-5">
         {presets.map((p) => {
           const on = p.name === presetName;
           return (
