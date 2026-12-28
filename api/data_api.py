@@ -173,6 +173,7 @@ async def list_rows(
     time proportional to the matching rows, a page does not. A client that
     already knows the total sends it on the first page only."""
     schema = _schema_or_throw(table)
+    table = schema.table
     try:
         # Filter operands arrive as JSON (always strings from a form input)
         # but reach asyncpg as real query parameters — a typed column needs
@@ -232,6 +233,7 @@ async def get_row(table: str, id: str) -> dict:
 async def save_row(table: str, data: dict, identity=None) -> dict:
     _require_not_protected(table)
     schema = _schema_or_throw(table)
+    table = schema.table
     try:
         # JSON can't carry a datetime/date/Decimal — convert to what
         # asyncpg actually needs before the write. See admin._coerce.
@@ -255,6 +257,7 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
     actually selected."""
     _require_not_protected(table)
     schema = _schema_or_throw(table)
+    table = schema.table
     if not ids:
         arc.relay.throw("Ids must be a non-empty list.", code="empty_selection")
     try:
@@ -279,6 +282,7 @@ async def save_rows_bulk(table: str, ids: list[str], patch: dict, identity=None)
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def delete_row(table: str, id: str, identity=None) -> dict:
     _require_not_protected(table)
+    table = _schema_or_throw(table).table
     try:
         await arc.relay.delete(table, id)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
@@ -289,6 +293,7 @@ async def delete_row(table: str, id: str, identity=None) -> dict:
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def delete_rows(table: str, ids: list[str], identity=None) -> dict:
     _require_not_protected(table)
+    table = _schema_or_throw(table).table
     try:
         await arc.relay.delete_many(table, ids)  # type: ignore  # dynamic table by design — module docstring
     except _READ_ERRORS as exc:
@@ -312,6 +317,7 @@ async def save_rows_bulk_by_filter(
     intended safeguard, not a hard limit here."""
     _require_not_protected(table)
     schema = _schema_or_throw(table)
+    table = schema.table
     try:
         filters = coerce_filters(schema, filters)
         patch = coerce_row(schema, patch)
@@ -338,6 +344,7 @@ async def delete_rows_by_filter(table: str, filters: dict | None, search: list[s
     resolved consistently with what the UI displayed."""
     _require_not_protected(table)
     schema = _schema_or_throw(table)
+    table = schema.table
     try:
         filters = coerce_filters(schema, filters)
     except CoercionError as exc:

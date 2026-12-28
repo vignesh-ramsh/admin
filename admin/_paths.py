@@ -85,12 +85,11 @@ def schema_file_path(plugin: str, name: str, *, kind: str) -> Path:
     then executes as DDL.
 
     `kind` is "schemas" or "patches". Deliberately permissive on
-    CHARACTERS (a legitimate schema name is a human-typed display name —
-    slugify_table_name's own docstring gives "Legal Tasks" as the
-    canonical example, spaces and all) — the only thing that actually
-    enables traversal is a path separator, since Path only ever splits on
-    those; blocking `/`/`\\`/NUL closes it completely without rejecting
-    any name the Schema Builder UI would ever legitimately send. The
+    CHARACTERS (an existing file may be called "Legal Tasks"; schema_api's
+    _require_plain_name is what holds a NEW one to small letters, digits
+    and "_") — the only thing that actually enables traversal is a path
+    separator, since Path only ever splits on those; blocking `/`/`\\`/NUL
+    closes it completely. The
     resolved-path containment check below is the second, independent
     guard — the same belt-and-braces shape filer.providers.
     LocalProvider._resolve already uses for the identical class of bug."""

@@ -101,6 +101,7 @@ async def list_views(table: str, identity=None) -> dict:
     """
     caller = _caller(identity)
     schema = schema_or_throw(table)
+    table = schema.table
     rows = await _visible_rows(table, caller)
     views = [*builtin_views(schema), *(_present(r, caller) for r in rows)]
     return {"views": views, "default_id": _default_id(views)}
@@ -149,6 +150,7 @@ async def save_view(
     if scope not in _SCOPES:
         arc.relay.throw(f"Scope must be one of {list(_SCOPES)}.", status=400, code="bad_scope")
     schema = schema_or_throw(table)
+    table = schema.table
     try:
         name = clean_name(name)
         query = normalize_query(schema, query)
@@ -210,7 +212,7 @@ async def set_default_view(table: str, view_id: str | None = None, identity=None
     (is_default=true), because that is a decision about everyone's page.
     """
     caller = _caller(identity)
-    schema_or_throw(table)
+    table = schema_or_throw(table).table
     mine = await arc.relay.list(
         _TABLE,
         filters={"table": table, "scope": "personal", "owner": caller, "is_default": True},
@@ -232,7 +234,7 @@ async def set_default_view(table: str, view_id: str | None = None, identity=None
 async def reorder_views(table: str, view_ids: list[str], identity=None) -> dict:
     """Puts the caller's own views of `table` in the given order (others keep theirs)."""
     caller = _caller(identity)
-    schema_or_throw(table)
+    table = schema_or_throw(table).table
     owned = {
         str(r["id"]): r
         for r in await arc.relay.list(

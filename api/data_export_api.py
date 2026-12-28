@@ -58,6 +58,7 @@ async def start_export(
     `order_by` is list_rows' own too: up to five columns, "-" in front for
     descending. Default: by id."""
     schema = _schema_or_throw(table)
+    table = schema.table
     if not fields:
         arc.relay.throw("Fields must be a non-empty list.", code="empty_fields")
     if format not in _FORMATS:

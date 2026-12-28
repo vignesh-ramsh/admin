@@ -89,9 +89,9 @@ def test_preview_plans_an_unsaved_draft_and_lists_the_workspace(tmp_path, monkey
             assert json.loads((root / "demo" / "schemas" / "Widget.json").read_text()) == WIDGET
 
             # 2. a brand-new file that is not on disk yet
-            extra = await api.preview_schema_plan("demo", "Extra", "schemas", {"fields": [{"id": "AA01", "name": "name", "type": "STRING", "length": 20, "unique": True}]})
+            extra = await api.preview_schema_plan("demo", "extra", "schemas", {"fields": [{"id": "AA01", "name": "name", "type": "STRING", "length": 20, "unique": True}]})
             assert ("create_table", "extra") in {(o["kind"], o["table"]) for o in extra["ops"]}
-            assert not (root / "demo" / "schemas" / "Extra.json").exists()
+            assert not (root / "demo" / "schemas" / "extra.json").exists()
 
             # 3. migrate the saved file for real, then the workspace says applied
             from pgdb.model import load_schemas_dir
@@ -119,7 +119,7 @@ def test_preview_plans_an_unsaved_draft_and_lists_the_workspace(tmp_path, monkey
             unique = {"id": "AA00", "name": "code", "type": "STRING", "length": 5, "unique": True}
             with pytest.raises(Exception, match="Bad Name"):
                 await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [unique, {"id": "AA01", "name": "Bad Name", "type": "STRING"}]})
-            with pytest.raises(Exception, match="Nope"):
+            with pytest.raises(Exception, match="nope"):
                 await api.preview_schema_plan("demo", "Widget", "schemas", {"fields": [unique, {"id": "AA01", "name": "ref", "type": "REFERENCE", "target": "Nope"}]})
             with pytest.raises(Exception, match="Kind"):
                 await api.preview_schema_plan("demo", "Widget", "nonsense", WIDGET)

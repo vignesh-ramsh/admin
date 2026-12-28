@@ -28,9 +28,11 @@ import json
 import logging
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import arc
 from pgdb import migrate as psqldb_migrate
+from pgdb.fields import to_table_name
 from pgdb.model import (
     FieldError,
     SchemaError,
@@ -102,12 +104,10 @@ def _patches_on_disk() -> list:
     return out
 
 
-def _validate_targets(candidate, stem: str) -> None:
-    others = {s.source_path.stem: s for s in _schemas_on_disk()}
+def _validate_targets(candidate) -> None:
     # The candidate itself may be brand new (not yet on disk) and may
     # legitimately reference itself.
-    others[stem] = candidate
-    by_table = {s.table: s for s in others.values()}
+    others = psqldb_migrate.schemas_by_table([*_schemas_on_disk(), candidate])
 
     for f in candidate.fields:
         if f.type not in ("REFERENCE", "TABLE") or not f.target:
@@ -115,16 +115,8 @@ def _validate_targets(candidate, stem: str) -> None:
 
         target = others.get(f.target)
         if target is None:
-            hint = ""
-            if f.target in by_table:
-                # The exact mistake that caused a real outage: the physical
-                # table name looks right but never resolves.
-                hint = (
-                    f" — did you mean '{by_table[f.target].source_path.stem}'? "
-                    f"A target is the schema FILE name, not the physical table name."
-                )
             arc.relay.throw(
-                f"Field '{f.name}': target '{f.target}' does not match any schema file name{hint}.",
+                f"Field '{f.name}': target '{f.target}' does not match any table.",
                 status=400,
                 code="invalid_target",
             )
@@ -214,6 +206,18 @@ def _validate_no_name_clash(candidate, plugin: str, stem: str, *, is_patch: bool
             )
 
 
+def _require_plain_name(path: Path, schema) -> None:
+    """A NEW file is named exactly like its table: small letters, digits and "_", no spaces. (A file that is already
+    there keeps its name, whatever it is; Arc reads "Payment Entry.json" as the table payment_entry.)"""
+    if path.stem == schema.table or path.stem in _read_json_files(path.parent):
+        return
+    arc.relay.throw(
+        f"The name '{path.stem[:64]}' can't be used. Use small letters, digits and '_', with no spaces: '{schema.table}'.",
+        status=400,
+        code="invalid_name",
+    )
+
+
 def _validated_candidate(
     path: Path, content: dict, *, loader, plugin: str, is_patch: bool = False, temp_dir: Path | None = None
 ):
@@ -240,6 +244,7 @@ def _validated_candidate(
             schema = loader(tmp_path, plugin=plugin)
         except (SchemaError, FieldError) as exc:
             arc.relay.throw(str(exc), status=400, code="invalid_schema")
+        _require_plain_name(path, schema)
         # Rules that need every schema at once — see the block above. These
         # throw (4xx) rather than returning, so nothing is written on failure.
         if is_patch:
@@ -249,7 +254,7 @@ def _validated_candidate(
                 psqldb_migrate.refuse_patches_on_own_tables(_schemas_on_disk(), [schema])
             except psqldb_migrate.MigrationError as exc:
                 arc.relay.throw(str(exc), status=400, code="own_table_patch")
-        _validate_targets(schema, path.stem)
+        _validate_targets(schema)
         _validate_one_link_per_child(schema, plugin, path.stem, is_patch=is_patch)
         _validate_no_name_clash(schema, plugin, path.stem, is_patch=is_patch)
     return schema
@@ -324,12 +329,12 @@ def _fields_pointing_at(path: Path) -> list[str]:
     """`table.field` of every other schema file and patch with a REFERENCE or TABLE field that targets the schema
     file `path`. Such a target that resolves to nothing makes pgdb refuse every query at the next boot (see the
     block above), so the file may not be deleted while one exists."""
-    stem = path.stem
+    names = {to_table_name(path.stem)} | {s.table for s in _schemas_on_disk() if s.source_path == path}
     found: list[str] = []
     for other in [*_schemas_on_disk(), *_patches_on_disk()]:
         if other.source_path == path:
             continue
-        found += [f"{other.table}.{f.name}" for f in other.fields if f.type in ("REFERENCE", "TABLE") and f.target == stem]
+        found += [f"{other.table}.{f.name}" for f in other.fields if f.type in ("REFERENCE", "TABLE") and f.target in names]
     return sorted(set(found))
 
 
@@ -421,12 +426,13 @@ async def rename_schema_file(plugin: str, name: str, new_name: str, confirm: boo
             status=400,
             code="invalid_schema",
         )
+    _require_plain_name(new_path, SimpleNamespace(table=new_table))
     pointing = sorted(
         f"{decl.source_path.name} ({decl.plugin}), field '{f.name}'"
         for decl in [*_schemas_on_disk(), *_patches_on_disk()]
         if decl.source_path != old_path
         for f in decl.fields
-        if f.type in ("REFERENCE", "TABLE") and f.target in (name, current.table)
+        if f.type in ("REFERENCE", "TABLE") and f.target in (to_table_name(name), current.table)
     )
     if pointing:
         arc.relay.throw(
@@ -694,6 +700,7 @@ async def list_schema_workspace() -> dict:
     hidden = excluded_for(SCHEMA_BUILDER)
     migrated = {r["table"] for r in await arc.relay.sql('SELECT DISTINCT "table" FROM "_field_registry"')}
     files = []
+    file_names: dict[str, str] = {}  # table -> the name of the file that declares it
     for plugin in arc.admin.list_installed_plugins():
         if plugin in hidden:
             continue
@@ -720,6 +727,14 @@ async def list_schema_workspace() -> dict:
                         "read_only": kind == "schemas" and (table in PROTECTED_WRITE_TABLES or table.startswith("_audit_")),
                     }
                 )
+                if kind == "schemas":
+                    file_names[table] = stem
+    # The builder finds a target by its file name; a hand-written file may spell it another way.
+    for file in files:
+        fields = file["content"].get("fields") if isinstance(file["content"], dict) else None
+        for field in fields if isinstance(fields, list) else ():
+            if isinstance(field, dict) and isinstance(field.get("target"), str):
+                field["target"] = file_names.get(to_table_name(field["target"]), field["target"])
     return {"files": files}
 
 

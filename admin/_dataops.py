@@ -12,7 +12,8 @@ from __future__ import annotations
 import logging
 
 import arc
-from pgdb.model import SchemaError
+from pgdb.fields import to_table_name
+from pgdb.model import SchemaError, UnknownTable
 from pgdb.validation import ValidationError
 
 from admin._pagination import PaginationError
@@ -72,12 +73,13 @@ def friendly(exc: Exception):
 def schema_or_throw(table: str):
     try:
         return arc.pgdb.schema(table)
-    except SchemaError as exc:
-        _logger.warning("unknown table %r: %s", table, exc)
-        arc.relay.throw(f"Unknown table {table[:64]!r}.", status=404, code="not_found")
+    except UnknownTable as exc:
+        _logger.warning("admin refused a request: %s", exc)
+        arc.relay.throw(exc.public_message, status=exc.http_status, code=exc.http_code)
 
 
 def require_not_protected(table: str) -> None:
+    table = to_table_name(table)  # "_Users" is `_users` to every read and write, so it must be here too
     if table in PROTECTED_WRITE_TABLES:
         arc.relay.throw(
             f"'{table}' is managed through its own dedicated endpoints "

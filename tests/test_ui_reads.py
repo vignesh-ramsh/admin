@@ -115,8 +115,43 @@ def test_a_tables_schema_names_its_patches_and_who_declared_each_field(api, monk
     owner = load_schema_file(tmp_path / "schemas" / "Customer.json", plugin="crm")
     patch = load_patch_file(tmp_path / "patches" / "Customer.json", plugin="loyalty")
     merged = SimpleNamespace(**{**owner.__dict__, "fields": [*owner.fields, *patch.fields]})
-    monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda t: merged, patches=lambda: [patch]), raising=False)
+    monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda t: merged, schemas=lambda: [merged], patches=lambda: [patch]), raising=False)
     introspect = api("introspect_api")
     out = asyncio.run(introspect.get_table_schema(owner.table))
     assert {f["name"]: f["declared_by"] for f in out["fields"]} == {"code": "crm", "points": "loyalty"}
     assert out["patches"] == [{"plugin": "loyalty", "fields": ["points"], "layout": [{"break": "tab", "label": "Loyalty"}, {"field": "points"}]}]
+
+
+def test_an_unknown_table_is_a_400_that_names_only_that_table(api, monkeypatch):
+    from pgdb.model import UnknownTable
+    from relay.shapes import RelayError
+
+    def schema(table):
+        raise UnknownTable(table)
+
+    def throw(message, *, status=400, code=None, extra=None):
+        raise RelayError(message, status=status, code=code, extra=extra)
+
+    monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema), raising=False)
+    introspect = api("introspect_api")
+    monkeypatch.setattr(arc.relay, "throw", throw, raising=False)
+    with pytest.raises(RelayError) as refused:
+        asyncio.run(introspect.get_table_schema("Nope"))
+    assert (refused.value.message, refused.value.status, refused.value.code) == ('Unknown table "Nope".', 400, "schema_error")
+
+
+@pytest.mark.parametrize("name", ["_users", "_Users", " _USERS ", "_Audit_Shop", "_Job Log", "_trash"])
+def test_a_protected_table_is_refused_however_its_name_is_written(api, monkeypatch, name):
+    from relay.shapes import RelayError
+
+    def throw(message, *, status=400, code=None, extra=None):
+        raise RelayError(message, status=status, code=code, extra=extra)
+
+    api("introspect_api")
+    monkeypatch.setattr(arc.relay, "throw", throw, raising=False)
+    from admin._dataops import require_not_protected
+
+    require_not_protected("Users")  # another table: "_" is never added to a name
+    with pytest.raises(RelayError) as refused:
+        require_not_protected(name)
+    assert (refused.value.status, refused.value.code) == (409, "protected_table")

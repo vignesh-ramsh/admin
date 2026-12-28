@@ -48,6 +48,7 @@ import time
 from typing import Any, AsyncIterator, Final
 
 import arc
+from pgdb.migrate import schemas_by_table
 
 from admin._coerce import CoercionError, coerce_value
 from admin._dataops import require_not_protected
@@ -131,11 +132,11 @@ async def _resolve_references(
             if value not in (None, ""):
                 distinct_by_field[field_name].add(str(value))
 
-    schemas_by_stem = {s.source_path.stem: s for s in arc.pgdb.schemas()}
+    schemas_by_target = schemas_by_table(arc.pgdb.schemas())
     valid_by_field: dict[str, set[str]] = {}
     for field_name in reference_fields:
         field = columns_by_name[field_name]
-        target_schema = schemas_by_stem.get(field.target)
+        target_schema = schemas_by_target.get(field.target)
         lookup_column = field.target_field or "id"
         distinct = distinct_by_field[field_name]
         valid: set[str] = set()

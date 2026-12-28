@@ -5,7 +5,7 @@
     {"id": "AA01", "name": "table", "type": "STRING", "length": 255, "required": true},
     {"id": "AA02", "name": "direction", "type": "SELECT", "required": true, "options": ["Import", "Export"]},
     {"id": "AA03", "name": "status", "type": "SELECT", "required": true, "options": ["Queued", "PendingReview", "Running", "Completed", "CompletedWithErrors", "Failed"]},
-    {"id": "AA04", "name": "file", "type": "REFERENCE", "target": "FilerFile"},
+    {"id": "AA04", "name": "file", "type": "REFERENCE", "target": "filerfile"},
     {"id": "AA05", "name": "settings", "type": "JSON", "required": true},
     {"id": "AA06", "name": "stats", "type": "JSON"},
     {"id": "AA07", "name": "created_by", "type": "STRING", "length": 255},

@@ -12,7 +12,7 @@ import { physicalName } from "../lib/fieldTypes";
 export interface SchemaFile {
   plugin: string;
   kind: "schemas" | "patches";
-  /** File stem: "Employee". For a patch, the stem of the table it patches. */
+  /** The file's name without .json: "employee". For a patch, the table it patches. */
   name: string;
   content: SchemaFileContent;
   /** false = written to disk but never migrated (for a patch: its base table is not migrated). */

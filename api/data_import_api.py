@@ -76,6 +76,7 @@ async def start_import(
     docstring for the full state machine."""
     _require_not_protected(table)
     schema = _schema_or_throw(table)
+    table = schema.table
     if on_error not in _ON_ERROR_VALUES:
         arc.relay.throw(f"on_error must be one of {sorted(_ON_ERROR_VALUES)}.", code="bad_on_error")
     if import_type not in _IMPORT_TYPES:

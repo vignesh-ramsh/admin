@@ -4,6 +4,7 @@ import { ArrowRight, ChevronDown, FileCode2, FilePlus2, Lock, Puzzle, Rows3, Tab
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { physicalName } from "../../lib/fieldTypes";
+import { finalTableName, tableNameError, typedTableName } from "../../lib/tableName";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
 import { Button } from "../../ui/Button";
 import { Field, Input, SearchInput, Select, Switch } from "../../ui/Inputs";
@@ -132,14 +133,6 @@ function startingFields(tpl: (typeof TEMPLATES)[number], kind: TableKind): Schem
   return kind === "system" ? [fld(0, "id", "UUID", { primary_key: true }), ...fields] : fields;
 }
 
-/** "leave policy" → "LeavePolicy". A system table may start with "_": "_my settings" → "_my_settings". */
-function fileStem(raw: string, kind: TableKind): string {
-  const words = raw.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  if (!words.length) return "";
-  if (kind === "system" && raw.trim().startsWith("_")) return "_" + words.map((w) => w.toLowerCase()).join("_");
-  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join("");
-}
-
 export function NewFileDialog({ files, plugins, defaultPlugin, onClose, onCreate }: { files: SchemaFile[]; /** Plugins a file can be created for. */ plugins: string[]; defaultPlugin: string; onClose: () => void; onCreate: (f: SchemaFile) => void }) {
   const [what, setWhat] = useState<"schemas" | "patches">("schemas");
   const [name, setName] = useState("");
@@ -153,12 +146,11 @@ export function NewFileDialog({ files, plugins, defaultPlugin, onClose, onCreate
 
   const templates = TEMPLATES.filter((t) => !t.kinds || t.kinds.includes(kind));
   const tpl = templates.find((t) => t.id === tplId) ?? templates[0];
-  const stem = fileStem(name, kind);
-  const table = stem.startsWith("_") ? stem : physicalName(stem);
-  const taken = files.find((f) => f.kind === "schemas" && (f.name === stem || tableName(f) === table));
+  const stem = finalTableName(name, kind === "system");
+  const taken = files.find((f) => f.kind === "schemas" && (f.name === stem || tableName(f) === stem));
   const error =
     what === "schemas"
-      ? !stem ? null : !/^_?[A-Za-z]/.test(stem) ? "Start with a letter." : taken ? `${taken.name} already exists in ${taken.plugin}.` : null
+      ? tableNameError(stem) ?? (taken ? `${taken.name} already exists in ${taken.plugin}.` : null)
       : files.some((f) => f.kind === "patches" && f.plugin === plugin && f.name === tgt) ? `${plugin} already patches ${tgt}.` : null;
   const ok = what === "schemas" ? !!stem && !!plugin && !error : !!tgt && !!plugin && !error;
 
@@ -194,9 +186,9 @@ export function NewFileDialog({ files, plugins, defaultPlugin, onClose, onCreate
               label="Name"
               htmlFor="nf-name"
               error={error}
-              hint={stem && !error ? <span className="break-all font-mono text-[12px]">{plugin}/schemas/{stem}.json → table {plugin}.{table}</span> : kind === "system" ? "Like _settings. Words are joined with _." : "Like LeavePolicy. Spaces are fine: Leave policy works too."}
+              hint={stem && !error ? <span className="break-all font-mono text-[12px]">{plugin}/schemas/{stem}.json → table {stem}</span> : kind === "system" ? "Like _settings. Small letters, digits and _ only." : "Like leave_policy. Small letters, digits and _ only."}
             >
-              <Input id="nf-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "system" ? "_settings" : "LeavePolicy"} invalid={!!error} autoComplete="off" spellCheck={false} />
+              <Input id="nf-name" autoFocus value={typedTableName(name, kind === "system")} onChange={(e) => setName(typedTableName(e.target.value, true))} placeholder={kind === "system" ? "_settings" : "leave_policy"} autoCapitalize="none" invalid={!!error} autoComplete="off" spellCheck={false} />
             </Field>
           ) : (
             <Field label="Table to add fields to" htmlFor="nf-target" error={error}>

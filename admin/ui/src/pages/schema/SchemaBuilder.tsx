@@ -37,6 +37,7 @@ import { Confirm } from "../kit";
 import { PatchedFields, PatchesPanel, patchesOn } from "./Patches";
 import { actionError, loadError } from "@/api/errors";
 import { sideWheel } from "../../lib/sideWheel";
+import { finalTableName, tableNameError, typedTableName } from "../../lib/tableName";
 
 /* Drafts live in localStorage per file, so a half-finished schema
    survives a reload, a page switch, or a closed laptop. Nothing is written to
@@ -985,8 +986,11 @@ function ReadOnlyNote() {
 function RenameDialog({ file, saved, dirty, world, onClose, onRename }: { file: SchemaFile; saved: SchemaFile | null; dirty: boolean; world: SchemaFile[]; onClose: () => void; onRename: (to: string) => Promise<void> }) {
   const [v, setV] = useState(file.name);
   const [busy, setBusy] = useState(false);
-  const to = v.replace(/[^A-Za-z0-9]/g, "").replace(/^[a-z]/, (ch) => ch.toUpperCase());
-  const taken = to !== file.name && world.some((f) => f.kind === "schemas" && f.name === to);
+  const system = !!file.content.system;
+  const to = finalTableName(v, system);
+  const same = to === tableName(file);
+  const taken = !same && world.some((f) => f.kind === "schemas" && (f.name === to || tableName(f) === to));
+  const error = tableNameError(to) ?? (taken ? `${to} already exists.` : null);
   // The server refuses a rename while anything still points at the table; a patch is filed under its table's name, so it would be left behind.
   const refs = world.filter((f) => f.name !== file.name || f.kind === "patches").flatMap((f) => f.content.fields.filter((x) => x.target === file.name).map((x) => `${f.name}.${x.name}`));
   const patches = world.filter((f) => f.kind === "patches" && f.name === file.name);
@@ -996,7 +1000,7 @@ function RenameDialog({ file, saved, dirty, world, onClose, onRename }: { file: 
     : refs.length ? "Change the fields that point at it first."
     : patches.length ? "Delete or move the patches on it first: a patch is filed under its table's name."
     : null;
-  const ok = !!to && /^[A-Z]/.test(to) && to !== file.name && !taken && !blocker && !busy;
+  const ok = !!to && !same && !error && !blocker && !busy;
   const submit = async () => {
     if (!ok) return;
     setBusy(true);
@@ -1008,12 +1012,12 @@ function RenameDialog({ file, saved, dirty, world, onClose, onRename }: { file: 
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ok} onClick={() => void submit()}>Rename</Button></>}>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {blocker && <p className="rounded-lg bg-warning-bg px-3 py-2 text-[12.5px] text-warning">{blocker}</p>}
-        <Field label="New name" htmlFor="rn" error={taken ? `${to} already exists.` : null}>
-          <Input id="rn" autoFocus value={v} onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} invalid={taken} spellCheck={false} />
+        <Field label="New name" htmlFor="rn" error={error} hint="Small letters, digits and _ only.">
+          <Input id="rn" autoFocus value={v} onChange={(e) => setV(typedTableName(e.target.value, system))} onFocus={(e) => e.target.select()} invalid={!!error} autoCapitalize="none" autoComplete="off" spellCheck={false} />
         </Field>
         {refs.length > 0 && <p className="text-[12.5px] text-text-muted">Still pointing at it: {refs.map((r) => <code key={r} className="mx-0.5 rounded bg-active px-1 font-mono">{r}</code>)}</p>}
-        {to && to !== file.name && !taken && !blocker && (
-          <p className="rounded-lg bg-sunken px-3 py-2.5 font-mono text-[12.5px] text-text-muted">{tableName(file)} <ArrowRight size={11} className="inline" /> {tableName({ kind: "schemas", name: to })}<span className="font-sans"> · the rows move with it</span></p>
+        {to && !same && !error && !blocker && (
+          <p className="rounded-lg bg-sunken px-3 py-2.5 font-mono text-[12.5px] text-text-muted">{tableName(file)} <ArrowRight size={11} className="inline" /> {to}<span className="font-sans"> · the rows move with it</span></p>
         )}
       </form>
     </Dialog>
