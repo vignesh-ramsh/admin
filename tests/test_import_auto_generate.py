@@ -57,3 +57,10 @@ def test_other_required_fields_are_still_refused_next_to_an_auto_generated_one(b
     columns = _columns(tmp_path, {"auto_generate": True})
     row, error = _run(build_row, columns, {"code": "", "ref": ""}, "insert")
     assert row is None and error == "'code': required and empty in the source file"
+
+
+@pytest.mark.parametrize("import_type", ["insert", "upsert"])
+def test_an_empty_required_cell_with_a_default_is_left_out_so_the_default_fills_it(build_row, tmp_path, import_type):
+    columns = _columns(tmp_path, {"default": "6f1c2d3e-0000-4000-8000-000000000000"})
+    row, error = _run(build_row, columns, {"code": "A1", "ref": ""}, import_type)
+    assert error is None and row == {"code": "A1"}
