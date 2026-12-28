@@ -91,7 +91,7 @@ async def preview_schema_impact(table: str, content: dict, patch_removed: list[s
 
     for field_id in plan.duplicate_fields:
         total_sql, example_sql = duplicates_sql(table_name, [plan.names[field_id]])
-        entry(field_id)["duplicates"] = int(await arc.relay.sql_val(total_sql))
+        entry(field_id)["duplicates"] = int((await arc.relay.sql(total_sql))[0]["total"])
         if fields[field_id]["duplicates"]:
             entry(field_id).setdefault("examples", {})["duplicates"] = [r["v"] for r in await arc.relay.sql(example_sql)]
 
@@ -107,7 +107,7 @@ async def preview_schema_impact(table: str, content: dict, patch_removed: list[s
 
     for key, columns in plan.groups.items():
         total_sql, example_sql = duplicates_sql(table_name, columns)
-        duplicates = int(await arc.relay.sql_val(total_sql))
+        duplicates = int((await arc.relay.sql(total_sql))[0]["total"])
         result["unique_together"][key] = {
             "duplicates": duplicates,
             "examples": [r["v"] for r in await arc.relay.sql(example_sql)] if duplicates else [],

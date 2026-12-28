@@ -52,9 +52,6 @@ def test_file_list_counts_links_and_usage(monkeypatch):
         async def sql(query, *args):
             return [dict(r) for r in await conn.fetch(query, *args)]
 
-        async def sql_val(query, *args):
-            return await conn.fetchval(query, *args)
-
         async def get(table, where, fields):
             row = await conn.fetchrow('SELECT * FROM "filerfile" WHERE file_id = $1', where["file_id"])
             return dict(row) if row else None
@@ -66,7 +63,7 @@ def test_file_list_counts_links_and_usage(monkeypatch):
             return f"/files/{file_id}?sig=x"
 
         relay = SimpleNamespace(
-            throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_val=sql_val, get=get,
+            throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, get=get,
             all_columns=lambda table: [f.name for f in schema.all_fields()],
         )
         owner_fields = [SimpleNamespace(name="avatar", type="FILE"), SimpleNamespace(name="docs", type="MULTIFILE"), SimpleNamespace(name="name", type="STRING")]

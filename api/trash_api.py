@@ -135,7 +135,7 @@ async def list_trash_rows(
     where, params = _trash_where(table, q, deleted_after, deleted_before, drop_type)
 
     count_where = f"WHERE {' AND '.join(where)}"
-    total = await arc.relay.sql_val(f"SELECT count(*) FROM _trash {count_where}", *params)
+    total = (await arc.relay.sql(f"SELECT count(*) AS total FROM _trash {count_where}", *params))[0]["total"]
 
     if after is not None:
         try:
@@ -174,7 +174,7 @@ async def list_trash_rows(
 async def get_trash_row(trash_id: str) -> dict:
     """One entry with its snapshot. A Column entry's snapshot is an array of {"_row_id", <column>} objects;
     only its first COLUMN_SAMPLE come back (sliced in the database), with `column` and `value_count`."""
-    row = await arc.relay.sql_one(
+    rows = await arc.relay.sql(
         'SELECT id, "table", drop_type, deleted_by, deleted_at, '
         "CASE WHEN drop_type = 'Column' AND jsonb_typeof(snapshot) = 'array' "
         f"THEN jsonb_path_query_array(snapshot, '$[0 to {COLUMN_SAMPLE - 1}]') ELSE snapshot END AS snapshot, "
@@ -182,6 +182,7 @@ async def get_trash_row(trash_id: str) -> dict:
         "FROM _trash WHERE id = $1",
         trash_id,
     )
+    row = rows[0] if rows else None
     if row is None:
         arc.relay.throw("Trash entry not found.", status=404, code="not_found")
     snapshot = row["snapshot"]
@@ -239,9 +240,10 @@ async def _restore_entry(trash_row: dict, identity) -> dict:
 
 @arc.relay.whitelist(methods=["POST"], roles=["Superuser"])
 async def restore_trash_row(trash_id: str, identity=None) -> dict:
-    trash_row = await arc.relay.sql_one(
+    rows = await arc.relay.sql(
         'SELECT id, "table", drop_type, snapshot FROM _trash WHERE id = $1', trash_id
     )
+    trash_row = rows[0] if rows else None
     if trash_row is None:
         arc.relay.throw("Trash entry not found.", status=404, code="not_found")
     return await _restore_entry(trash_row, identity)

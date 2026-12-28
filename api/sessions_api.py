@@ -54,7 +54,7 @@ async def count_sessions_by_state() -> dict:
     """{"counts": {active, online, expired, revoked: n}} across every session — the filter pills' numbers.
     `online` is a subset of `active`. One scan, each count a FILTER over it."""
     now = arc.tz.utcnow()
-    row = await arc.relay.sql_one(
+    rows = await arc.relay.sql(
         "SELECT "
         "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > $1) AS active, "
         "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > $1 AND last_seen_at >= $2) AS online, "
@@ -64,6 +64,7 @@ async def count_sessions_by_state() -> dict:
         now,
         arc.tz.ago(minutes=ONLINE_MINUTES),
     )
+    row = rows[0]
     return {"counts": {key: row[key] for key in ("active", "online", "expired", "revoked")}}
 
 

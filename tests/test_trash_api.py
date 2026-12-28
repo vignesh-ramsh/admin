@@ -46,18 +46,11 @@ def test_trash_reads_and_restore(monkeypatch):
         async def sql(query, *args):
             return [dict(r) for r in await conn.fetch(query, *args)]
 
-        async def sql_one(query, *args):
-            row = await conn.fetchrow(query, *args)
-            return dict(row) if row else None
-
-        async def sql_val(query, *args):
-            return await conn.fetchval(query, *args)
-
         def schema(table):
             if table not in ("t_dept", "t_emp"):
                 raise SchemaError(f"unknown table {table}")
 
-        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, sql_one=sql_one, sql_val=sql_val, actor=lambda: "boss")
+        relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, actor=lambda: "boss")
         monkeypatch.setattr(arc, "relay", relay, raising=False)
         monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema, acquire=acquire), raising=False)
         monkeypatch.setattr(arc, "settings", SimpleNamespace(get=lambda key: 45), raising=False)

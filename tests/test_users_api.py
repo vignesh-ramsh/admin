@@ -56,9 +56,6 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
         async def sql(query, *args):
             return [dict(r) for r in await conn.fetch(query, *args)]
 
-        async def sql_val(query, *args):
-            return await conn.fetchval(query, *args)
-
         async def get(table, where, fields=None):
             where = where if isinstance(where, dict) else {"id": where}
             clause = " AND ".join(f'"{k}" = ${i}' for i, k in enumerate(where, 1))
@@ -85,7 +82,6 @@ def test_users_roles_and_keys_reads_and_guards(monkeypatch):
             QueryError=Exception,
             whitelist=lambda **kw: (lambda f: f),
             sql=sql,
-            sql_val=sql_val,
             get=get,
             save=save,
             all_columns=lambda table: [f.name for f in schemas[table].all_fields()],

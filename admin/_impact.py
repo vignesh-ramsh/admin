@@ -200,7 +200,7 @@ def duplicates_sql(table: str, columns: list[str]) -> tuple[str, str]:
     cols = ", ".join(_quote(c) for c in columns)
     present = " AND ".join(f"{_quote(c)} IS NOT NULL AND {_quote(c)}::text <> ''" for c in columns)
     grouped = f"SELECT {cols}, count(*) AS n FROM {_quote(table)} WHERE {present} GROUP BY {cols} HAVING count(*) > 1"
-    total = f"SELECT coalesce(sum(n), 0) FROM ({grouped}) AS d"
+    total = f"SELECT coalesce(sum(n), 0) AS total FROM ({grouped}) AS d"
     label = " || ' / ' || ".join(f"{_quote(c)}::text" for c in columns)
     examples = f"SELECT {label} AS v FROM ({grouped}) AS d ORDER BY n DESC LIMIT {MAX_EXAMPLES}"
     return total, examples

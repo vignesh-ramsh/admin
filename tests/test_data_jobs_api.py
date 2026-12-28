@@ -169,15 +169,12 @@ def test_the_real_job_schema_and_real_pagination_accept_the_page_query(monkeypat
 
     async def sql(query, *args):
         sent.append(query)
-        return []
-
-    async def sql_val(query, *args):
-        return 0
+        return [{"total": 0}] if "AS total" in query else []
 
     async def relay_list(*a, **k):
         return []
 
-    module = _load(monkeypatch, list=relay_list, sql=sql, sql_val=sql_val)
+    module = _load(monkeypatch, list=relay_list, sql=sql)
     monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda table: schema, ref_columns=lambda: {}), raising=False)
     monkeypatch.setattr(module, "arc", arc)
     monkeypatch.setattr(arc.relay, "all_columns", lambda table: [f.name for f in schema.all_fields()], raising=False)

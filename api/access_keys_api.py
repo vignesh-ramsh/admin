@@ -53,7 +53,7 @@ async def count_keys_by_state() -> dict:
     """{"counts": {active, expiring, expired, revoked: n}} across every key — the filter pills' numbers.
     As with `state`, `active` includes the `expiring` ones (a subset of it); expired and revoked are apart."""
     now = arc.tz.utcnow()
-    row = await arc.relay.sql_one(
+    rows = await arc.relay.sql(
         "SELECT "
         "count(*) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)) AS active, "
         "count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > $1 AND expires_at <= $2) AS expiring, "
@@ -63,6 +63,7 @@ async def count_keys_by_state() -> dict:
         now,
         arc.tz.add(days=EXPIRING_DAYS),
     )
+    row = rows[0]
     return {"counts": {key: row[key] for key in ("active", "expiring", "expired", "revoked")}}
 
 

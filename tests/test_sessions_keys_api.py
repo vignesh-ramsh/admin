@@ -52,13 +52,6 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
         async def sql(query, *args):
             return [dict(r) for r in await conn.fetch(query, *args)]
 
-        async def sql_one(query, *args):
-            row = await conn.fetchrow(query, *args)
-            return dict(row) if row else None
-
-        async def sql_val(query, *args):
-            return await conn.fetchval(query, *args)
-
         async def get(table, where, fields=None):
             clause = " AND ".join(f'"{k}" = ${i}' for i, k in enumerate(where, 1))
             row = await conn.fetchrow(f'SELECT * FROM "{table}" WHERE {clause}', *where.values())
@@ -77,7 +70,7 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
 
         relay = SimpleNamespace(
             throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f),
-            sql=sql, sql_one=sql_one, sql_val=sql_val, get=get, save=save,
+            sql=sql, get=get, save=save,
             all_columns=lambda table: [f.name for f in schemas[table].all_fields()],
         )
         monkeypatch.setattr(arc, "relay", relay, raising=False)

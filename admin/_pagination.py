@@ -252,7 +252,8 @@ async def sorted_ids(
         clauses.append(_renumber(extra_where, len(params)))
         params = [*params, *extra_params]
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    return await arc.relay.sql_val(f'SELECT array_agg("{pk}" ORDER BY {_order_sql(sorts, pk)}) FROM "{table}" {where}', *params) or []
+    rows = await arc.relay.sql(f'SELECT array_agg("{pk}" ORDER BY {_order_sql(sorts, pk)}) AS ids FROM "{table}" {where}', *params)
+    return rows[0]["ids"] or []
 
 
 #: How many matching rows a capped count looks at before it stops (see cursor_page's `count_cap`).
@@ -352,12 +353,13 @@ async def cursor_page(
         count_where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         if count_cap is not None:
             # an int interpolated, never a parameter of the caller's
-            total = await arc.relay.sql_val(
-                f'SELECT count(*) FROM (SELECT 1 FROM "{table}" {count_where} LIMIT {int(count_cap) + 1}) AS capped',
+            counted = await arc.relay.sql(
+                f'SELECT count(*) AS total FROM (SELECT 1 FROM "{table}" {count_where} LIMIT {int(count_cap) + 1}) AS capped',
                 *params,
             )
         else:
-            total = await arc.relay.sql_val(f'SELECT count(*) FROM "{table}" {count_where}', *params)
+            counted = await arc.relay.sql(f'SELECT count(*) AS total FROM "{table}" {count_where}', *params)
+        total = counted[0]["total"]
 
     page_clauses = list(clauses)
     page_params = list(params)

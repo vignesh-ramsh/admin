@@ -59,20 +59,13 @@ def test_scheduled_runs_stats_and_log(monkeypatch):
         async def sql(query, *args):
             return [dict(r) for r in await conn.fetch(query, *args)]
 
-        async def sql_one(query, *args):
-            row = await conn.fetchrow(query, *args)
-            return dict(row) if row else None
-
-        async def sql_val(query, *args):
-            return await conn.fetchval(query, *args)
-
         async def list_(table, *, fields, filters, limit):
             row = await conn.fetchrow('SELECT * FROM "_job_log" WHERE id = $1::uuid', filters["id"])
             return [dict(row)] if row else []
 
         relay = SimpleNamespace(
             throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f),
-            sql=sql, sql_one=sql_one, sql_val=sql_val, list=list_,
+            sql=sql, list=list_,
             all_columns=lambda table: [f.name for f in schema.all_fields()],
         )
         lineup = SimpleNamespace(scheduled_tasks=lambda: [

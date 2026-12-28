@@ -73,10 +73,7 @@ def _audit_table(plugin: str) -> str:
 
 
 async def _table_exists(table: str) -> bool:
-    row = await arc.relay.sql_one(
-        "SELECT 1 FROM information_schema.tables WHERE table_name = $1", table
-    )
-    return row is not None
+    return bool(await arc.relay.sql("SELECT 1 FROM information_schema.tables WHERE table_name = $1", table))
 
 
 @arc.relay.whitelist(methods=["GET", "QUERY", "POST"], roles=["Superuser"])
@@ -144,7 +141,7 @@ async def list_audit_entries(
         where.append(f"row_id = ${len(params)}")
 
     count_where = f"WHERE {' AND '.join(where)}" if where else ""
-    total = await arc.relay.sql_val(f'SELECT count(*) FROM "{audit_table}" {count_where}', *params)
+    total = (await arc.relay.sql(f'SELECT count(*) AS total FROM "{audit_table}" {count_where}', *params))[0]["total"]
 
     if after is not None:
         try:

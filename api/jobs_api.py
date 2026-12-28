@@ -78,7 +78,7 @@ async def get_job_stats() -> dict:
       latest_failed     {id, task_name} of the newest failed run in the last 24 hours, or null
       queues            every queue name the log has seen"""
     since = arc.tz.ago(hours=24)
-    row = await arc.relay.sql_one(
+    counted = await arc.relay.sql(
         "SELECT "
         "count(*) FILTER (WHERE status = 'Queued') AS queued, "
         "count(*) FILTER (WHERE status = 'Running') AS running, "
@@ -91,10 +91,12 @@ async def get_job_stats() -> dict:
         'FROM "_job_log"',
         since,
     )
-    latest = await arc.relay.sql_one(
+    row = counted[0]
+    failed = await arc.relay.sql(
         f"SELECT id, task_name FROM \"_job_log\" WHERE status = 'failed' AND {_WHEN} >= $1 ORDER BY {_WHEN} DESC, id DESC LIMIT 1",
         since,
     )
+    latest = failed[0] if failed else None
     queues = await arc.relay.sql('SELECT DISTINCT queue FROM "_job_log" WHERE queue IS NOT NULL ORDER BY queue')
     return {
         "counts": {key: row[key.lower()] for key in ("Queued", "Running", "success", "failed", "cancelled")},
@@ -124,11 +126,12 @@ async def run_failed_job(task_name: str) -> dict:
         arc.relay.throw("Scheduled task not found.", status=404, code="not_found")
     # Held until the new run is saved, so that a second click finds it
     async with arc.relay.lock(f"admin:run-job:{task_name}"):
-        latest = await arc.relay.sql_one(
+        runs = await arc.relay.sql(
             'SELECT status FROM "_job_log" WHERE task_name = $1 '
             f"ORDER BY status IN ('Queued', 'Running') DESC, {_WHEN} DESC, id DESC LIMIT 1",
             task_name,
         )
+        latest = runs[0] if runs else None
         if latest and latest["status"] in ("Queued", "Running"):
             arc.relay.throw("This task is already running or waiting for a worker.", status=409, code="in_progress")
         if not latest or latest["status"] != "failed":
