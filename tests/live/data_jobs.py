@@ -412,6 +412,23 @@ async def write_stage(check):
     check("numbers in an Excel file go into text columns as text", got == wanted, got)
 
 
+async def protected(check):
+    """An export shows no more than the Data Browser does."""
+    await arc.relay.save("_users", {"username": "hashed", "email": "hashed@example.com", "password_hash": "$argon2id$secret", "status": "Active", "has_roles": []})
+    for format in ("csv", "xlsx"):
+        job = await arc.relay.call("admin.start_export", table="_users", fields=["username", "password_hash"], format=format)
+        state = await job_until(job["id"], *ENDED)
+        _, content = await arc.filer.read_file((await arc.relay.get("filerfile", state["file"], ["file_id"]))["file_id"])
+        if format == "xlsx":
+            import openpyxl
+
+            sheet = openpyxl.load_workbook(io.BytesIO(content)).active
+            rows = [list(row) for row in sheet.iter_rows(values_only=True)]
+        else:
+            rows = list(csv.reader(io.StringIO(content.decode())))
+        check(f"a password hash is hidden in an export ({format})", ["hashed", "(hidden)"] in rows and "argon2" not in str(rows), rows)
+
+
 async def main(check):
     _call_context.set(CallContext(actor="live-tests"))  # a named user: every write says who made it
     with lineup_worker():
@@ -419,6 +436,7 @@ async def main(check):
         await imports_by_link(check)
         await exports(check)
         await exports_in_order(check)
+        await protected(check)
         await cut_short(check)
     await write_stage(check)
 

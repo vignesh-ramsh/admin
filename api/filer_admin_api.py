@@ -294,7 +294,7 @@ async def get_filer_file_url(file_id: str) -> dict:
     if row["status"] not in ("clean", "skipped"):
         why = {
             "pending": "It is still being scanned.",
-            "infected": "The scanner flagged it, so it is never served.",
+            "infected": "The scanner found a virus, so its content was deleted.",
             "deleted": "It was deleted.",
         }.get(row["status"], "It is not ready yet.")
         arc.relay.throw(f"This file can't be opened. {why}.", status=409, code="not_servable")

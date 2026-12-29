@@ -74,7 +74,8 @@ def test_session_and_key_lists_counts_and_owners(monkeypatch):
             all_columns=lambda table: [f.name for f in schemas[table].all_fields()],
         )
         monkeypatch.setattr(arc, "relay", relay, raising=False)
-        monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda table: schemas[table], ref_columns=lambda: {}), raising=False)
+        owners = {(table, "user"): SimpleNamespace(sql_type="UUID") for table in ("_sessions", "_access_keys")}  # pgdb knows every link
+        monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=lambda table: schemas[table], ref_columns=lambda: owners), raising=False)
         monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
         monkeypatch.setattr(arc, "authn", SimpleNamespace(invalidate_session_cache=invalidate_session_cache), raising=False)
         sessions, keys = _load("sessions_api"), _load("access_keys_api")

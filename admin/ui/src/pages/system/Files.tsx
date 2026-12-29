@@ -110,7 +110,7 @@ function FilesTab() {
       {infected > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-danger/40 bg-danger-bg px-4 py-3 text-[13px] text-danger">
           <ShieldX size={16} className="shrink-0" />
-          <span className="flex-1"><strong>{plural(infected, "file")} failed the antivirus scan</strong> and {infected === 1 ? "isn't" : "aren't"} served to anyone. Delete {infected === 1 ? "it" : "them"} unless you know it is a false alarm.</span>
+          <span className="flex-1"><strong>{plural(infected, "file")} failed the antivirus scan</strong> and {infected === 1 ? "isn't" : "aren't"} served to anyone: the content was deleted. Whoever sent {infected === 1 ? "it" : "them"} still has the original.</span>
           <Button size="xs" variant="secondary" onClick={() => setStatus("infected")}>Show {infected === 1 ? "it" : "them"}</Button>
         </div>
       )}
@@ -237,7 +237,7 @@ function FileSheet({ f, onClose }: { f: FilerFileRow; onClose: () => void }) {
               </span>
             )}
         </div>
-        {f.status === "infected" && <p className="flex items-start gap-2 rounded-lg bg-danger-bg px-3 py-2 text-[12.5px] text-danger"><ShieldX size={14} className="mt-0.5 shrink-0" /> The scanner flagged it. It's never served, not even to admins.</p>}
+        {f.status === "infected" && <p className="flex items-start gap-2 rounded-lg bg-danger-bg px-3 py-2 text-[12.5px] text-danger"><ShieldX size={14} className="mt-0.5 shrink-0" /> The scanner found a virus, so its content was deleted. Only this record is left.</p>}
         {f.status === "pending" && <p className="flex items-start gap-2 rounded-lg bg-sunken px-3 py-2 text-[12.5px] text-text-muted"><Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" /> Waiting for the scanner. It can be opened once it is clean.</p>}
         <Section title={usage.data ? `Used in · ${used.length}${usage.data.more ? "+" : ""}` : "Used in"} description={usage.data && !used.length ? "No row points at this file. Deleting it breaks nothing." : undefined}>
           {usage.isPending && <p className="flex items-center gap-2 text-[13px] text-text-faint"><Loader2 size={13} className="animate-spin" /> Looking…</p>}

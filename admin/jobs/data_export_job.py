@@ -25,6 +25,7 @@ import arc
 
 from admin._coerce import coerce_filters
 from admin._pagination import cursor_page, parse_order_by, sorted_ids
+from admin._security import redact_row
 
 logger = logging.getLogger("admin.jobs.data_export")
 
@@ -188,6 +189,7 @@ async def _run_export_job(job_id: str) -> None:
                 rows_total = total
                 await arc.relay.save(JOB_TABLE, {"id": job_id, "stats": {"total": rows_total, "processed": 0}}, new_transaction=True)
             for row in page_rows:
+                row = redact_row(row)  # as on the screen: a password hash never leaves
                 values = [row.get(f) for f in fields]
                 if writer is not None:
                     writer.writerow(["" if v is None else _safe_cell(v) for v in values])

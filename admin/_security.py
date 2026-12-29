@@ -37,7 +37,7 @@ ACCESS_KEY_PREFIX_LEN = 12
 
 # Hash/secret material that must never leave ANY admin endpoint — one shared
 # set, applied by both the audit history (audit_api) and the generic Data
-# Browser's read path (data_api). Redacted before a response is built, not a
+# Browser's read path (data_api, and its export). Redacted before a response is built, not a
 # display-layer concern: password_hash is offline-crackable, and the token/
 # key hashes are verification material with no business meaning to show.
 REDACTED_FIELDS = frozenset({"password_hash", "key_hash", "token_hash"})
