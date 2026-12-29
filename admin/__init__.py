@@ -47,6 +47,9 @@ CAPABILITY = "admin"
 # changes needed anywhere else.
 UI_PREFIX = "admin"
 
+#: The project's own guide (arc-guide/site, made by arc-guide/build.py), served to Superusers only.
+GUIDE_PREFIX = "docs"
+
 
 class AdminProvider:
     """Deliberately thin — almost all of admin's actual logic lives in its
@@ -75,6 +78,22 @@ class AdminProvider:
 
     async def health(self) -> dict:
         return {"ok": True, "checks": [{"label": "API", "status": "ok", "detail": "Serving requests"}]}
+
+
+def _mount_guide(kernel: Any, gateway: Any) -> None:
+    """Serve the project's guide at /docs, if the project has one. A rebuild is picked up without a restart;
+    only the first build needs one, as the folder is looked for at boot."""
+    if kernel.project_root is None:
+        return
+    guide = Path(kernel.project_root) / "arc-guide"
+    if (guide / "site" / "index.html").is_file():
+        gateway.mount_spa(guide / "site", prefix=GUIDE_PREFIX, trailing_slash=True)
+        gateway.protect_spa(GUIDE_PREFIX, roles=["Superuser"])
+    elif (guide / "build.py").is_file():
+        kernel.advise(
+            f"admin: the guide is not built, so /{GUIDE_PREFIX} will 404 - run "
+            f"`.venv/bin/python arc-guide/build.py` and restart."
+        )
 
 
 def register(kernel: Any) -> None:
@@ -120,6 +139,7 @@ def register(kernel: Any) -> None:
     # it has a package.json); `cd plugins/admin/admin/ui && yarn install
     # && yarn build` works too for a one-off manual build.
     gateway = kernel.get("gateway")
+    _mount_guide(kernel, gateway)
     ui_dist = Path(__file__).parent / "ui" / "dist"
     if ui_dist.is_dir():
         gateway.mount_spa(ui_dist, prefix=UI_PREFIX)
@@ -128,8 +148,8 @@ def register(kernel: Any) -> None:
         # arc.MD's login-page split). An unauthenticated GET here is gateway's job to catch and
         # send elsewhere, not this bundle's: gateway.protect_spa redirects it to the site's login
         # page (authn's, once installed — admin requires authn, so it always is) instead of
-        # serving the shell.
-        gateway.protect_spa(UI_PREFIX)
+        # serving the shell. Everything in it is for Superusers, so anybody else gets 403, not an empty console.
+        gateway.protect_spa(UI_PREFIX, roles=["Superuser"])
     else:
         kernel.advise(
             f"admin: UI not built — /{UI_PREFIX} will 404 until you run `arc build -p admin` "
