@@ -193,7 +193,7 @@ export function ImportDialog({ table, fields, onClose, onStarted }: { table: Tab
           </div>
           <label className="flex items-start gap-2 text-[13px]">
             <input type="checkbox" checked={atomic} onChange={(e) => setAtomic(e.target.checked)} className="mt-0.5 accent-[var(--accent-action)]" />
-            <span>Stop at the first bad row<span className="block text-[12.5px] text-text-faint">Otherwise bad rows are skipped and listed on the job for you to fix.</span></span>
+            <span>Stop at the first bad row<span className="block text-[12.5px] text-text-faint">Then either every row is written or none. Otherwise bad rows are skipped and listed on the job for you to fix.</span></span>
           </label>
           {missingRequired.length > 0 && mode !== "update" && (
             <p className="flex items-start gap-2 rounded-lg bg-warning-bg px-3 py-2 text-[12.5px] text-warning">

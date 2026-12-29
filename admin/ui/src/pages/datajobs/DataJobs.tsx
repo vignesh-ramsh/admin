@@ -344,7 +344,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
         {review && (
           <p className="flex items-start gap-2 rounded-lg bg-warning-bg px-3 py-2.5 text-[13px] text-warning">
             <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-            <span>The file has been read and checked, and <strong>nothing has been written yet</strong>. {f.failed > 0 ? `${plural(f.failed, "row")} would fail. ` : "Every row passed. "}{f.failed > 0 && im?.on_error === "abort" ? "This import stops at the first error, so replace the file with a corrected one first." : "Commit to write the rows, or replace the file."}</span>
+            <span>The file has been read and checked, and <strong>nothing has been written yet</strong>. {f.failed > 0 ? `${plural(f.failed, "row")} would fail. ` : "Every row passed. "}{f.failed > 0 && im?.on_error === "abort" ? "This import writes every row or none, so replace the file with a corrected one first." : "Commit to write the rows, or replace the file."}</span>
           </p>
         )}
         {isLive(j.status) && (
@@ -368,7 +368,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
         {imp && f.failed > 0 && (
           <Section
             title={`Row errors · ${formatNumber(errors.isSuccess ? errorTotal : f.failed)}`}
-            description={review ? "These rows would fail if you committed now." : im?.on_error === "skip" ? "These rows were skipped; everything else was written." : "The import stopped at the first error."}
+            description={review ? "These rows would fail if you committed now." : im?.on_error === "skip" ? "These rows were skipped; everything else was written." : "This import writes every row or none, so nothing was written."}
             aside={<Button size="sm" variant="ghost" icon={<Copy size={13} />} disabled={!errors.isSuccess} onClick={() => void copyErrors()}>Copy as CSV</Button>}
           >
             {errors.isError ? (
@@ -400,7 +400,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
             ["File", j.file_name ?? "No longer available"],
             ["Mode", <Badge>{im?.import_type ?? "insert"}</Badge>],
             ...(im?.match_on?.length ? [["Match on", <span className="flex gap-1">{im.match_on.map((m) => <Mono key={m}>{m}</Mono>)}</span>] as [string, React.ReactNode]] : []),
-            ["On error", im?.on_error === "skip" ? "Skip the row, keep going" : "Stop and roll back"],
+            ["On error", im?.on_error === "skip" ? "Skip the row, keep going" : "Stop, and write no row at all"],
           ] : [
             ["Format", (ex?.format ?? "csv").toUpperCase()],
             ["Columns", <span className="flex flex-wrap gap-1">{(ex?.fields ?? []).map((c) => <Mono key={c}>{c}</Mono>)}</span>],
@@ -422,7 +422,7 @@ function JobSheet({ id, onClose, onOpenJob }: { id: string; onClose: () => void;
       </div>
       {confirm === "commit" && (
         <Confirm title="Commit this import?" icon={<CheckCheck size={16} />} confirm={busy ? "Writing…" : "Commit and write"} onConfirm={() => { if (!busy) void run(() => dataJobs.commit(id), "Import started", "Could not commit the import", "It is writing the rows now."); }} onClose={() => setConfirm(null)}>
-          <p>Writes the rows to <span className="font-mono">{j.table}</span>. {f.failed > 0 ? (im?.on_error === "skip" ? `${plural(f.failed, "row")} with problems will be skipped.` : `${plural(f.failed, "row")} have problems and this import stops at the first error, so it is likely to fail and roll back.`) : "Every row passed the check."} Once it starts it cannot be undone from here.</p>
+          <p>Writes the rows to <span className="font-mono">{j.table}</span>. {f.failed > 0 ? (im?.on_error === "skip" ? `${plural(f.failed, "row")} with problems will be skipped.` : `${plural(f.failed, "row")} have problems and this import writes every row or none, so nothing would be written. Replace the file with a corrected one first.`) : "Every row passed the check."} Once it starts it cannot be undone from here.</p>
         </Confirm>
       )}
       {confirm === "resume" && (

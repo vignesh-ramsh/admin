@@ -235,6 +235,7 @@ async def _restore_entry(trash_row: dict, identity) -> dict:
             status=409,
             code="restore_reference_missing",
         )
+    await arc.pgdb.restored(table, [inserted_id])  # its files come back too
     return {"id": str(inserted_id), "table": table}
 
 

@@ -82,7 +82,7 @@ def test_file_list_counts_links_and_usage(monkeypatch):
             await conn.execute(
                 'CREATE TABLE "filerfile" (id uuid primary key default gen_random_uuid(), file_id text, storage text, storage_key text, original_filename text, '
                 "content_type text, size_bytes bigint, checksum text, private boolean, status text, deleted_at timestamptz, path text, "
-                "created_at timestamptz default now(), updated_at timestamptz default now(), created_by text, updated_by text, _state int default 0)"
+                "created_at timestamptz default now(), updated_at timestamptz default now(), created_by text, updated_by text, _state int default 0, keep boolean default false, status_before text)"
             )
             await conn.execute('CREATE TABLE "_field_registry" ("table" text)')
             await conn.execute("INSERT INTO \"_field_registry\" VALUES ('t_owner')")

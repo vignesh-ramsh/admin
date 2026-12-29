@@ -58,11 +58,20 @@ def _safe_cell(value: Any) -> Any:
     """Prefixes a single U+0027 (apostrophe) — the standard "force this
     cell to be read as text" marker every major spreadsheet app already
     honors — rather than stripping the leading character, so the
-    exported value still round-trips byte-for-byte on re-import. Only
+    exported value still round-trips byte-for-byte on re-import
+    (unquoted_cell). Only
     ever touches a str; a number/bool/etc. can't begin with any of these
     characters in a way that would parse as a formula."""
-    if isinstance(value, str) and value.startswith(_FORMULA_LEAD_CHARS):
+    if isinstance(value, str) and value.lstrip("'").startswith(_FORMULA_LEAD_CHARS):
         return "'" + value
+    return value
+
+
+def unquoted_cell(value: Any) -> Any:
+    """What _safe_cell was given: an import takes the apostrophe off again. (A text that already starts with one before
+    such a character gets another one, so nothing else is ever taken for it.)"""
+    if isinstance(value, str) and value.startswith("'") and value.lstrip("'").startswith(_FORMULA_LEAD_CHARS):
+        return value[1:]
     return value
 
 

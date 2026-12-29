@@ -16,11 +16,12 @@ export interface UploadResult {
   path: string;
 }
 
-export async function uploadFile(file: File, options: { storage?: string; private?: boolean; path?: string } = {}): Promise<UploadResult> {
+export async function uploadFile(file: File, options: { storage?: string; private?: boolean; path?: string; keep?: boolean } = {}): Promise<UploadResult> {
   const params = new URLSearchParams();
   if (options.storage) params.set("storage", options.storage);
   if (options.private !== undefined) params.set("private", String(options.private));
   if (options.path) params.set("path", options.path);
+  if (options.keep) params.set("keep", "true"); // stays although no record uses it
   const qs = params.toString();
   const form = new FormData();
   form.append("file", file);

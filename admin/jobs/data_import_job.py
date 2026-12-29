@@ -9,9 +9,9 @@ stops for a mandatory human checkpoint between them (2026-08-25 design):
   `_run_import_stage`  Queued -> PendingReview. Streams the uploaded file
                         once into _data_import_row (unchanged from the
                         original single-phase design), then a full
-                        column-level precheck (coercion + REFERENCE
-                        existence) over every staged row — WITHOUT writing
-                        anything to the target table. Bad rows are marked
+                        check (coercion, REFERENCE existence, and what a
+                        save checks itself: _checker) of every staged row —
+                        WITHOUT writing anything to the target table. Bad rows are marked
                         failed with their error; the job then stops and
                         waits for a human to either commit or replace the
                         file (admin/api/data_import_api.py's
@@ -21,8 +21,10 @@ stops for a mandatory human checkpoint between them (2026-08-25 design):
   `_run_import_commit`  PendingReview -> Running -> a terminal status.
                         The actual write pass, unchanged in spirit from
                         the original all-in-one job: batched writes via
-                        arc.relay.save_many, abort/skip semantics per
-                        job["settings"]["on_error"]. Also what a resumed
+                        arc.relay.save_many. job["settings"]["on_error"]
+                        says what a bad row does: "skip" leaves it out and
+                        keeps the rest, "abort" ("Stop at the first bad
+                        row") writes the whole file or nothing. Also what a resumed
                         run re-enters directly (resume is retry-only, see
                         below — it never re-stages).
 
@@ -35,10 +37,11 @@ cell in the source file will fail again on resume — fixing that requires
 replacing the file (while still Queued/PendingReview) or starting a fresh
 import, not resuming this one.
 
-Nothing here waits for the end of the job to be saved: a job is one transaction by default, and an import must
-show its progress, keep the rows that did go in, and not hold a large table's rows locked for as long as the file
-takes. Rows are written a batch at a time, each batch in one transaction with taking it off the job's list
-(_write_batch); every other write has `new_transaction=True`.
+The job's own records (its status, its progress, which row failed) never wait for the end of the job: they have
+`new_transaction=True`. With "skip" the rows don't either: they are written a batch at a time, each batch in one
+transaction with taking it off the job's list (_write_batch), so the rows that did go in are kept and a large table's
+rows are not locked for as long as the file takes. With "abort" all of them are one transaction (_write_all): that is
+what makes it "all or nothing", also when the process dies half-way.
 """
 
 from __future__ import annotations
@@ -49,11 +52,13 @@ from typing import Any, AsyncIterator, Final
 
 import arc
 from pgdb.migrate import schemas_by_table
+from pgdb.validation import ValidationError
 
 from admin._coerce import CoercionError, coerce_value
 from admin._dataops import require_not_protected
 from admin._pagination import cursor_page
 from admin.jobs._file_reading import read_all_rows
+from admin.jobs.data_export_job import unquoted_cell
 
 logger = logging.getLogger("admin.jobs.data_import")
 
@@ -128,7 +133,7 @@ async def _resolve_references(
     distinct_by_field: dict[str, set[str]] = {f: set() for f in reference_fields}
     async for raw in row_dicts:
         for field_name in reference_fields:
-            value = raw.get(file_col_for[field_name])
+            value = unquoted_cell(raw.get(file_col_for[field_name]))
             if value not in (None, ""):
                 distinct_by_field[field_name].add(str(value))
 
@@ -215,27 +220,67 @@ def _as_text(value: Any) -> Any:
     return str(value) if isinstance(value, (int, float)) else value
 
 
-async def _write_batch(job_id: str, batch: list[tuple[dict, dict]], write: Any) -> int:
-    """`await write(payloads)` for the rows of `batch` ([(payload, staging row), ...]), and take them off the job's
-    list, as ONE transaction: a process that dies leaves a batch written and off the list, or neither, so running the
-    job again neither writes a row twice nor reports one that went in as failed. Returns how many were written.
+async def _take(job_id: str, batch: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
+    """Takes the rows of `batch` ([(payload, staging row), ...]) off the job's list, and gives those that were still on
+    it. Before they are written, in the same transaction: a second run of the same job waits for this one here, finds
+    them gone, and leaves them alone."""
+    taken = await arc.relay.sql(
+        'DELETE FROM "_data_import_row" WHERE job = $1 AND id = ANY($2::uuid[]) RETURNING id',
+        job_id,
+        [w["id"] for _payload, w in batch],
+    )
+    ids = {str(row["id"]) for row in taken}
+    return [(payload, w) for payload, w in batch if str(w["id"]) in ids]
 
-    The rows are taken off first: a second run of the same job waits for this one there, finds them gone, and leaves
-    them alone."""
+
+async def _write_batch(job_id: str, batch: list[tuple[dict, dict]], write: Any) -> int:
+    """`await write(payloads)` for the rows of `batch`, and take them off the job's list, as ONE transaction: a process
+    that dies leaves a batch written and off the list, or neither, so running the job again neither writes a row twice
+    nor reports one that went in as failed. Returns how many were written."""
 
     async def both() -> int:
-        taken = await arc.relay.sql(
-            'DELETE FROM "_data_import_row" WHERE job = $1 AND id = ANY($2::uuid[]) RETURNING id',
-            job_id,
-            [w["id"] for _payload, w in batch],
-        )
-        ids = {str(row["id"]) for row in taken}
-        payloads = [payload for payload, w in batch if str(w["id"]) in ids]
+        payloads = [payload for payload, _w in await _take(job_id, batch)]
         if payloads:
             await write(payloads)
         return len(payloads)
 
     return await arc.relay.run_in_transaction(both)
+
+
+class _BadRow(Exception):
+    """Ends _write_all: the staging row that can't be written, and why."""
+
+    def __init__(self, row: dict, error: Exception) -> None:
+        super().__init__(str(error))
+        self.row = row
+
+
+async def _write_all(job_id: str, batches: AsyncIterator[list[tuple[dict, dict]]], write: Any, progress: Any) -> int:
+    """Writes every batch and takes it off the job's list, all as ONE transaction: every row goes in, or none does.
+    Returns how many. `progress` is told after each batch how many are written so far.
+
+    A batch that is refused is written again one row at a time, only to find out which row it is (a refused write is
+    undone by itself, the transaction goes on): _BadRow, and with it nothing is written."""
+
+    async def all_of_them() -> int:
+        written = 0
+        async for batch in batches:
+            rows = await _take(job_id, batch)
+            if rows:
+                try:
+                    await write([payload for payload, _w in rows])
+                except Exception:
+                    for payload, w in rows:
+                        try:
+                            await write([payload])
+                        except Exception as exc:
+                            raise _BadRow(w, exc) from exc
+                    raise  # each one can be written, but not together
+            written += len(rows)
+            await progress(written)
+        return written
+
+    return await arc.relay.run_in_transaction(all_of_them)
 
 
 def _build_row(
@@ -249,13 +294,12 @@ def _build_row(
     """One mapped-and-coerced row ready for arc.relay.save/save_many, or
     (None, error) if a cell couldn't be turned into something writable.
 
-    Column-level only (coercion + REFERENCE existence) — deliberately
-    does NOT check whether an "update"/"upsert" row's match_on actually
-    matches an existing target row. Same posture pgdb.validation already
-    takes with unique/FK constraints: cheap to check up front is checked
-    up front (that's what this function IS), the rest is caught at write
-    time (allow_insert/allow_update's own batch-level rejection, surfaced
-    exactly like any other write-time failure).
+    Coercion + REFERENCE existence only; _checker adds what a save checks
+    itself. Neither checks whether an "update"/"upsert" row's match_on
+    actually matches an existing target row, or whether a value that must
+    be unique is: cheap to check up front is checked up front, the rest is
+    caught at write time, surfaced exactly like any other write-time
+    failure.
 
     null_on_empty=False (the default, 2026-08-26 design) means an empty
     file cell is OMITTED from the payload entirely rather than coerced to
@@ -275,7 +319,7 @@ def _build_row(
     fills the value."""
     out: dict[str, Any] = {}
     for file_col, field_name in column_mapping.items():
-        raw_value = raw_data.get(file_col)
+        raw_value = unquoted_cell(raw_data.get(file_col))
         field = columns_by_name[field_name]
         is_empty = raw_value in (None, "")
 
@@ -300,6 +344,49 @@ def _build_row(
         except CoercionError as exc:
             return None, str(exc)
     return out, None
+
+
+def _checker(schema: Any, settings: dict[str, Any], valid_by_field: dict[str, set[str]]) -> Any:
+    """The full check of one row before anything is written: `check(raw_data)` gives (payload, None), or (None, what is
+    wrong with it). Used for the review and for the writing, so the review says what will happen.
+
+    A table with a hook that runs before a save gets no more than _build_row: the hook may put right (or fill in) what
+    is wrong in the file, so only the save itself can tell."""
+    column_mapping: dict[str, str] = settings["column_mapping"]
+    import_type = settings.get("import_type", "upsert")
+    null_on_empty = bool(settings.get("null_on_empty", False))
+    columns_by_name = schema.columns_by_name
+    hooked = any(
+        hook["table"] == schema.table
+        and hook["event"] in ("validate", "before_save")
+        and hook["handler"] != "_validate_file_fields"  # filer's, on every table with a file field: it changes nothing
+        for hook in arc.relay.hooks()
+    )
+
+    def missing(payload: dict[str, Any]) -> str | None:
+        for field in schema.fields:
+            if not field.required or not field.is_column():
+                continue
+            filled_by_itself = field.auto_generate or field.default is not None
+            if field.name in payload:
+                if payload[field.name] is None and (import_type == "update" or not filled_by_itself):
+                    return f"'{field.name}': required and empty in the source file"
+            elif import_type == "insert" and not filled_by_itself:
+                return f"'{field.name}': required, and no column of the file is mapped to it"
+        return None
+
+    def check(raw_data: dict[str, Any]) -> tuple[dict | None, str | None]:
+        payload, error = _build_row(raw_data, column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)
+        if payload is None or hooked:
+            return payload, error
+        if (error := missing(payload)) is None:
+            try:
+                arc.pgdb.check_values(schema.table, payload)
+            except ValidationError as exc:
+                error = str(exc)
+        return (payload, None) if error is None else (None, error)
+
+    return check
 
 
 async def _ensure_row_bookkeeping(job: dict) -> None:
@@ -372,20 +459,16 @@ async def _run_import_stage(job_id: str) -> None:
         total = staged["stats"]["total"] if staged and staged.get("stats") else None
 
         schema = arc.pgdb.schema(job["table"])
-        columns_by_name = schema.columns_by_name
         settings = job["settings"]
-        column_mapping: dict[str, str] = settings["column_mapping"]
-        null_on_empty = bool(settings.get("null_on_empty", False))
-        import_type = settings.get("import_type", "upsert")
-
         valid_by_field = await _resolve_references(
-            schema, column_mapping, _iter_raw_data(job_id, _WORK_ROW_SCAN_BATCH)
+            schema, settings["column_mapping"], _iter_raw_data(job_id, _WORK_ROW_SCAN_BATCH)
         )
+        check = _checker(schema, settings, valid_by_field)
 
         failed = 0
         async for batch in _iter_work_row_batches(job_id, _WORK_ROW_SCAN_BATCH):
             for w in batch:
-                _payload, err = _build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)
+                _payload, err = check(w["raw_data"])
                 if err is not None:
                     await arc.relay.save("_data_import_row", {"id": w["id"], "status": "failed", "error": err}, new_transaction=True)
                     failed += 1
@@ -417,17 +500,14 @@ async def _run_import_commit(job_id: str) -> None:
 
     try:
         schema = arc.pgdb.schema(job["table"])
-        columns_by_name = schema.columns_by_name
         settings = job["settings"]
-        column_mapping: dict[str, str] = settings["column_mapping"]
         match_on = settings.get("match_on") or None
-        import_type = settings.get("import_type", "upsert")
-        null_on_empty = bool(settings.get("null_on_empty", False))
-        allow_insert, allow_update = _WRITE_MODE[import_type]
+        allow_insert, allow_update = _WRITE_MODE[settings.get("import_type", "upsert")]
 
         valid_by_field = await _resolve_references(
-            schema, column_mapping, _iter_raw_data(job_id, _WORK_ROW_SCAN_BATCH)
+            schema, settings["column_mapping"], _iter_raw_data(job_id, _WORK_ROW_SCAN_BATCH)
         )
+        check = _checker(schema, settings, valid_by_field)
 
         # A row leaves _data_import_row in the transaction that writes it, so what is no longer there went in:
         # on an earlier run of this job (a crash, a Retry), whatever its last saved progress says.
@@ -458,10 +538,9 @@ async def _run_import_commit(job_id: str) -> None:
             )
 
         if settings["on_error"] == "abort":
-            # Pre-flight: every unresolved REFERENCE must be known BEFORE
-            # touching save_many at all — a downstream FK-constraint DB
-            # error would be a much worse message, and the whole point of
-            # "abort" is nothing gets written if anything's wrong. Streamed
+            # Pre-flight: every bad row must be known BEFORE touching
+            # save_many at all, so that all of them can be shown at once
+            # and nothing is written and undone for them. Streamed
             # via _iter_work_row_batches rather than a materialized
             # `work_rows` list — `preflight_errors` itself still IS a
             # plain list, but its size is bounded by how many rows are
@@ -471,7 +550,7 @@ async def _run_import_commit(job_id: str) -> None:
             preflight_errors: list[tuple[dict, str]] = []
             async for batch in _iter_work_row_batches(job_id, _WORK_ROW_SCAN_BATCH):
                 for w in batch:
-                    _payload, err = _build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)
+                    _payload, err = check(w["raw_data"])
                     if err is not None:
                         preflight_errors.append((w, err))
 
@@ -485,7 +564,7 @@ async def _run_import_commit(job_id: str) -> None:
                     {
                         "id": job_id,
                         "status": "Failed",
-                        "error": f"{len(preflight_errors)} row(s) failed to resolve — nothing was written",
+                        "error": f"{len(preflight_errors)} row(s) have a problem. Nothing was written.",
                         "finished_at": arc.tz.utcnow(),
                     }, new_transaction=True,
                 )
@@ -495,41 +574,47 @@ async def _run_import_commit(job_id: str) -> None:
             # since the preflight pass above never wrote anything) — the
             # preflight pass already proved every row builds cleanly, so
             # rebuilding here (cheap, pure in-memory work, no I/O) instead
-            # of holding onto `built` from pass one is what keeps this
-            # bounded to _ABORT_CHUNK rows in memory at a time rather than
-            # the whole job's queue.
-            async for chunk in _iter_work_row_batches(job_id, _ABORT_CHUNK):
-                built = [
-                    (_build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)[0], w)
-                    for w in chunk
-                ]
-                try:
-                    succeeded += await _write_batch(job_id, built, write_many)
-                except Exception as exc:  # noqa: BLE001 - recorded on every row in this chunk, then re-raised path below
-                    for w in chunk:
-                        await arc.relay.save(
-                            "_data_import_row", {"id": w["id"], "status": "failed", "error": str(exc)}, new_transaction=True
-                        )
-                    failed += len(chunk)
-                    await flush_progress(force=True)
-                    await arc.relay.save(
-                        JOB_TABLE,
-                        {
-                            "id": job_id,
-                            "status": "Failed",
-                            "error": f"batch commit failed: {exc}",
-                            "finished_at": arc.tz.utcnow(),
-                        }, new_transaction=True,
-                    )
-                    return
+            # of holding onto the payloads from pass one is what keeps this
+            # bounded to one batch in memory at a time rather than the
+            # whole job's queue.
+            async def checked() -> AsyncIterator[list[tuple[dict, dict]]]:
+                async for chunk in _iter_work_row_batches(job_id, _ABORT_CHUNK):
+                    yield [(check(w["raw_data"])[0], w) for w in chunk]
+
+            already = succeeded  # rows an older version of this job, which saved as it went, had written before it died
+
+            async def progress(written: int) -> None:
+                nonlocal succeeded
+                succeeded = already + written
                 await flush_progress()
+
+            try:
+                succeeded = already + await _write_all(job_id, checked(), write_many, progress)
+            except Exception as exc:  # noqa: BLE001 - recorded on the row and the job
+                succeeded = already
+                why = str(exc)
+                if isinstance(exc, _BadRow):
+                    failed = 1
+                    why = f"row {exc.row['row_number']}: {exc}"
+                    await arc.relay.save("_data_import_row", {"id": exc.row["id"], "status": "failed", "error": str(exc)}, new_transaction=True)
+                await flush_progress(force=True)
+                await arc.relay.save(
+                    JOB_TABLE,
+                    {
+                        "id": job_id,
+                        "status": "Failed",
+                        "error": f"Nothing was written: {why}" if not already else f"Stopped: {why}",
+                        "finished_at": arc.tz.utcnow(),
+                    }, new_transaction=True,
+                )
+                return
 
         else:  # "skip"
             async for batch in _iter_work_row_batches(job_id, _SKIP_OPTIMISTIC_BATCH):
                 built = []
                 batch_errors: list[tuple[dict, str]] = []
                 for w in batch:
-                    payload, err = _build_row(w["raw_data"], column_mapping, columns_by_name, valid_by_field, null_on_empty, import_type)
+                    payload, err = check(w["raw_data"])
                     if err is not None:
                         batch_errors.append((w, err))
                     else:

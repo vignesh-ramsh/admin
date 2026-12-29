@@ -105,6 +105,7 @@ def register(kernel: Any) -> None:
     # matching every other plugin's api/hooks/schemas/patches/tasks
     # (arc.MD §6).
     relay.register_api(Path(__file__).parent.parent / "api")
+    relay.register_tasks(Path(__file__).parent.parent / "tasks")
 
     # Serve the built admin SPA (/admin), if built. The
     # dist/ directory is a build artifact (gitignored) — a fresh checkout

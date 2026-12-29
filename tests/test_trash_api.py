@@ -50,9 +50,14 @@ def test_trash_reads_and_restore(monkeypatch):
             if table not in ("t_dept", "t_emp"):
                 raise SchemaError(f"unknown table {table}")
 
+        told = []
+
+        async def restored(table, row_ids):
+            told.append((table, row_ids))
+
         relay = SimpleNamespace(throw=_throw, QueryError=Exception, whitelist=lambda **kw: (lambda f: f), sql=sql, actor=lambda: "boss")
         monkeypatch.setattr(arc, "relay", relay, raising=False)
-        monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema, acquire=acquire), raising=False)
+        monkeypatch.setattr(arc, "pgdb", SimpleNamespace(schema=schema, acquire=acquire, restored=restored), raising=False)
         monkeypatch.setattr(arc, "settings", SimpleNamespace(get=lambda key: 45), raising=False)
         monkeypatch.setattr(arc, "tz", importlib.import_module("arc.tz"), raising=False)
         spec = importlib.util.spec_from_file_location("_t_trash_api", API / "trash_api.py")
@@ -130,6 +135,7 @@ def test_trash_reads_and_restore(monkeypatch):
 
             # --- restore: success removes the entry, and a parent restored first lets its child follow
             assert await trash.restore_trash_row(t_dept) == {"id": d1, "table": "t_dept"}
+            assert (told[-1][0], str(told[-1][1][0])) == ("t_dept", d1)
             await conn.execute("UPDATE t_emp SET email = 'free@x.io' WHERE email = 'taken@x.io'")
             assert (await trash.restore_trash_row(t_taken))["table"] == "t_emp"
             assert await conn.fetchval("SELECT count(*) FROM t_emp WHERE email = 'taken@x.io'") == 1

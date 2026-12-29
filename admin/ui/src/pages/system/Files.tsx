@@ -318,7 +318,7 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
     for (const p of good) {
       patch(p.file, { state: "sending", message: undefined });
       try {
-        await uploadFile(p.file, { storage: target, private: isPrivate, path: folder || undefined });
+        await uploadFile(p.file, { storage: target, private: isPrivate, path: folder || undefined, keep: true });
         patch(p.file, { state: "done" });
         done += 1;
       } catch (e) {

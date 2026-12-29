@@ -3,10 +3,12 @@
 import asyncio
 import csv
 import io
+import sys
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import arc
+import lineup
 from arc.testing import lineup_worker, run_checks, until
 from relay.ambient import _call_context
 from relay.shapes import CallContext
@@ -38,7 +40,7 @@ async def copied(id):
 
 
 async def upload(prefix, count, too_long=None):
-    """A file of `count` rows. Row `too_long` does not fit its column, which only the write to the table finds out."""
+    """A file of `count` rows. Row `too_long` does not fit its column."""
     numbers = (prefix + ("x" * 60 if i == too_long else str(i)) for i in range(count))
     content = "number,customer\n" + "".join(f"{number},c\n" for number in numbers)
     return await arc.filer.upload(content.encode(), filename=f"{prefix}.csv", content_type="text/csv", private=True)
@@ -56,7 +58,8 @@ async def imports(check):
     for on_error, too_long, status, written, kept in (("skip", 7, "CompletedWithErrors", 2999, 1), ("abort", None, "Completed", 3000, 0)):
         job = await start_import(f"{on_error}-", 3000, on_error, too_long)
         state = await job_until(job["id"], "PendingReview", "Failed")
-        check(f"import ({on_error}): read, waits for review", state["status"] == "PendingReview", state)
+        got = state["status"], state["stats"]["failed"]
+        check(f"import ({on_error}): read and checked, waits for review", got == ("PendingReview", kept), state)
         progress = set()
 
         async def watch(job=job, progress=progress):
@@ -246,10 +249,10 @@ async def write_stage(check):
     async def write(job):
         await arc.relay.run_in_transaction(lambda: data_import_job._run_import_commit(str(job["id"])))
 
-    for on_error in ("skip", "abort"):
+    for on_error, count in (("skip", 60), ("abort", 1100)):  # both are three batches
         for after_batches in (1, 2):
             prefix = f"die-{on_error}{after_batches}-"
-            job = await ready_import("a.csv", csv(prefix, 60), on_error)
+            job = await ready_import("a.csv", csv(prefix, count), on_error)
             batches = 0
 
             async def dies(table, rows, after=after_batches, **options):
@@ -269,11 +272,13 @@ async def write_stage(check):
                 arc.relay.save_many = save_many
             written = await rows_like(prefix)
             left = (await copied(job["id"]))[0]
-            check(f"import ({on_error}) dies writing batch {after_batches}: each row is written or still to do", written + left == 60, (written, left))
+            check(f"import ({on_error}) dies writing batch {after_batches}: each row is written or still to do", written + left == count, (written, left))
+            if on_error == "abort":
+                check("and with 'stop at the first bad row' none is written", written == 0, written)
             await write(job)
             state = await read_job(job["id"])
             got = state["status"], await rows_like(prefix), state["stats"]
-            check("run again: 60 rows, none failed", got == ("Completed", 60, {"total": 60, "succeeded": 60, "failed": 0}), got)
+            check(f"run again: {count} rows, none failed", got == ("Completed", count, {"total": count, "succeeded": count, "failed": 0}), got)
 
     job = await ready_import("a.csv", csv("steps-", 4500), "abort")
     seen = []
@@ -289,8 +294,77 @@ async def write_stage(check):
         await write(job)
     finally:
         arc.relay.save_many = save_many
-    steps = [written for _, written in seen] == list(range(0, 4500, 500)) and all(0 <= written - saved <= 500 for saved, written in seen)
-    check("import (abort): others see each batch and the progress when it is written", steps, seen)
+    # the progress is saved every two seconds, so what is seen of it depends on the machine; never of the rows
+    steps = [written for _, written in seen] == [0] * 9 and await rows_like("steps-") == 4500
+    check("import (abort): others see no row before all are in", steps, seen)
+
+    async def outcome(job):
+        state = await read_job(job["id"])
+        errors = await arc.pgdb.fetch("SELECT row_number, error FROM _data_import_row WHERE job = $1 AND status = 'failed' ORDER BY row_number", job["id"])
+        return state, [(row["row_number"], row["error"]) for row in errors]
+
+    # only the database knows that a number is there twice
+    lines = csv("twice-", 1200).decode() + "twice-3,again\n" + "".join(f"twice-more-{i},c\n" for i in range(50))
+    job = await ready_import("a.csv", lines.encode(), "abort")
+    state, errors = await outcome(job)
+    check("a duplicate is not known at the review", (state["status"], errors) == ("PendingReview", []), (state, errors))
+    await write(job)
+    state, errors = await outcome(job)
+    got = state["status"], await rows_like("twice-"), [number for number, _ in errors], state["stats"]
+    check("import (abort): a duplicate in row 1201 undoes all rows", got == ("Failed", 0, [1201], {"total": 1251, "succeeded": 0, "failed": 1}), got)
+    check("and the job says which row and why", state["error"].startswith("Nothing was written: row 1201: ") and "number" in state["error"], state["error"])
+    await arc.pgdb.execute("DELETE FROM _data_import_row WHERE job = $1 AND row_number = 1201", job["id"])
+    await write(job)
+    got = (await read_job(job["id"]))["status"], await rows_like("twice-")
+    check("without that row all are written", got == ("Completed", 1250), got)
+
+    for on_error, written, status in (("abort", 0, "Failed"), ("skip", 2, "CompletedWithErrors")):
+        content = f"number,customer\nbad-{on_error}1,c\n,c\nbad-{on_error}2,{'x' * 90}\nbad-{on_error}3,c\n"
+        job = await ready_import("a.csv", content.encode(), on_error)
+        state, errors = await outcome(job)
+        check(f"import ({on_error}): the review finds an empty and a too long value", [number for number, _ in errors] == [2, 3] and state["stats"]["failed"] == 2, (state, errors))
+        await write(job)
+        got = (await read_job(job["id"]))["status"], await rows_like(f"bad-{on_error}")
+        check(f"import ({on_error}): {written} of 4 rows written", got == (status, written), got)
+
+    async def shorter(ctx):
+        if ctx.payload.get("customer"):
+            ctx.payload["customer"] = ctx.payload["customer"][:10]
+
+    arc.relay.add_hook("trialorder", "before_save", shorter)
+    job = await ready_import("a.csv", f"number,customer\nhook-1,{'x' * 90}\n".encode(), "abort")
+    errors = (await outcome(job))[1]
+    await write(job)
+    got = errors, (await read_job(job["id"]))["status"], await rows_like("hook-")
+    check("a value that a hook puts right is not held against the row", got == ([], "Completed", 1), got)
+    arc.relay._hooks.pop(("trialorder", "before_save"))
+    arc.relay._hook_origins[:] = [one for one in arc.relay._hook_origins if one[2] is not shorter]
+
+    from admin.jobs.data_export_job import _safe_cell
+
+    values = ["=1+1", "'=1+1", "+491234", "'quoted'", "plain"]
+    content = "number,customer\n" + "".join(f"cell-{i},{_safe_cell(value)}\n" for i, value in enumerate(values))
+    await write(await ready_import("a.csv", content.encode()))
+    got = [row["customer"] for row in await arc.pgdb.fetch("SELECT customer FROM trialorder WHERE number LIKE 'cell-%' ORDER BY number")]
+    check("what an export marks as text comes back as it was", got == values, got)
+
+    import importlib
+
+    async def data_job(status, queued):
+        job = await save(JOBS, {"table": "trialorder", "direction": "Export", "settings": {}, "status": status})
+        if queued:
+            await arc.pgdb.insert("_job_log", {
+                "task_name": "x", "queue": "default", "executor": "lineup", "job_type": "Task", "status": queued,
+                "payload": {"module": "x", "qualname": "x", "args": [str(job["id"])], "kwargs": {}}, "lease_expires_at": arc.tz.add(minutes=5),
+            })  # fmt: skip
+        return job["id"]
+
+    ids = [await data_job("Running", "failed"), await data_job("Running", "Running"), await data_job("Queued", "Queued"), await data_job("PendingReview", None)]
+    module = importlib.import_module(next(name for name in sys.modules if name.endswith("data_jobs") and "tasks" in name))
+    await arc.relay.run_in_transaction(getattr(module.mark_stopped_data_jobs.original_func, lineup._ORIGINAL_FN_ATTR))
+    got = [(await read_job(id))["status"] for id in ids]
+    check("an export whose job was given up is marked failed, the others not", got == ["Failed", "Running", "Queued", "PendingReview"], got)
+    await arc.pgdb.execute("DELETE FROM _job_log WHERE task_name = 'x'")
 
     job = await ready_import("a.csv", csv("both-", 300))
     await asyncio.gather(write(job), write(job))
