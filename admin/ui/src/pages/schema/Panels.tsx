@@ -3,7 +3,7 @@ import { ArrowRight, Check, CircleAlert, CircleDot, Database, FileCode2, KeyRoun
 import type { SchemaField, SchemaIndex } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { typeSummary } from "../../lib/fieldTypes";
-import { formatNumber, plural } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
 import { keys } from "@/api/query";
 import { schemaFiles as schemaApi } from "@/api/endpoints";
@@ -366,7 +366,7 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
   return (
     <Dialog
       title={`Review changes to ${table}`}
-      description={`${file.plugin} · ${file.kind === "patches" ? "patch" : "schema"}${impact?.applied ? ` · ${formatNumber(impact.row_count)} rows in the table` : ""}`}
+      description={`${file.plugin} · ${file.kind === "patches" ? "patch" : "schema"}${impact?.applied ? ` · ${plural(impact.row_count, "row")} in the table` : ""}`}
       icon={<FileCode2 size={16} />}
       onClose={onClose}
       size="lg"
@@ -420,7 +420,7 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
                   </li>
                 );
               })}
-              {ops.length === 0 && !refused && <li className="px-3 py-4 text-[13px] text-text-faint">{planQuery.data?.empty || ops.length === 0 ? "No database change. Order, groups and list visibility are written to the file only." : ""}</li>}
+              {ops.length === 0 && !refused && <li className="px-3 py-4 text-[13px] text-text-faint">{planQuery.data?.empty || ops.length === 0 ? "No database change: only the file is written. A minimum length, the order, the layout and list visibility are kept there." : ""}</li>}
             </ul>
           )}
           {(planQuery.data?.warnings.length ?? 0) > 0 && (
@@ -430,7 +430,7 @@ export function ReviewDialog({ file, saved, issues, onClose, onApplied, onBrowse
           )}
           {lines.length > 0 && (
             <div className="rounded-lg border border-border">
-              <p className="border-b border-border px-3 py-2 text-[13px] font-medium">What this does to the {formatNumber(impact?.row_count ?? 0)} rows already there</p>
+              <p className="border-b border-border px-3 py-2 text-[13px] font-medium">What this does to the {plural(impact?.row_count ?? 0, "row")} already there</p>
               <ul className="divide-y divide-border">
                 {lines.map((l, i) => (
                   <li key={i} className="flex items-start gap-2.5 px-3 py-2">

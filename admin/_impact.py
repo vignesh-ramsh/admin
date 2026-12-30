@@ -42,6 +42,9 @@ CONVERT_PATTERNS: dict[str, str] = {
     "EMAIL": r"^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$",
     "UUID": r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$",
 }
+LENGTH_TYPES = frozenset({"STRING", "EMAIL", "PHONE", "SELECT"})
+#: The longest text when a field sets none (pgdb.fields.DEFAULT_STRING_LENGTH).
+DEFAULT_LENGTH = 255
 NUMERIC_TYPES = frozenset({"INT", "BIGINT", "FLOAT", "DECIMAL"})
 #: Most distinct values listed per SELECT column (a column of free text mislabelled SELECT stays bounded).
 MAX_OPTION_VALUES = 200
@@ -60,6 +63,17 @@ def _as_int(value: Any) -> int | None:
     if isinstance(value, str) and value.strip().lstrip("-").isdigit():
         return int(value)
     return None
+
+
+def length_limits(raw: Any) -> tuple[int | None, int | None]:
+    """(shortest, longest) a draft's `length` asks for: a number is the longest; {"gte", "lte", "eq"} are rules
+    (pgdb.fields.parse_length). What is not a usable number is left out: the file itself is refused elsewhere."""
+    if not isinstance(raw, dict):
+        return None, _as_int(raw)
+    exact = _as_int(raw.get("eq"))
+    if exact is not None:
+        return exact, exact
+    return _as_int(raw.get("gte")), _as_int(raw.get("lte"))
 
 
 def parse_options(raw: Any) -> list[str]:
@@ -92,7 +106,8 @@ class Aggregate:
         self.keys.append((field_id, metric))
 
     def sql(self, table: str) -> str:
-        columns = ", ".join(["count(*)", *self.selects])
+        # Each column has a name of its own: arc.relay.sql gives a row as a dict, where two columns named "count" are one.
+        columns = ", ".join(f"{select} AS n{i}" for i, select in enumerate(["count(*)", *self.selects]))
         return f"SELECT {columns} FROM {_quote(table)}"
 
 
@@ -159,11 +174,15 @@ def build_plan(
         # Compared against the type the column will have: a type change that
         # also shortens still needs the length check.
         target_type = new_type if isinstance(new_type, str) else old["type"]
-        new_length = _as_int(new.get("length"))
-        if new_length is not None and target_type in ("STRING", "EMAIL", "PHONE") and (
-            new_length < (old["length"] or 10**9) or target_type != old["type"]
-        ):
+        shortest, longest = length_limits(new.get("length"))
+        new_length = longest or DEFAULT_LENGTH
+        old_length = old["length"] or (DEFAULT_LENGTH if old["type"] in LENGTH_TYPES else 10**9)
+        if target_type in ("STRING", "EMAIL", "PHONE") and (new_length < old_length or target_type != old["type"]):
             agg.add(field_id, "too_long", f"length({text}) > {{}}", new_length)
+        # Counted for every draft that has a shortest length: _field_registry does not keep it, so whether it is new
+        # cannot be told here. Such rows stop no migration; they are refused at their next edit.
+        if shortest is not None and target_type in ("STRING", "EMAIL", "PHONE"):
+            agg.add(field_id, "too_short", f"length({text}) < {{}}", shortest)
 
         if target_type == "DECIMAL" and old["type"] in NUMERIC_TYPES:
             scale = _as_int(new.get("scale"))
@@ -224,3 +243,7 @@ def unconvertible_examples_sql(table: str, column: str) -> str:
 def too_long_examples_sql(table: str, column: str) -> str:
     col = _quote(column)
     return f"SELECT DISTINCT {col}::text AS v FROM {_quote(table)} WHERE length({col}::text) > $1 LIMIT {MAX_EXAMPLES}"
+
+
+def too_short_examples_sql(table: str, column: str) -> str:
+    return too_long_examples_sql(table, column).replace(" > $1", " < $1")

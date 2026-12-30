@@ -59,6 +59,7 @@ export function fieldOf(f: FieldMeta): SchemaField {
     unique: f.unique,
     primary_key: f.primary_key,
     length: f.length ?? undefined,
+    min_length: f.min_length ?? undefined,
     precision: f.precision ?? undefined,
     scale: f.scale ?? undefined,
     default: f.default ?? undefined,

@@ -35,6 +35,7 @@ export function validateValue(f: SchemaField, v: unknown, creating = false): str
     if (dec && dec.length > f.scale) return `At most ${f.scale} decimal places`;
   }
   if (f.length && typeof v === "string" && v.length > f.length) return `${v.length}/${f.length} characters — too long`;
+  if (f.min_length && typeof v === "string" && [...v].length < f.min_length) return f.min_length === f.length ? `Must be exactly ${f.length} characters` : `At least ${f.min_length} character${f.min_length === 1 ? "" : "s"}`;
   if (f.type === "JSON" && typeof v === "string") {
     try {
       JSON.parse(v);

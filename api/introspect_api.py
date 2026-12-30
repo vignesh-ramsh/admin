@@ -38,6 +38,7 @@ def _field_to_dict(f, target_names: dict[str, str] | None = None) -> dict:
         "unique": f.unique,
         "primary_key": f.primary_key,
         "length": f.length,
+        "min_length": f.min_length,
         "precision": f.precision,
         "scale": f.scale,
         "default": f.default,

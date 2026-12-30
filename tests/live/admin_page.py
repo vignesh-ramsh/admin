@@ -25,6 +25,23 @@ async def superusers(check):
         check(f"{function}: two Superusers against each other, one is left", left == [1] * 8, left)
 
 
+async def schema_review(check, call):
+    """What the Schema Builder's review says about the rows already there: every count, not only one of them."""
+    for number, customer in (("r-1", "ab"), ("r-2", "Anna"), ("r-3", None)):
+        await arc.relay.save("trialorder", {"number": number, "customer": customer}, new_transaction=True)
+    number = {"id": "AA01", "name": "number", "type": "STRING", "length": 40, "required": True, "unique": True}
+    customer = {"id": "AA02", "name": "customer", "type": "STRING", "length": {"gte": 3, "lte": 3}, "required": True}
+    response = await call("preview_schema_impact", table="TrialOrder", content={"fields": [number, customer]})
+    told = response.json()
+    expected = {"name": "customer", "blank": 1, "too_long": 1, "too_short": 1, "examples": {"too_long": ["Anna"], "too_short": ["ab"]}}
+    check("the review counts empty, too long and too short values", (told.get("row_count"), told.get("fields", {}).get("AA02")) == (3, expected), response.text)
+
+    customer = {"id": "AA02", "name": "customer", "type": "STRING", "length": {"gte": 3, "lte": 80}}
+    response = await call("preview_schema_plan", plugin="trial", name="TrialOrder", kind="schemas", content={"fields": [number, customer]})
+    changes = [op["description"] for op in response.json().get("ops", [None]) if not op["maintenance"]]
+    check("a new shortest length changes nothing in the database", (response.status_code, changes) == (200, []), response.text)
+
+
 async def main(check):
     password = "Corr3ct-horse-" + secrets.token_hex(6)
     if not await arc.relay.exists("_roles", {"name": "Superuser"}):
@@ -39,6 +56,8 @@ async def main(check):
 
         async def call(function, **body):
             return await client.post(f"/api/v1/admin.{function}", json=body, headers=headers)
+
+        await schema_review(check, call)
 
         await call("create_role", name="Trial")
         user = await arc.relay.save("_users", {"username": "member", "email": "member@example.com", "password_hash": "x", "has_roles": ["Trial"]})

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, Copy, Info, Search, Trash2, X } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
-import { CATEGORY_LABEL, DEFAULT_LENGTH, isListable, physicalName, sanitizeFieldName, typeMeta, TYPES, usesDecimal, usesLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
+import { CATEGORY_LABEL, DEFAULT_LENGTH, isListable, physicalName, sanitizeFieldName, typeMeta, TYPES, UNSET_LENGTH, usesDecimal, usesLength, usesMinLength, usesOptions, usesReference, type TypeCategory } from "../../lib/fieldTypes";
 import { formatNumber } from "../../lib/format";
 import type { SchemaFile } from "../../data/schemaFiles";
 import { Button, IconButton } from "../../ui/Button";
@@ -15,6 +15,13 @@ import type { Issue } from "./logic";
  *  column (pgdb.migrate.resolve_ref_columns refuses any other), and a TABLE field is not a column at all. */
 function keyFields(fields: SchemaField[]): SchemaField[] {
   return fields.filter((x) => x.unique && x.type !== "TABLE" && x.type !== "JSON" && x.type !== "MULTIFILE");
+}
+
+/** What the two length boxes add up to. */
+function lengthHint(f: SchemaField): string {
+  const max = f.length ?? UNSET_LENGTH;
+  if (!usesMinLength(f.type) || !f.min_length) return "Characters. Values longer than the max are rejected.";
+  return f.min_length === max ? `Every value has exactly ${max} characters.` : `Values have ${f.min_length} to ${max} characters. An empty value is still allowed unless the field is Required.`;
 }
 
 export function TypePicker({ value, onPick, anchor, open, onClose }: { value: string; onPick: (t: string) => void; anchor: HTMLElement | null; open: boolean; onClose: () => void }) {
@@ -166,7 +173,7 @@ export function Inspector({
             onPick={(t) => {
               setTypeOpen(false);
               if (t === f.type) return;
-              onChange({ type: t, target: undefined, target_field: undefined, options: t === "SELECT" ? f.options ?? [] : undefined, length: usesLength(t) ? f.length ?? (t === "EMAIL" ? 254 : t === "PHONE" ? 32 : DEFAULT_LENGTH) : undefined, precision: t === "DECIMAL" ? 12 : undefined, scale: t === "DECIMAL" ? 2 : undefined, default: undefined, auto_generate: t === "UUID" && !f.primary_key ? true : undefined });
+              onChange({ type: t, target: undefined, target_field: undefined, options: t === "SELECT" ? f.options ?? [] : undefined, length: usesLength(t) ? f.length ?? (t === "EMAIL" ? 254 : t === "PHONE" ? 32 : DEFAULT_LENGTH) : undefined, min_length: usesMinLength(t) ? f.min_length : undefined, precision: t === "DECIMAL" ? 12 : undefined, scale: t === "DECIMAL" ? 2 : undefined, default: undefined, auto_generate: t === "UUID" && !f.primary_key ? true : undefined });
             }}
           />
           {typeChanged && (
@@ -177,9 +184,15 @@ export function Inspector({
           )}
 
           {usesLength(f.type) && (
-            <Field label="Max length" hint={`Characters. Values longer than this are rejected.`}>
-              <div className="flex items-center gap-1.5">
-                <Input type="number" min={1} value={f.length ?? ""} onChange={(e) => onChange({ length: e.target.value ? Number(e.target.value) : undefined })} className="w-24 tnum" />
+            <Field label={usesMinLength(f.type) ? "Length" : "Max length"} hint={lengthHint(f)}>
+              {usesMinLength(f.type) && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-[12px] text-text-faint">Min<Input type="number" min={1} placeholder="No minimum" value={f.min_length ?? ""} onChange={(e) => onChange({ min_length: e.target.value ? Number(e.target.value) : undefined })} className="tnum" /></label>
+                  <label className="flex flex-col gap-1 text-[12px] text-text-faint">Max<Input type="number" min={1} placeholder={String(UNSET_LENGTH)} value={f.length ?? ""} onChange={(e) => onChange({ length: e.target.value ? Number(e.target.value) : undefined })} className="tnum" /></label>
+                </div>
+              )}
+              <div className={cn("flex items-center gap-1.5", usesMinLength(f.type) && "mt-1.5")}>
+                {!usesMinLength(f.type) && <Input type="number" min={1} aria-label="Max length" value={f.length ?? ""} onChange={(e) => onChange({ length: e.target.value ? Number(e.target.value) : undefined })} className="w-24 tnum" />}
                 {[20, 60, 140, 255].map((n) => (
                   <button key={n} type="button" onClick={() => onChange({ length: n })} className={cn("h-7 rounded-md px-2 text-[12.5px] tnum max-sm:h-9", f.length === n ? "bg-selected font-medium text-text" : "text-text-faint hover:bg-hover")}>{n}</button>
                 ))}
@@ -287,7 +300,7 @@ export function Inspector({
 
           <p className="flex items-start gap-2 text-[12px] leading-snug text-text-faint">
             <Info size={13} className="mt-0.5 shrink-0" />
-            Column type: <span className="font-mono text-text-muted">{f.type === "TABLE" ? "none (child rows)" : `${f.type}${usesLength(f.type) ? `(${f.length ?? 140})` : ""}`}</span>
+            Column type: <span className="font-mono text-text-muted">{f.type === "TABLE" ? "none (child rows)" : `${f.type}${usesLength(f.type) ? `(${f.length ?? UNSET_LENGTH})` : ""}`}</span>
           </p>
         </div>
       </div>

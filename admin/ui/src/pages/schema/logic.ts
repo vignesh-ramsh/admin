@@ -2,7 +2,7 @@ import type { LayoutEntry, SchemaField, SchemaFileContent } from "@/api/types";
 import { toFile } from "@/api/schemaFile";
 import { computeLayout, isBreak } from "../../lib/layout";
 import { tableName, type SchemaFile } from "../../data/schemaFiles";
-import { sqlType, SYSTEM_FIELD_NAMES, usesDecimal, usesLength, usesOptions, usesReference } from "../../lib/fieldTypes";
+import { lengthRange, sqlType, SYSTEM_FIELD_NAMES, UNSET_LENGTH, usesDecimal, usesLength, usesMinLength, usesOptions, usesReference } from "../../lib/fieldTypes";
 
 /* ================= validation ================= */
 
@@ -51,7 +51,7 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
     if (!system && SYSTEM_FIELD_NAMES.includes(f.name)) out.push({ level: "error", message: `“${f.name}” is added automatically to every table.`, fieldId: f.id });
     if (usesOptions(f.type) && !(f.options ?? []).length) out.push({ level: "error", message: `${label}: a Select needs at least one option.`, fieldId: f.id });
     if (usesOptions(f.type) && f.default != null && f.default !== "" && !(f.options ?? []).includes(String(f.default))) out.push({ level: "error", message: `${label}: default “${f.default}” isn't one of the options.`, fieldId: f.id });
-    if (usesOptions(f.type) && (f.options ?? []).some((o) => o.length > (f.length ?? 140))) out.push({ level: "error", message: `${label}: an option is longer than the max length ${f.length}.`, fieldId: f.id });
+    if (usesOptions(f.type) && (f.options ?? []).some((o) => o.length > (f.length ?? UNSET_LENGTH))) out.push({ level: "error", message: `${label}: an option is longer than the max length ${f.length ?? UNSET_LENGTH}.`, fieldId: f.id });
     if (usesReference(f.type)) {
       if (!f.target) out.push({ level: "error", message: `${label}: choose the table it points to.`, fieldId: f.id });
       else if (!stems.includes(f.target)) out.push({ level: "error", message: `${label}: there's no schema called “${f.target}”.`, fieldId: f.id });
@@ -78,6 +78,13 @@ export function validate(file: SchemaFile, all: SchemaFile[]): Issue[] {
     if (f.auto_generate && f.default != null && f.default !== "") out.push({ level: "error", message: `${label}: a field has either a default or Auto Generate, not both.`, fieldId: f.id });
     if (f.type === "TABLE" && (f.audit_ignore || f.audit_hide)) out.push({ level: "error", message: `${label}: a child table can't be ignored or hidden in the audit trail — set that on the child table's fields.`, fieldId: f.id });
     if (usesLength(f.type) && f.length !== undefined && (f.length < 1 || f.length > 10485760)) out.push({ level: "error", message: `${label}: length must be at least 1.`, fieldId: f.id });
+    if (usesMinLength(f.type) && f.min_length !== undefined) {
+      const max = f.length ?? UNSET_LENGTH;
+      if (f.min_length < 1) out.push({ level: "error", message: `${label}: the min length must be at least 1. Leave it empty for no minimum.`, fieldId: f.id });
+      else if (f.min_length > max) out.push({ level: "error", message: `${label}: the min length ${f.min_length} is more than the max length ${max}.`, fieldId: f.id });
+      else if (f.default != null && f.default !== "" && [...String(f.default)].length < f.min_length) out.push({ level: "error", message: `${label}: default “${f.default}” is shorter than the min length ${f.min_length}.`, fieldId: f.id });
+      else if (f.type === "PHONE" && (f.min_length > 21 || max < 6)) out.push({ level: "error", message: `${label}: a phone number has 6 to 21 characters, so none fits this length.`, fieldId: f.id });
+    }
   }
   const keys = c.fields.filter((f) => f.primary_key).length;
   if (system && keys !== 1) out.push({ level: "error", message: keys ? "A system table has exactly one primary key." : "A system table declares its own primary key: add a UUID field and switch on Primary key.", area: "fields" });
@@ -170,7 +177,7 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
     if (o.type !== f.type) {
       ops.push({ kind: "alter_type", description: `Change ${col(f)} from ${sqlType(o)} to ${sqlType(f)}`, destructive: !WIDENING[o.type]?.includes(f.type) });
     } else {
-      if (usesLength(f.type) && (f.length ?? 140) !== (o.length ?? 140)) ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: (f.length ?? 140) < (o.length ?? 140) });
+      if (usesLength(f.type) && (f.length ?? UNSET_LENGTH) !== (o.length ?? UNSET_LENGTH)) ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: (f.length ?? UNSET_LENGTH) < (o.length ?? UNSET_LENGTH) });
       if (usesDecimal(f.type) && (f.precision !== o.precision || f.scale !== o.scale)) ops.push({ kind: "alter_type", description: `Change ${col(f)} to ${sqlType(f)}`, destructive: (f.scale ?? 2) < (o.scale ?? 2) || (f.precision ?? 12) < (o.precision ?? 12) });
       if (usesOptions(f.type) && JSON.stringify(f.options) !== JSON.stringify(o.options)) {
         const removed = (o.options ?? []).filter((x) => !(f.options ?? []).includes(x));
@@ -178,6 +185,8 @@ export function plan(saved: SchemaFile | null, draft: SchemaFile, all: SchemaFil
       }
       if (usesReference(f.type) && f.target !== o.target) ops.push({ kind: "foreign_key", description: `Point ${col(f)} at ${f.target} instead of ${o.target}`, destructive: true });
     }
+    if (f.type === o.type && usesMinLength(f.type) && f.min_length !== o.min_length)
+      ops.push({ kind: "metadata", description: f.min_length ? `${col(f)} takes ${lengthRange(f.min_length, f.length)} characters (checked on save, no change to the column)` : `${col(f)} has no minimum length any more`, destructive: false });
     if (!o.auto_generate && f.auto_generate) ops.push({ kind: "set_default", description: `Generate a UUID for ${col(f)} when a new row leaves it empty (new rows only; existing rows keep their values)`, destructive: false });
     if (o.auto_generate && !f.auto_generate) ops.push({ kind: "drop_default", description: `Stop generating ${col(f)} for new rows (existing rows keep their values)`, destructive: false });
     if (!o.required && f.required) ops.push({ kind: "set_not_null", description: `Make ${col(f)} required (NOT NULL)`, destructive: false });

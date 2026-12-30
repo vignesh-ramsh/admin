@@ -63,6 +63,8 @@ export interface FieldMeta {
   unique: boolean;
   primary_key: boolean;
   length: number | null;
+  /** The shortest text allowed (pgdb Field.min_length); null: no minimum. */
+  min_length: number | null;
   precision: number | null;
   scale: number | null;
   default: unknown;
@@ -225,6 +227,9 @@ export interface SchemaField {
   unique?: boolean;
   primary_key?: boolean;
   length?: number;
+  /** Editor-only: the shortest text allowed. The file holds both ends in `length`, as {"gte", "lte"} or {"eq"}
+   *  (api/schemaFile.ts turns one into the other). */
+  min_length?: number;
   precision?: number;
   scale?: number;
   default?: unknown;
@@ -683,11 +688,13 @@ export interface FieldImpact {
   outside_options?: number;
   /** Rows whose text is longer than the new length. */
   too_long?: number;
+  /** Rows whose text is shorter than the draft's minimum. */
+  too_short?: number;
   /** Rows that would lose decimal places. */
   rounded?: number;
   /** Rows too large for the new precision. */
   overflow?: number;
-  examples?: { duplicates?: string[]; unconvertible?: string[]; too_long?: string[] };
+  examples?: { duplicates?: string[]; unconvertible?: string[]; too_long?: string[]; too_short?: string[] };
 }
 
 export interface SchemaImpact {

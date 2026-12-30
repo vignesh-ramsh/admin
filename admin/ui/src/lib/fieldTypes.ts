@@ -82,6 +82,8 @@ export function typeMeta(type: string): TypeMeta {
 }
 
 export const usesLength = (t: string) => t === "STRING" || t === "EMAIL" || t === "PHONE" || t === "SELECT";
+/** A Select's values are its options, so a shortest text means nothing there (pgdb refuses it). */
+export const usesMinLength = (t: string) => usesLength(t) && t !== "SELECT";
 export const usesOptions = (t: string) => t === "SELECT";
 export const usesReference = (t: string) => t === "REFERENCE" || t === "TABLE";
 export const usesDecimal = (t: string) => t === "DECIMAL";
@@ -90,19 +92,23 @@ export const isTextual = (t: string) => t === "STRING" || t === "TEXT" || t === 
 export const isTemporal = (t: string) => t === "DATE" || t === "DATETIME" || t === "TIME";
 
 /** Short, human summary of a field's shape: "Decimal(12,2)", "→ Department". */
-export function typeSummary(f: Pick<SchemaField, "type" | "length" | "precision" | "scale" | "options" | "target">): string {
+export function typeSummary(f: Pick<SchemaField, "type" | "length" | "min_length" | "precision" | "scale" | "options" | "target">): string {
   const m = typeMeta(f.type);
   if (usesDecimal(f.type)) return `${m.label}(${f.precision ?? 12},${f.scale ?? 2})`;
   if (usesReference(f.type)) return `${m.label} → ${f.target || "?"}`;
   if (usesOptions(f.type)) return `${m.label} · ${(f.options ?? []).length} options`;
+  if (usesLength(f.type) && f.min_length) return `${m.label}(${lengthRange(f.min_length, f.length)})`;
   if (usesLength(f.type) && f.length) return `${m.label}(${f.length})`;
   return m.label;
 }
 
+/** "3–20", or "exactly 10". */
+export const lengthRange = (min: number, max: number = UNSET_LENGTH) => (min === max ? `exactly ${min}` : `${min}–${max}`);
+
 /** Postgres column type the field becomes — shown in the migration preview. */
 export function sqlType(f: SchemaField): string {
   switch (f.type) {
-    case "STRING": case "EMAIL": case "PHONE": case "SELECT": return `varchar(${f.length ?? 140})`;
+    case "STRING": case "EMAIL": case "PHONE": case "SELECT": return `varchar(${f.length ?? UNSET_LENGTH})`;
     case "TEXT": return "text";
     case "INT": return "integer";
     case "BIGINT": return "bigint";
@@ -145,5 +151,7 @@ export function physicalName(stem: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+/** The longest text when a field sets none (pgdb.fields.DEFAULT_STRING_LENGTH). */
+export const UNSET_LENGTH = 255;
 /** Max length a new text or select field starts with. */
 export const DEFAULT_LENGTH = 20;

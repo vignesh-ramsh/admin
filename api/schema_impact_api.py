@@ -15,10 +15,13 @@ import arc
 from admin._dataops import schema_or_throw
 from admin._impact import (
     CONVERT_PATTERNS,
+    DEFAULT_LENGTH,
     build_plan,
     duplicates_sql,
+    length_limits,
     option_usage_sql,
     too_long_examples_sql,
+    too_short_examples_sql,
     unconvertible_examples_sql,
 )
 
@@ -34,7 +37,7 @@ async def preview_schema_impact(table: str, content: dict, patch_removed: list[s
 
       {table, applied, row_count,
        fields: {<field id>: {name, option_usage?, filled?, blank?, duplicates?,
-                             unconvertible?, outside_options?, too_long?,
+                             unconvertible?, outside_options?, too_long?, too_short?,
                              rounded?, overflow?, examples?}},
        unique_together: {<key>: {duplicates, examples}}}
 
@@ -101,9 +104,14 @@ async def preview_schema_impact(table: str, content: dict, patch_removed: list[s
             pattern = CONVERT_PATTERNS[new["type"]]
             examples = await arc.relay.sql(unconvertible_examples_sql(table_name, plan.names[field_id]), pattern)
             metrics.setdefault("examples", {})["unconvertible"] = [r["v"] for r in examples]
-        if metrics.get("too_long"):
-            examples = await arc.relay.sql(too_long_examples_sql(table_name, plan.names[field_id]), int(new["length"]))
-            metrics.setdefault("examples", {})["too_long"] = [r["v"] for r in examples]
+        shortest, longest = length_limits(new.get("length"))
+        for metric, build_sql, limit in (
+            ("too_long", too_long_examples_sql, longest or DEFAULT_LENGTH),
+            ("too_short", too_short_examples_sql, shortest),
+        ):
+            if metrics.get(metric):
+                examples = await arc.relay.sql(build_sql(table_name, plan.names[field_id]), limit)
+                metrics.setdefault("examples", {})[metric] = [r["v"] for r in examples]
 
     for key, columns in plan.groups.items():
         total_sql, example_sql = duplicates_sql(table_name, columns)

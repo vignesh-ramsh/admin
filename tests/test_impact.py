@@ -64,6 +64,23 @@ def test_identifiers_come_from_the_live_table_only():
     assert '"email"' in sql
 
 
+def test_length_rules_are_read_like_the_schema_file_reads_them():
+    assert _impact.length_limits(20) == (None, 20) and _impact.length_limits(None) == (None, None)
+    assert _impact.length_limits({"gte": 3, "lte": 20}) == (3, 20)
+    assert _impact.length_limits({"gte": 3}) == (3, None) and _impact.length_limits({"eq": 10}) == (10, 10)
+    assert _impact.length_limits({"gte": "'; DROP TABLE y; --", "lte": None}) == (None, None)
+
+    def asked(length, live=100):
+        return set(_impact.build_plan([_live(id="F2", name="code", length=live)], [{"id": "F2", "name": "code", "type": "STRING", "length": length}]).aggregate.keys)
+
+    assert asked({"gte": 3, "lte": 100}) == {("F2", "too_short")}
+    assert asked({"gte": 3, "lte": 20}) == {("F2", "too_short"), ("F2", "too_long")}
+    assert asked({"lte": 100}) == asked(100) == set()
+    # without a longest the column becomes VARCHAR(255), which shortens a longer one
+    assert asked({"gte": 3}, live=500) == {("F2", "too_short"), ("F2", "too_long")}
+    assert asked({"gte": 3}, live=None) == {("F2", "too_short")}
+
+
 def test_unknown_unique_together_columns_are_ignored():
     plan = _impact.build_plan(REGISTRY, [], [{"key": "k", "fields": ["email", "nope"]}, {"key": "ok", "fields": ["email"]}])
     assert list(plan.groups) == ["ok"]
@@ -117,6 +134,9 @@ def test_generated_sql_runs_and_counts_correctly():
             assert usage == {"Active": 2, "Gone": 1}
             assert [r["v"] for r in await conn.fetch(_impact.unconvertible_examples_sql("impact_t", "qty"), _impact.CONVERT_PATTERNS["INT"])] == ["12,40"]
             assert [r["v"] for r in await conn.fetch(_impact.too_long_examples_sql("impact_t", "code"), 20)] == ["abcdefghijklmnopqrstuvwxyz"]
+            assert [r["v"] for r in await conn.fetch(_impact.too_short_examples_sql("impact_t", "code"), 3)] == ["x"]
+            short = _impact.build_plan(REGISTRY, [{"id": "F2", "name": "code", "type": "STRING", "length": {"gte": 3, "lte": 100}}], scope_ids={"F2"})
+            assert (await conn.fetchrow(short.aggregate.sql("impact_t"), *short.aggregate.params))[1] == 1  # 'x'; NULL has no length
         finally:
             await conn.execute('DROP TABLE IF EXISTS "impact_t"')
             await conn.close()
