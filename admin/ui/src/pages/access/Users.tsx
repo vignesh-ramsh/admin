@@ -8,7 +8,8 @@ import type { User, UserStatus } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatNumber, plural } from "../../lib/format";
 import { copyText, isEditableTarget, modalAbove, useDebounced } from "../../lib/hooks";
-import { KEY_TONE, keyState, loginOf, nameOf, rolesOf, sessionState, useInvalidateAccess, useRoleList, usernameProblem } from "../../data/users";
+import { KEY_TONE, keyState, loginOf, nameOf, rolesOf, sessionState, useInvalidateAccess, useRoleList } from "../../data/users";
+import { emailProblem, usernameProblem } from "../../lib/userNames";
 import { focusStore } from "../../data/admin";
 import { useWorkspace } from "../../data/workspace";
 import { usePageCrumb } from "../../shell/crumbs";
@@ -559,10 +560,9 @@ function InviteDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   const [created, setCreated] = useState<{ user: { id: string; username: string; email: string; full_name: string }; password: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  const emailErr = email && !validEmail ? "Not a valid email address." : null;
+  const emailErr = email ? emailProblem(email.trim()) : null;
   const usernameErr = usernameProblem(username.trim());
-  const ok = !!username.trim() && !usernameErr && validEmail && !!pw && !busy;
+  const ok = !!username.trim() && !usernameErr && !!email && !emailErr && !!pw && !busy;
 
   const create = async () => {
     if (!ok) return;

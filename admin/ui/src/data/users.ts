@@ -17,10 +17,6 @@ export const nameOf = (u: Nameable | undefined) => u?.full_name || u?.username |
 /** What names a person to the server: their username. The email only for an account from before usernames were required. */
 export const loginOf = (u: { username?: string | null; email: string }) => u.username || u.email;
 
-/** Why a new username would be refused, or null. The server has the last word (authn's hooks/_users.py). */
-export const usernameProblem = (name: string) =>
-  /\s/.test(name) ? "No spaces." : /[@:]/.test(name) ? "No @ or : in a username." : name.length > 32 ? "32 characters at most." : null;
-
 export type KeyState = "active" | "expiring" | "expired" | "revoked";
 export type SessionState = "active" | "expired" | "revoked";
 
