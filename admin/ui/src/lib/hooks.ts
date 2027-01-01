@@ -1,5 +1,5 @@
-import { neighbour, stepOf } from "./neighbour";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
+import { neighbour, noWheelYet, stepOf, wheelStep } from "./neighbour";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type RefCallback } from "react";
 
 export function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
@@ -54,20 +54,48 @@ export function isEditableTarget(t: EventTarget | null): boolean {
   return t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
 }
 
-/** Shift+↓ / Shift+↑: open the next or previous table (or schema file) of `ids`. Not while typing, nor under a pop-up,
- *  where the same keys step through the rows (RowPanel). */
-export function useStepKeys(ids: string[], active: string | null, open: (id: string) => void): void {
+const underPopUp = () => document.querySelector("[aria-modal='true'],[role='dialog']") !== null;
+
+/** Steps through `ids`, tables or schema files: Shift+↓ / Shift+↑ anywhere on the page, or the mouse wheel over the open
+ *  one's name. Not while typing, nor under a pop-up, where the same keys step through the rows (RowPanel).
+ *  Returns the ref for the element around the name's button. */
+export function useStepThrough(ids: string[], active: string | null, open: (id: string) => void): RefCallback<HTMLElement> {
+  const go = (step: 1 | -1) => {
+    const to = neighbour(ids, active, step);
+    if (to !== undefined) open(to);
+  };
+  const latest = useRef(go);
+  useEffect(() => { latest.current = go; });
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const step = stepOf(e);
-      if (!step || active === null || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
+      if (!step || active === null || isEditableTarget(e.target) || underPopUp()) return;
       e.preventDefault(); // at either end too: the page must not scroll instead
-      const to = neighbour(ids, active, step);
-      if (to !== undefined) open(to);
+      go(step);
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
   });
+
+  const wheel = useRef(noWheelYet());
+  const spot = useRef<{ x: number; y: number } | null>(null); // where the pointer was at the last step
+  return useCallback((box: HTMLElement | null) => {
+    if (!box) return;
+    const on = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || underPopUp()) return; // zoom, or sideways
+      // A shorter name can leave a pointer that has not moved beside it: that still counts as on the name.
+      const still = spot.current !== null && Math.hypot(e.clientX - spot.current.x, e.clientY - spot.current.y) < 4;
+      if (!still && !(e.target as Element).closest("button")) return;
+      e.preventDefault();
+      const step = wheelStep(wheel.current, e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1), e.timeStamp);
+      if (!step) return;
+      spot.current = { x: e.clientX, y: e.clientY };
+      latest.current(step);
+    };
+    // React's own onWheel is passive, so it could not stop the page from scrolling along.
+    box.addEventListener("wheel", on, { passive: false });
+    return () => box.removeEventListener("wheel", on);
+  }, []);
 }
 
 /** `value`, but only after it has stopped changing for `ms`. */

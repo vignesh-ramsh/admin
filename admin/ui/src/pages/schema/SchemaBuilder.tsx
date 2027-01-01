@@ -7,7 +7,7 @@ import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { DEFAULT_LENGTH, isListable, nextFieldId, typeSummary } from "../../lib/fieldTypes";
 import { formatNumber, plural } from "../../lib/format";
-import { copyText, isEditableTarget, useBelowLg, useBelowXl, useDebounced, useLocalState, usePhone, useStepKeys } from "../../lib/hooks";
+import { copyText, isEditableTarget, useBelowLg, useBelowXl, useDebounced, useLocalState, usePhone, useStepThrough } from "../../lib/hooks";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { schemaFiles as schemaApi, tables as tablesApi } from "@/api/endpoints";
 import { keys } from "@/api/query";
@@ -241,12 +241,12 @@ function SchemaWorkspace({ files, pending: behind, plugins }: { files: SchemaFil
   // In the order of the drop-down: by plugin, tables with tables and (one whose table is missing) patches with patches.
   const activeKind = entries.find((e) => e.key === active)?.file.kind;
   const inOrder = useMemo(() => entries.filter((e) => e.file.kind === activeKind).sort((a, b) => a.file.plugin.localeCompare(b.file.plugin)).map((e) => e.key), [entries, activeKind]);
-  useStepKeys(inOrder, active, select);
+  const stepRef = useStepThrough(inOrder, active, select);
 
   const toList = () => { setFilesPop(false); setGoto(null); openSchema(null); };
   const explorerEl = <FileExplorer entries={entries} active={active ?? ""} onSelect={select} onNew={() => { setFilesPop(false); setDialog("new"); }} onAll={toList} autoFocus />;
   const header: FileHeader = (name, sub, actions) => (
-    <ItemHeader name={name} back={toList} backLabel="Back to all schema files" picker={explorerEl} pickerLabel="Jump to another file" open={filesPop} setOpen={setFilesPop} sub={sub} actions={actions} />
+    <ItemHeader name={name} back={toList} backLabel="Back to all schema files" picker={explorerEl} pickerLabel="Jump to another file" open={filesPop} setOpen={setFilesPop} stepRef={stepRef} sub={sub} actions={actions} />
   );
 
   return (

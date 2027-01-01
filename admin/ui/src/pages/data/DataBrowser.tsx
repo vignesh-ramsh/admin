@@ -8,7 +8,7 @@ import type { Row, SavedView, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { isListable, isListed } from "../../lib/fieldTypes";
 import { formatNumber, plainValue, plural } from "../../lib/format";
-import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone, useStepKeys } from "../../lib/hooks";
+import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone, useStepThrough } from "../../lib/hooks";
 import { useWorkspace } from "../../data/workspace";
 import { loadFileNames } from "../../data/fileNames";
 import { loadParents } from "../../data/parents";
@@ -104,7 +104,7 @@ function Frame({ tables, active, children }: { tables: TableListItem[]; active: 
     return () => document.removeEventListener("keydown", on);
   }, []);
 
-  useStepKeys(useMemo(() => tables.map((t) => t.table), [tables]), active, openTable);
+  const stepRef = useStepThrough(useMemo(() => tables.map((t) => t.table), [tables]), active, openTable);
 
   const explorerEl = (
     <TableExplorer
@@ -116,7 +116,7 @@ function Frame({ tables, active, children }: { tables: TableListItem[]; active: 
     />
   );
   const header: TableHeader = (name, sub, actions) => (
-    <ItemHeader name={name} back={() => go("data")} backLabel="Back to all tables" picker={explorerEl} pickerLabel="Jump to another table" open={pop} setOpen={setPop} sub={sub} actions={actions} />
+    <ItemHeader name={name} back={() => go("data")} backLabel="Back to all tables" picker={explorerEl} pickerLabel="Jump to another table" open={pop} setOpen={setPop} stepRef={stepRef} sub={sub} actions={actions} />
   );
 
   // min-h-0 keeps the page as tall as the window, so the grid scrolls inside it. Without it the grid grows to fit its
