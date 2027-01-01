@@ -8,7 +8,7 @@ import type { Row, SavedView, SchemaField, TableMeta } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { isListable, isListed } from "../../lib/fieldTypes";
 import { formatNumber, plainValue, plural } from "../../lib/format";
-import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone } from "../../lib/hooks";
+import { isEditableTarget, useBelowLg, useBelowXl, useLocalState, usePhone, useStepKeys } from "../../lib/hooks";
 import { useWorkspace } from "../../data/workspace";
 import { loadFileNames } from "../../data/fileNames";
 import { loadParents } from "../../data/parents";
@@ -103,6 +103,8 @@ function Frame({ tables, active, children }: { tables: TableListItem[]; active: 
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
   }, []);
+
+  useStepKeys(useMemo(() => tables.map((t) => t.table), [tables]), active, openTable);
 
   const explorerEl = (
     <TableExplorer
@@ -489,11 +491,11 @@ function TableView({ table, metas, header }: { table: TableInfo; metas: TableMet
   const actions = (
     <>
       {!readOnly && table.applied && (
-        <Button variant="primary" icon={<Plus size={15} />} kbd="N" onClick={startNew}>
+        <Button variant="primary" icon={<Plus size={15} />} kbd="N" aria-label="New row" onClick={startNew} className="max-sm:h-8! max-sm:w-8! max-sm:px-0!">
           <span className="max-sm:hidden">New row</span>
         </Button>
       )}
-      <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} />
+      <IconButton ref={moreBtn} label="Table actions" icon={<MoreVertical size={16} />} onClick={() => setMoreOpen((v) => !v)} className="max-sm:h-8! max-sm:w-8!" />
     </>
   );
   const saveButtons = (

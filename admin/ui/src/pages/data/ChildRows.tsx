@@ -158,7 +158,7 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
   };
 
   const heading = (
-    <div className="mb-2 flex min-h-8 items-center gap-2 max-sm:min-h-10">
+    <div className="mb-2 flex min-h-8 items-center gap-2">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <Rows3 size={14} className="shrink-0 text-text-faint" />
         <h3 className="text-[13px] font-semibold"><span className="font-mono">{field.name}</span></h3>
@@ -171,9 +171,9 @@ export function ChildRows({ field, parentTable, parentId, canEdit, editing, onOp
       </div>
       <span className="flex shrink-0 items-center gap-1">
         {writable && <Button icon={<Plus size={14} />} onClick={() => setPanel({ id: "new", seed: null })} className="max-sm:hidden">Add row</Button>}
-        {writable && <Button variant="primary" icon={<Plus size={16} />} aria-label="Add row" title="Add row" onClick={() => setPanel({ id: "new", seed: null })} className="sm:hidden" />}
+        {writable && <Button variant="primary" size="xs" icon={<Plus size={14} />} aria-label="Add row" title="Add row" onClick={() => setPanel({ id: "new", seed: null })} className="w-7 sm:hidden" />}
         {rows.length > 0 && (
-          <IconButton label="Search these rows" icon={<Search size={14} />} pressed={searching} onClick={() => { if (searching) setQuery(""); setSearching(!searching); }} />
+          <IconButton size="xs" label="Search these rows" icon={<Search size={14} />} className="h-7 w-7 sm:h-8 sm:w-8" pressed={searching} onClick={() => { if (searching) setQuery(""); setSearching(!searching); }} />
         )}
       </span>
     </div>

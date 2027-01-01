@@ -4,8 +4,8 @@ import { Kbd } from "../ui/Button";
 
 const SECTIONS: { title: string; keys: [string[], string][] }[] = [
   { title: "Everywhere", keys: [[["⌘", "K"], "Command palette"], [["⌘", "B"], "Collapse sidebar"], [["T"], "Theme menu"], [["?"], "This sheet"], [["G", "D"], "Go to Data Browser"], [["G", "S"], "Go to Schema Builder"], [["G", "O"], "Go to Health"]] },
-  { title: "Data Browser", keys: [[["/"], "Search rows"], [["F"], "Add a filter"], [["["], "Jump to another table"], [["↑", "↓"], "Move between rows"], [["↵"], "Open row (or click it)"], [["Space"], "Select row"], [["N"], "New row"], [["⌘", "C"], "Copy row id"], [["E"], "Edit the open row"], [["J", "K"], "Next or previous row in the pop-up"], [["M"], "Maximize the pop-up"], [["⌘", "S"], "Save row"]] },
-  { title: "Schema Builder", keys: [[["N"], "Add field"], [["↑", "↓"], "Select field"], [["⌥", "↑ ↓"], "Move field"], [["⌘", "D"], "Duplicate field"], [["⌫"], "Remove field"], [["⌘", "S"], "Review and apply"], [["["], "Jump to another file"]] },
+  { title: "Data Browser", keys: [[["/"], "Search rows"], [["F"], "Add a filter"], [["["], "Jump to another table"], [["⇧", "↓ ↑"], "Next or previous table"], [["↑", "↓"], "Move between rows"], [["↵"], "Open row to edit it (or click it)"], [["Space"], "Select row"], [["N"], "New row"], [["⌘", "C"], "Copy row id"], [["⇧", "↓ ↑"], "Next or previous row in the pop-up"], [["M"], "Maximize the pop-up"], [["⌘", "S"], "Save row"]] },
+  { title: "Schema Builder", keys: [[["N"], "Add field"], [["↑", "↓"], "Select field"], [["⌥", "↑ ↓"], "Move field"], [["⌘", "D"], "Duplicate field"], [["⌫"], "Remove field"], [["⌘", "S"], "Review and apply"], [["["], "Jump to another file"], [["⇧", "↓ ↑"], "Next or previous file"]] },
 ];
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {

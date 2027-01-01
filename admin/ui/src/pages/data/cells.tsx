@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Link2, Minus, Paperclip, Rows3 } from "lucide-react";
+import { ArrowUpRight, Check, Link2, Minus, Paperclip, Rows3 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
 import { cn } from "../../lib/cn";
 import { formatBytes, formatDate, formatDateTime, formatMoney, formatNumber, relativeTime } from "../../lib/format";
@@ -229,7 +229,18 @@ export function CellEditor({ field: f, initial, onCommit, onCancel }: { field: S
 
 /* ---------- a labelled form field (row panel, child-row dialog) ---------- */
 
-export function FormField({ field: f, value, onChange, error, changed, id, className }: { field: SchemaField; value: unknown; onChange: (v: unknown) => void; error?: string | null; changed?: boolean; id: string; className?: string }) {
+/** In a form, beside the name of a field that points at a row: open that row. */
+export function OpenLink({ table, onOpen }: { table: string; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={(e) => { e.preventDefault(); onOpen(); }} title={`Open this ${table} row`} className="ml-auto inline-flex min-w-0 items-center gap-0.5 text-[12px] font-normal text-accent-700 hover:underline dark:text-accent-300">
+      <span className="truncate">{table}</span>
+      <ArrowUpRight size={12} className="shrink-0" />
+    </button>
+  );
+}
+
+export function FormField({ field: f, value, onChange, error, changed, id, className, onOpenRef }: { field: SchemaField; value: unknown; onChange: (v: unknown) => void; error?: string | null; changed?: boolean; id: string; className?: string; onOpenRef?: (table: string, value: string, field?: string) => void }) {
+  const target = f.type === "REFERENCE" && value ? tableOfStem(f.target) : undefined;
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       <label htmlFor={id} className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-muted">
@@ -237,7 +248,11 @@ export function FormField({ field: f, value, onChange, error, changed, id, class
         <span className="font-mono text-text">{f.name}</span>
         {f.required && <span className="text-danger" aria-label="required">*</span>}
         {changed && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-        <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : f.auto_generate ? `${typeMeta(f.type).label} · auto` : typeMeta(f.type).label}</span>
+        {target && onOpenRef ? (
+          <OpenLink table={f.target!} onOpen={() => onOpenRef(target, String(value), f.target_field)} />
+        ) : (
+          <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{f.type === "REFERENCE" ? `→ ${f.target}` : f.auto_generate ? `${typeMeta(f.type).label} · auto` : typeMeta(f.type).label}</span>
+        )}
       </label>
       <FieldControl id={id} field={f} value={value} invalid={!!error} onChange={onChange} />
       {error && <p className="text-[12px] text-danger">{error}</p>}

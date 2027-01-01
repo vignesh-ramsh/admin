@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent } from "react";
 import { AlertCircle, Columns2, EyeOff, Folder, GripVertical, Heading, RotateCcw, Trash2 } from "lucide-react";
 import type { SchemaField } from "@/api/types";
+import { stepOf } from "../../lib/neighbour";
 import { cn } from "../../lib/cn";
 import { CATEGORY_TONE, glyphSize, isListable, typeMeta, typeSummary } from "../../lib/fieldTypes";
 import { Badge } from "../../ui/Badge";
@@ -78,7 +79,7 @@ export function FieldList({
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" && multiOn) { e.preventDefault(); multi!.clear(); return; }
-    if (readOnly || !selectedId) return;
+    if (readOnly || !selectedId || stepOf(e)) return; // Shift with an arrow goes to another file
     const i = rowIdx(selectedId);
     const isField = rows[i]?.kind === "field";
     const mod = e.metaKey || e.ctrlKey;

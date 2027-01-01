@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, Link2, MoreVertical, Pencil, Trash2, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Copy, CopyPlus, History, Link2, MoreVertical, Trash2, X } from "lucide-react";
 import type { AuditEntry, Row, SchemaField, TableMeta } from "@/api/types";
 import { audit, rows as rowsApi } from "@/api/endpoints";
 import { cn } from "../../lib/cn";
@@ -14,7 +14,8 @@ import { Button, IconButton, Kbd } from "../../ui/Button";
 import { MenuItem, MenuSep, Popover } from "../../ui/Popover";
 import { Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
-import { CellView, coerce, FormField, TypeBadge, validateValue } from "./cells";
+import { CellView, coerce, FormField, OpenLink, TypeBadge, validateValue } from "./cells";
+import { parentOwner } from "../../data/parents";
 import { FieldDiff } from "./HistoryDiff";
 import { MultiFileView } from "./MultiFile";
 import { ChildRows } from "./ChildRows";
@@ -22,6 +23,9 @@ import { ParentControl } from "./pickers";
 import { MaximizeButton, useDetailModal } from "../../ui/Dialog";
 import { inboundRefs, isKeyColumn, titleField } from "./model";
 import { rowLayout } from "../../lib/layout";
+import { stepOf } from "../../lib/neighbour";
+import { keepEdits, sameValue } from "../../lib/rowEdits";
+import { UnsavedDialog } from "./DataDialogs";
 import { useRef } from "react";
 
 /** "l0", "l1", ...: the table's own layout tabs (lib/layout); then Related and History. */
@@ -126,7 +130,7 @@ export function RowPanel({
   onDuplicate: (values: Row) => void;
   onDelete: (id: string) => void;
   onOpenFiltered: (table: string, field: string, id: string) => void;
-  /** A reference (or a child's parent) clicked in view mode: open the row it points at. */
+  /** A reference (or a child's parent) asked to be opened: the row it points at. */
   onOpenRef: (table: string, value: string, field?: string) => void;
   onEditSchema: () => void;
   /** A child row opened from its parent's own Row Details: the parent is fixed, so it is shown and not chosen. */
@@ -160,22 +164,34 @@ export function RowPanel({
   const [menu, setMenu] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
   const [shake, setShake] = useState(0);
-  // Existing rows open as a read-only preview; Edit turns the same pop-up into the form.
-  const [mode, setMode] = useState<"view" | "edit">(isNew ? "edit" : "view");
-  const editing = mode === "edit";
   const maximized = !!useDetailModal()?.maximized;
   const canEdit = !table.readOnly;
+  // A row opens as the form at once. Only a table nobody may edit here shows its rows as plain text.
+  const editing = isNew || canEdit;
+  // Something that leaves this row was asked for while the form holds edits: done once they are saved or discarded.
+  const [leave, setLeave] = useState<null | { count: number; go: (saved: Row) => void }>(null);
+  const [leaveSaving, setLeaveSaving] = useState(false);
 
+  // Both sides go through coerce: a DECIMAL can arrive as "250000.00" and must not count as edited.
+  const same = (f: SchemaField, a: unknown, b: unknown) => sameValue(coerce(f, a), coerce(f, b));
+  const shown = useRef(initial);
+  const justSaved = useRef(false);
   useEffect(() => {
+    const before = shown.current;
+    shown.current = initial;
+    if (!isNew && !justSaved.current && before.id === initial.id) {
+      const byField = new Map(formFields.map((f) => [f.name, f]));
+      setValues((cur) => keepEdits([...byField.keys()], cur, before, initial, (n, a, b) => same(byField.get(n)!, a, b)));
+      return;
+    }
+    justSaved.current = false;
     setValues(initial);
     setTried(false);
     if (isNew) setTab("l0");
-    setMode(isNew ? "edit" : "view");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, isNew]);
 
-  const norm = (v: unknown) => JSON.stringify(v === "" || v === undefined ? null : v);
-  // Both sides go through coerce: a DECIMAL can arrive as "250000.00" and must not count as edited.
-  const dirty = formFields.filter((f) => norm(coerce(f, values[f.name])) !== norm(coerce(f, initial[f.name])));
+  const dirty = formFields.filter((f) => !same(f, values[f.name], initial[f.name]));
   const errors = useMemo(() => {
     const out: Record<string, string> = {};
     for (const f of formFields) {
@@ -193,7 +209,12 @@ export function RowPanel({
   const prev = idx > 0 ? order[idx - 1] : null;
   const next = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null;
 
+  /** What goes to the server: every column of a new row, only the changed ones of an existing row. The form may have
+   *  been open for a while, and a column nobody touched here must not put back an older value. */
+  const changes = (): Row => Object.fromEntries((isNew ? fields : fields.filter((f) => dirty.includes(f))).map((f) => [f.name, coerce(f, values[f.name])]));
+
   const save = async (another = false, close = false): Promise<boolean> => {
+    if (!isNew && !dirty.length) return true;
     setTried(true);
     if (errorCount) {
       setShake((n) => n + 1);
@@ -208,22 +229,47 @@ export function RowPanel({
       requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById(`rp-${first}`); el?.scrollIntoView({ block: "center" }); el?.focus(); }));
       return false;
     }
-    // Only the columns the form edits go back; the server keeps the rest.
-    const out: Row = { ...(row ? { id: row.id } : {}), ...Object.fromEntries(fields.map((f) => [f.name, coerce(f, values[f.name])])) };
+    const out: Row = { ...(row ? { id: row.id } : {}), ...changes() };
     if (isChild) {
       // A new child row names its parent; an existing one sends it only when changed (moving a row to another
       // parent is allowed).
       const parentId = coerce(parentField!, values.parent) as string | null;
       if (!row || dirty.some((f) => f.name === "parent")) out.parent = parentId;
     }
+    justSaved.current = true; // the row that comes back is the saved one: the form takes it as it is
     const ok = await onSave(out, { another, close });
-    if (ok && !isNew && !close) setMode("view");
+    if (!ok) justSaved.current = false;
     return ok;
   };
-  const cancelEdit = () => {
+  const discardEdits = () => {
     setValues(initial);
     setTried(false);
-    setMode("view");
+  };
+  /** Do something that leaves this row (another row, a linked one, its schema). Unsaved edits are asked about first;
+   *  `go` is given the values that were saved on the way, if any. */
+  const leaving = (go: (saved: Row) => void) => {
+    if (dirty.length) setLeave({ count: dirty.length, go });
+    else go({});
+  };
+  const navigate = (id: string) => leaving(() => onNavigate(id));
+  const openRef = (t: string, value: string, field?: string) => leaving(() => onOpenRef(t, value, field));
+  const openFiltered = (t: string, field: string, id: string) => leaving(() => onOpenFiltered(t, field, id));
+  const openSchema = () => leaving(() => onEditSchema());
+  const discardAndLeave = () => {
+    const go = leave?.go;
+    setLeave(null);
+    discardEdits();
+    onDirty(0);
+    go?.({});
+  };
+  const saveAndLeave = async () => {
+    const go = leave?.go;
+    const saved = changes();
+    setLeaveSaving(true);
+    const ok = await save();
+    setLeaveSaving(false);
+    setLeave(null);
+    if (ok) { onDirty(0); go?.(saved); }
   };
   useEffect(() => {
     onDirty(editing ? dirty.length : 0);
@@ -243,10 +289,11 @@ export function RowPanel({
         if (editing) save();
         return;
       }
-      if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "e" && !editing && canEdit && !isNew) { e.preventDefault(); if (!tab.startsWith("l")) setTab("l0"); setMode("edit"); }
-      if (e.key === "j" && next && !editing) onNavigate(next);
-      if (e.key === "k" && prev && !editing) onNavigate(prev);
+      const step = stepOf(e);
+      if (!step || isEditableTarget(e.target)) return; // in a field the same keys select text
+      e.preventDefault();
+      const to = step > 0 ? next : prev;
+      if (to) navigate(to);
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
@@ -290,7 +337,7 @@ export function RowPanel({
           <span className="font-mono">{f.name}</span>
         </dt>
         <dd className={cn("min-w-0 text-left text-[13.5px]", wide ? "whitespace-pre-wrap break-words" : "truncate", empty && "text-text-faint")}>
-          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : f.type === "MULTIFILE" ? <MultiFileView value={stored} /> : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} onOpenRef={onOpenRef} />}
+          {empty ? "—" : f.type === "BOOLEAN" ? (row[f.name] ? "Yes" : "No") : f.type === "MULTIFILE" ? <MultiFileView value={stored} /> : wide ? plainValue(f, row[f.name]) : <CellView field={f} row={row} onOpenRef={openRef} />}
         </dd>
       </div>
     );
@@ -308,13 +355,14 @@ export function RowPanel({
         changed={dirty.includes(f)}
         className={cn(flow && wide && "@[500px]:col-span-2", flow && wide && maximized && "@[900px]:col-span-3")}
         onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))}
+        onOpenRef={openRef}
       />
     );
   };
   /** A Child table field: its rows in place, with Add / Edit / Delete (once this row is saved). */
   const childCell = (f: SchemaField) => (
     <div key={f.name} className="col-span-full min-w-0">
-      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} overlayHost={overlayHost} tables={tables} onOpenRef={onOpenRef} onOpenFiltered={onOpenFiltered} onEditSchema={onEditSchema} onOpenAll={(t, id) => onOpenFiltered(t, "parent", id)} />
+      <ChildRows field={f} parentTable={table.table} parentId={row?.id ?? null} canEdit={canEdit} editing={editing} overlayHost={overlayHost} tables={tables} onOpenRef={openRef} onOpenFiltered={openFiltered} onEditSchema={openSchema} onOpenAll={(t, id) => openFiltered(t, "parent", id)} />
     </div>
   );
   /** A child table's parent row and position: first on the first tab. */
@@ -327,7 +375,7 @@ export function RowPanel({
           {none && (
             <p className="rounded-lg bg-warning-bg px-3 py-2 text-[13px] text-text @[500px]:col-span-2">
               No table has a Child table field for <span className="font-mono">{table.stem}</span> yet, so it cannot hold rows. In the table that should own them, add a Child table field that points here.
-              <Button size="xs" className="ml-2 align-middle" onClick={onEditSchema}>Open schema</Button>
+              <Button size="xs" className="ml-2 align-middle" onClick={openSchema}>Open schema</Button>
             </p>
           )}
           {!none && editing && !lockedParent && parentField && (
@@ -337,7 +385,7 @@ export function RowPanel({
                 <span className="font-mono text-text">parent</span>
                 <span className="text-danger" aria-label="required">*</span>
                 {dirty.some((f) => f.name === "parent") && <span className="h-1.5 w-1.5 rounded-full bg-warning" title="Edited" />}
-                <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{parentTables.length > 1 ? `one of ${parentTables.length} tables` : `→ ${parentTables[0]}`}</span>
+                {parentOwner(values.parent) ? <OpenLink table={parentOwner(values.parent)!} onOpen={() => openRef(parentOwner(values.parent)!, String(values.parent))} /> : <span className="ml-auto truncate text-[12px] font-normal text-text-faint">{parentTables.length > 1 ? `one of ${parentTables.length} tables` : `→ ${parentTables[0]}`}</span>}
               </label>
               <ParentControl id="rp-parent" parents={parentTables} value={(values.parent as string | null) ?? null} invalid={!!(tried && errors.parent)} onChange={(v) => setValues((cur) => ({ ...cur, parent: v }))} />
               {tried && errors.parent && <p className="text-[12px] text-danger">{errors.parent}</p>}
@@ -346,7 +394,7 @@ export function RowPanel({
           {!none && (!editing || lockedParent) && parentField && (
             <div className="flex min-w-0 flex-col gap-1">
               <dt className="flex items-center gap-1.5 text-[12px] text-text-faint"><TypeBadge type="REFERENCE" /><span className="font-mono">parent</span></dt>
-              <dd className="min-w-0 truncate text-[13.5px]">{row || (lockedParent && values.parent) ? <CellView field={parentField} row={(row ?? { id: "", parent: values.parent }) as DataRow} onOpenRef={onOpenRef} /> : "—"}</dd>
+              <dd className="min-w-0 truncate text-[13.5px]">{row || (lockedParent && values.parent) ? <CellView field={parentField} row={(row ?? { id: "", parent: values.parent }) as DataRow} onOpenRef={openRef} /> : "—"}</dd>
             </div>
           )}
         </div>
@@ -373,15 +421,13 @@ export function RowPanel({
             <h2 className="mt-0.5 truncate text-[17px] font-semibold leading-snug text-text">{title}</h2>
           </div>
           <div className="-mr-1.5 flex shrink-0 items-center">
-            {!isNew && !editing && (
+            {!isNew && (
               <>
-                {canEdit && <Button size="sm" icon={<Pencil size={13} />} onClick={() => { if (!tab.startsWith("l")) setTab("l0"); setMode("edit"); }} className="mr-1" kbd="E">Edit</Button>}
-                <IconButton label="Previous row (K)" icon={<ChevronUp size={16} />} disabled={!prev} onClick={() => prev && onNavigate(prev)} />
-                <IconButton label="Next row (J)" icon={<ChevronDown size={16} />} disabled={!next} onClick={() => next && onNavigate(next)} />
+                <IconButton label="Previous row (⇧↑)" icon={<ChevronUp size={16} />} disabled={!prev} onClick={() => prev && navigate(prev)} />
+                <IconButton label="Next row (⇧↓)" icon={<ChevronDown size={16} />} disabled={!next} onClick={() => next && navigate(next)} />
                 <IconButton ref={moreBtn} label="Row actions" icon={<MoreVertical size={16} />} onClick={() => setMenu((v) => !v)} />
               </>
             )}
-            {editing && !isNew && <Badge tone="warning" className="mr-1">Editing</Badge>}
             <MaximizeButton />
             <IconButton label="Close (Esc)" icon={<X size={16} />} onClick={onClose} />
           </div>
@@ -405,7 +451,7 @@ export function RowPanel({
               }),
             ]}
           />
-          {!isNew && !editing && (
+          {!isNew && (
             <div role="tablist" aria-label="Related rows and history" className="flex shrink-0 items-center gap-0.5 pb-px">
               <ExtraTab icon={<Link2 size={15} />} label="Related" count={relatedCount} active={tab === "related"} onClick={() => setTab(tab === "related" ? "l0" : "related")} />
               <ExtraTab icon={<History size={15} />} label="History" count={table.audit ? trail.length : undefined} active={tab === "history"} onClick={() => setTab(tab === "history" ? "l0" : "history")} />
@@ -469,7 +515,7 @@ export function RowPanel({
                 <ul className="divide-y divide-border rounded-lg border border-border">
                   {inbound.map((x, i) => (
                     <li key={`${x.table.table}.${x.field}`}>
-                      <button type="button" disabled={!countOf(i)} onClick={() => onOpenFiltered(x.table.table, x.field, row.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
+                      <button type="button" disabled={!countOf(i)} onClick={() => openFiltered(x.table.table, x.field, row.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
                         <span className="min-w-0 flex-1">
                           <span className="block font-mono text-[13px]">{x.table.table}<span className="text-text-faint">.{x.field}</span></span>
                           <span className="block text-[12px] text-text-faint">{x.table.plugin}</span>
@@ -492,7 +538,7 @@ export function RowPanel({
                 <History size={18} className="text-text-faint" />
                 <p className="text-[13px] font-medium">Auditing is off for {table.stem}</p>
                 <p className="text-[13px] text-text-muted">Turn on Audit in its schema to record who changed what, field by field.</p>
-                <Button size="xs" onClick={onEditSchema}>Open schema</Button>
+                <Button size="xs" onClick={openSchema}>Open schema</Button>
               </div>
             ) : (
               <ol className="relative flex flex-col gap-4 before:absolute before:inset-y-2 before:left-[13px] before:w-px before:bg-border">
@@ -534,7 +580,7 @@ export function RowPanel({
             ) : isNew ? (
               "Not saved yet"
             ) : !dirty.length ? (
-              "No changes yet"
+              idx >= 0 ? <span className="tnum" title="Next or previous row: ⇧↓, ⇧↑">{idx + 1} of {order.length}</span> : "No changes"
             ) : (
               <>
                 <span className="h-2 w-2 rounded-full bg-warning" />
@@ -550,7 +596,7 @@ export function RowPanel({
             </>
           ) : (
             <>
-              <Button variant="ghost" onClick={cancelEdit}>{dirty.length ? "Discard" : "Cancel"}</Button>
+              <Button variant="ghost" onClick={dirty.length ? discardEdits : onClose}>{dirty.length ? "Discard" : "Close"}</Button>
               <Button variant="primary" disabled={!dirty.length} onClick={() => save()} kbd="⌘S">Save</Button>
             </>
           )}
@@ -558,8 +604,7 @@ export function RowPanel({
       )}
       {!isNew && !editing && (
         <footer className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2 text-[12px] text-text-faint max-sm:hidden">
-          <span className="flex items-center gap-1"><Kbd>J</Kbd><Kbd>K</Kbd> next / previous</span>
-          {canEdit && <span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span>}
+          <span className="flex items-center gap-1"><Kbd>⇧↓</Kbd><Kbd>⇧↑</Kbd> next / previous</span>
           <span className="flex items-center gap-1"><Kbd>M</Kbd> maximize</span>
           <span className="flex items-center gap-1"><Kbd>Esc</Kbd> close</span>
           {row && idx >= 0 && <span className="ml-auto tnum">{idx + 1} of {order.length}</span>}
@@ -568,13 +613,14 @@ export function RowPanel({
 
       {row && (
         <Popover anchor={moreBtn.current} open={menu} onClose={() => setMenu(false)} placement="bottom-end" width={230} title="Row actions" className="p-1">
-          <MenuItem icon={<CopyPlus size={14} />} onSelect={() => { setMenu(false); onDuplicate(cleanRow(row)); }}>Duplicate row</MenuItem>
+          <MenuItem icon={<CopyPlus size={14} />} onSelect={() => { setMenu(false); leaving((saved) => onDuplicate({ ...cleanRow(row), ...saved })); }}>Duplicate row</MenuItem>
           <MenuItem icon={<Copy size={14} />} onSelect={() => { setMenu(false); copyText(JSON.stringify(cleanRow(row), null, 2)).then((ok) => ok && toast.info("Row copied as JSON")); }}>Copy as JSON</MenuItem>
           <MenuItem icon={<Copy size={14} />} onSelect={() => { setMenu(false); copyText(row.id).then((ok) => ok && toast.info("Row id copied", row.id)); }}>Copy row id</MenuItem>
           <MenuSep />
           <MenuItem icon={<Trash2 size={14} />} danger onSelect={() => { setMenu(false); onDelete(row.id); }}>Delete row</MenuItem>
         </Popover>
       )}
+      {leave && <UnsavedDialog isNew={false} stem={table.stem} count={leave.count} saving={leaveSaving} onKeep={() => setLeave(null)} onDiscard={discardAndLeave} onSave={() => void saveAndLeave()} />}
     </div>
   );
 }

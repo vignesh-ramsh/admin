@@ -1,3 +1,4 @@
+import { neighbour, stepOf } from "./neighbour";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
 
 export function useMediaQuery(query: string): boolean {
@@ -51,6 +52,22 @@ export const useBelowXl = () => useMediaQuery("(max-width: 1279px)");
 export function isEditableTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   return t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
+}
+
+/** Shift+↓ / Shift+↑: open the next or previous table (or schema file) of `ids`. Not while typing, nor under a pop-up,
+ *  where the same keys step through the rows (RowPanel). */
+export function useStepKeys(ids: string[], active: string | null, open: (id: string) => void): void {
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const step = stepOf(e);
+      if (!step || active === null || isEditableTarget(e.target) || document.querySelector("[aria-modal='true'],[role='dialog']")) return;
+      e.preventDefault(); // at either end too: the page must not scroll instead
+      const to = neighbour(ids, active, step);
+      if (to !== undefined) open(to);
+    };
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  });
 }
 
 /** `value`, but only after it has stopped changing for `ms`. */

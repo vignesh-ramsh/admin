@@ -59,7 +59,7 @@ export function TableList() {
     },
     { key: "plugin", header: "Plugin", sort: by((t) => t.plugin), cell: (t) => <span className="text-text-muted">{t.plugin}</span> },
     { key: "type", header: "Type", hide: "md", sort: by((t) => (t.child ? "child" : t.system ? "system" : "parent")), cell: (t) => (t.child ? <Badge tone="info">Child</Badge> : t.system ? <Badge>System</Badge> : <Badge tone="accent">Parent</Badge>) },
-    { key: "audit", header: "Audit Trail", sort: by((t) => String(t.audit)), cell: (t) => (t.audit ? <Badge tone="accent">True</Badge> : <span className="text-text-faint">False</span>) },
+    { key: "audit", header: "Audit Trail", sort: by((t) => String(t.audit)), cell: (t) => <span className="text-text-muted">{t.audit ? "True" : "False"}</span> },
   ];
 
   return (

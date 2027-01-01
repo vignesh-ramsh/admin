@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, Paperclip, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, Loader2, Paperclip, Plus, Trash2 } from "lucide-react";
 import { filer, rows as rowsApi } from "@/api/endpoints";
 import { actionError } from "@/api/errors";
 import { absoluteUrl } from "../../data/files";
@@ -55,8 +55,9 @@ function useFileName(fileid: string | null): string | null {
   return fileid ? fileName(fileid) ?? shortId(fileid) : null;
 }
 
-/** A file's name as a link that opens the file (the link is made only now, when it is clicked). */
-function FileLink({ fileid }: { fileid: string }) {
+/** A file's name as a link that opens the file (the link is made only now, when it is clicked). `compact`: an icon
+ *  alone, beside a control that already shows the name. */
+function FileLink({ fileid, compact }: { fileid: string; compact?: boolean }) {
   const toast = useToast();
   const name = useFileName(fileid);
   const [busy, setBusy] = useState(false);
@@ -75,6 +76,7 @@ function FileLink({ fileid }: { fileid: string }) {
       setBusy(false);
     }
   };
+  if (compact) return <IconButton label={`Open ${name}`} icon={busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpRight size={14} />} onClick={() => void open()} />;
   return (
     <button type="button" onClick={() => void open()} title={`Open ${name}`} className="inline-flex max-w-full items-center gap-1.5 text-left text-accent-700 hover:underline dark:text-accent-300">
       {busy ? <Loader2 size={13} className="shrink-0 animate-spin" /> : <Paperclip size={13} className="shrink-0" />}
@@ -140,7 +142,10 @@ export function MultiFileEditor({ id, value, onChange, invalid }: { id: string; 
                 <Input id={`${id}-label-${i}`} aria-label={`Label of file ${i + 1}`} value={r.label} placeholder="Label" onChange={(e) => update(i, { label: e.target.value })} />
               </td>
               <td className="px-1.5 py-1.5">
-                <FilePicker id={`${id}-file-${i}`} value={r.fileid} onChange={(v) => update(i, { fileid: v })} invalid={invalid && !r.fileid && r.label.trim() !== ""} required />
+                <div className="flex items-center gap-1">
+                  <div className="min-w-0 flex-1"><FilePicker id={`${id}-file-${i}`} value={r.fileid} onChange={(v) => update(i, { fileid: v })} invalid={invalid && !r.fileid && r.label.trim() !== ""} required /></div>
+                  {r.fileid && <FileLink fileid={r.fileid} compact />}
+                </div>
               </td>
               <td className="px-1 py-1.5 text-center">
                 <IconButton label={`Remove file ${i + 1}`} icon={<Trash2 size={14} />} onClick={() => onChange(rows.filter((_, k) => k !== i))} />

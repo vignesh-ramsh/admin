@@ -258,7 +258,7 @@ export function BulkEditDialog({ fields, count, matching, onClose, onApply }: { 
   );
 }
 
-/** Shown when the row pop-up is dismissed (outside click, Esc, the X) while it holds edits that are not saved.
+/** Shown when the row pop-up is dismissed (outside click, Esc, the X) or moves to another row while it holds edits that are not saved.
  *  Esc, the X and the backdrop all mean "keep editing": nothing is lost by dismissing this prompt itself. */
 export function UnsavedDialog({ isNew, stem, count, saving, onKeep, onDiscard, onSave }: { isNew: boolean; stem: string; count: number; saving: boolean; onKeep: () => void; onDiscard: () => void; onSave: () => void }) {
   return (
@@ -277,7 +277,7 @@ export function UnsavedDialog({ isNew, stem, count, saving, onKeep, onDiscard, o
       }
     >
       <p className="text-[13px] text-text-muted">
-        {isNew ? "Discard closes this window and throws away what you entered." : "Discard closes this window and drops your edits; the row stays as it was."}
+        {isNew ? "Discard closes this window and throws away what you entered." : "Discard drops your edits; the row stays as it was."}
       </p>
     </Dialog>
   );

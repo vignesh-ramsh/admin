@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, EyeOff, ListFilter, Maximize2, Pin, PinOff } from "lucide-react";
 import type { SchemaField } from "@/api/types";
+import { stepOf } from "../../lib/neighbour";
 import { cn } from "../../lib/cn";
 import { copyText, useLongPress } from "../../lib/hooks";
 import { shortId } from "../../lib/format";
@@ -109,7 +110,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
     setActive((a) => (a !== null && a < p.rows.length ? a : null));
   }, [p.rows.length]);
 
-  // Follow the pop-up's J/K navigation so the cursor is where the user left off.
+  // Follow the pop-up's next / previous row so the cursor is where the user left off.
   useEffect(() => {
     if (!p.openRowId) return;
     const i = shown.findIndex((r) => r.id === p.openRowId);
@@ -126,7 +127,7 @@ export const DataGrid = forwardRef<GridHandle, Props>(function DataGrid(p, ref) 
     });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!shown.length) return;
+    if (!shown.length || stepOf(e)) return; // Shift with an arrow goes to another table
     const mod = e.metaKey || e.ctrlKey;
     const k = e.key;
     if (k === "ArrowDown") { e.preventDefault(); mod ? setActive(shown.length - 1) : move(1); }
